@@ -254,11 +254,11 @@ def compare_states(real: ExecutionState, kraken: ExecutionState, undefined_flags
     return diffs
 
 
-def assembled_text(src_path: Path, tmp_dir: Path) -> Tuple[Path, bytes]:
+def assembled_text(src_path: Path, tmp_dir: Path, as_flags: Sequence[str] = ()) -> Tuple[Path, bytes]:
     obj_path = tmp_dir / f"{src_path.stem}.o"
     bin_path = tmp_dir / f"{src_path.stem}.bin"
     try:
-        subprocess.run(['as', "-o", str(obj_path), str(src_path)],
+        subprocess.run(['as', *as_flags, "-o", str(obj_path), str(src_path)],
                        capture_output=True, check=True)
         subprocess.run(["objcopy", "-O", "binary", "-j", ".text", str(obj_path), str(bin_path)],
                        capture_output=True, check=True)
@@ -294,32 +294,38 @@ def colorize_diff(diff_lines: List[str]) -> List[str]:
             colored.append(line)
     return colored
 
+# Kraken's Intel and AT&T printing of a test must assemble to the test's own bytes; the AT&T printing
+# also without assembler warnings, unless the test has some.
 def test_roundtrip(asm_path: Path) -> Tuple[bool, str]:
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp_dir = Path(tmp)
-        intel_src = tmp_dir / f"{asm_path.stem}.intel.S"
+    warns = subprocess.run(["as", "--fatal-warnings", "-o", os.devnull, str(asm_path)],
+                           capture_output=True).returncode != 0
+    att_flags = [] if warns else ["--fatal-warnings"]
+    for name, flags, as_flags in [("Intel", [], []), ("printed AT&T", ["--att"], att_flags)]:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            printed_src = tmp_dir / f"{asm_path.stem}.printed.S"
 
-        try:
-            with open(intel_src, "w") as f:
-                subprocess.run([ATT2INTEL, asm_path],
-                               stdout=f, stderr=subprocess.PIPE, check=True)
-        except subprocess.CalledProcessError as e:
-            err_msg = e.stderr.decode().strip() if isinstance(e.stderr, bytes) else (e.stderr or "")
-            return False, f"att2intel failed: {' '.join(str(x) for x in e.cmd)}\n{err_msg}"
+            try:
+                with open(printed_src, "w") as f:
+                    subprocess.run([ATT2INTEL, *flags, asm_path],
+                                   stdout=f, stderr=subprocess.PIPE, check=True)
+            except subprocess.CalledProcessError as e:
+                err_msg = e.stderr.decode().strip() if isinstance(e.stderr, bytes) else (e.stderr or "")
+                return False, f"att2intel failed: {' '.join(str(x) for x in e.cmd)}\n{err_msg}"
 
-        try:
-            orig_obj, orig_bytes = assembled_text(asm_path, tmp_dir)
-            intel_obj, intel_bytes = assembled_text(intel_src, tmp_dir)
-            if orig_bytes != intel_bytes:
-                diff = difflib.unified_diff(
-                    disassemble(orig_obj), disassemble(intel_obj),
-                    fromfile="AT&T", tofile="Intel", lineterm=""
-                )
-                colored = colorize_diff(diff)
-                return False, f"Roundtrip mismatch:\n" + "\n".join(colored)
-        except subprocess.CalledProcessError as e:
-            err_msg = e.stderr.decode().strip() if isinstance(e.stderr, bytes) else (e.stderr or "")
-            return False, f"assembler failed: {' '.join(str(x) for x in e.cmd)}\n{err_msg}"
+            try:
+                orig_obj, orig_bytes = assembled_text(asm_path, tmp_dir)
+                printed_obj, printed_bytes = assembled_text(printed_src, tmp_dir, as_flags)
+                if orig_bytes != printed_bytes:
+                    diff = difflib.unified_diff(
+                        disassemble(orig_obj), disassemble(printed_obj),
+                        fromfile="AT&T", tofile=name, lineterm=""
+                    )
+                    colored = colorize_diff(diff)
+                    return False, f"Roundtrip mismatch:\n" + "\n".join(colored)
+            except subprocess.CalledProcessError as e:
+                err_msg = e.stderr.decode().strip() if isinstance(e.stderr, bytes) else (e.stderr or "")
+                return False, f"assembler failed: {' '.join(str(x) for x in e.cmd)}\n{err_msg}"
     return True, ""
 
 def test_file(path: Path) -> Tuple[bool, str]:

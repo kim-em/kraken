@@ -27,6 +27,7 @@ def const : ConstExpr → String
   | .int64 i => toString i
   | .add a b => s!"{const a}+{const b}"
   | .sub a b => s!"{const a}-{const b}"
+  | .before_current_instruction => "."
   | e => toString e
 
 def addr (aw : Width) (a : AddrExpr) : String :=
@@ -36,7 +37,7 @@ def addr (aw : Width) (a : AddrExpr) : String :=
     | _, d => const d
   let base := match a.base with
     | some (.reg r) => reg (.low r aw)
-    | some .rip => "%rip"
+    | some .rip => if aw == Width.W32 then "%eip" else "%rip"
     | none => ""
   let idx := match a.idx with
     | some ⟨r, s⟩ => s!",{reg (.low r aw)},{s.bytes}"
@@ -63,11 +64,12 @@ def count : ShiftCountExpr → String
   | .cl => "%cl"
   | .imm8 e => "$" ++ const e
 
-def target (aw : Width) : RelRegOrMem → String
-  | .rel (.sub e .after_current_instruction) => const e
-  | .rel e => const e
-  | .reg r => "*" ++ reg r
-  | .mem a => "*" ++ addr aw a
+/-- A branch `mn` (`jmp` or `call`) to `t`; indirect targets take a `*`. -/
+def branch (mn : String) (aw : Width) : RelRegOrMem → String
+  | .rel (.sub e .after_current_instruction) => s!"{mn} {const e}"
+  | .rel e => relBranch mn e const
+  | .reg r => s!"{mn} *{reg r}"
+  | .mem a => s!"{mn} *{addr aw a}"
 
 def operation {w} (aw : Width) (op : Operation w) : String :=
   let s := suffix w
@@ -144,13 +146,23 @@ def operation {w} (aw : Width) (op : Operation w) : String :=
   | .std => "std"
   | .jcc cc l => s!"j{cc} {l}"
   | .jrcxz l => match aw with | .W16 => s!"jcxz {l}" | .W32 => s!"jecxz {l}" | _ => s!"jrcxz {l}"
-  | .jmp t => s!"jmp {target aw t}"
-  | .call t => s!"call {target aw t}"
+  | .jmp t => branch "jmp" aw t
+  | .call t => branch "call" aw t
   | .ret => "ret"
   | .ud2 => "ud2"
   | .hlt => "hlt"
   | .endbr64 => "endbr64"
   | .nop 1 => "nop"
+  -- The SDM's recommended multi-byte NOPs (Vol. 2B, NOP), with pseudo-prefixes for their displacement
+  -- sizes. Other lengths have no single-instruction form.
+  | .nop 2 => "data16 nop"
+  | .nop 3 => "nopl (%rax)"
+  | .nop 4 => "{disp8} nopl 0(%rax)"
+  | .nop 5 => "{disp8} nopl 0(%rax,%rax,1)"
+  | .nop 6 => "{disp8} nopw 0(%rax,%rax,1)"
+  | .nop 7 => "{disp32} nopl 0(%rax)"
+  | .nop 8 => "{disp32} nopl 0(%rax,%rax,1)"
+  | .nop 9 => "{disp32} nopw 0(%rax,%rax,1)"
   | .nop n => s!"nop {n}"
   | .nopalign a none => s!".align {a}"
   | .nopalign a (some p) => s!".align {a}, {p}"
@@ -201,8 +213,8 @@ def avxOperation {w} (aw : Width) (op : AvxOperation w) : String :=
   | .vinserti64x4 d a b i => s!"vinserti64x4 ${const i}, {avxRm aw b}, {avxRm aw a}, {avxRm aw d}"
 
 def instr : Instr → String
-  | .regular aw _ op lock => (if lock then "lock " else "") ++ operation aw op
-  | .avx aw _ op => avxOperation aw op
+  | .regular aw _ op lock => (if lock then "lock " else "") ++ addr32Prefix aw (operation aw op) (operation .W64 op)
+  | .avx aw _ op => addr32Prefix aw (avxOperation aw op) (avxOperation .W64 op)
 
 def directive : _root_.Directive → String
   | .instr i => instr i

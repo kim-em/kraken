@@ -1,6 +1,6 @@
 # Kraken Assembly Test Suite
 
-This directory contains the assembly-level test suite used to validate Kraken’s x86 semantics. It compares Kraken's internal state transitions against native execution and Intel SDE using GNU `binutils`, and checks AT&T-to-Intel printing via `att2intel`.
+This directory contains the assembly-level test suite used to validate Kraken’s x86 semantics. It compares Kraken's internal state transitions against native execution and Intel SDE using GNU `binutils`, and checks that Kraken's Intel and AT&T printing of each test (via `att2intel` and `att2intel --att`) assembles to the same bytes.
 
 ## Writing Tests
 

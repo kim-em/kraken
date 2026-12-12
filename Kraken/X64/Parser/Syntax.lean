@@ -113,9 +113,10 @@ syntax "❰" term "❱" : x64_reg_name
 declare_syntax_cat x64_reg
 syntax "%" noWs x64_reg_name : x64_reg
 
-/-- X64 memory base register (`%rip` or a general-purpose register). -/
+/-- X64 memory base register (`%rip`, `%eip` for 32-bit addressing, or a general-purpose register). -/
 declare_syntax_cat x64_reg_or_rip
 syntax "%" noWs &"rip" : x64_reg_or_rip
+syntax "%" noWs &"eip" : x64_reg_or_rip
 syntax x64_reg : x64_reg_or_rip
 
 /-- X64 AVX vector register name (`xmm0`..`xmm31`, `ymm0`..`ymm31`, `zmm0`..`zmm31`). -/
@@ -547,6 +548,11 @@ declare_syntax_cat x64_jcc_op (behavior := both)
 /-- Conditional relative jump to label if condition holds. -/
 syntax_affixed (suffixes := cc) "j" : x64_jcc_op
 
+/-- GNU as pseudo-prefixes choosing the displacement size of an encoding. -/
+declare_syntax_cat x64_disp_size
+syntax "{" &"disp8" "}" : x64_disp_size
+syntax "{" &"disp32" "}" : x64_disp_size
+
 declare_syntax_cat x64_prefetch_op (behavior := both)
 syntax &"prefetcht0" : x64_prefetch_op
 syntax &"prefetcht1" : x64_prefetch_op
@@ -604,9 +610,11 @@ syntax withPosition(&"rep" ppSpace lineEq x64_string_op) : x64_instr
 /-- Atomic execution (`lock`), which assemblers accept only for lockable instructions with a memory
     destination. -/
 syntax withPosition(&"lock" ppSpace lineEq x64_instr) : x64_instr
-/-- 32-bit addressing, which the implicit operands of a string instruction cannot show. -/
-syntax withPosition(&"addr32" ppSpace lineEq x64_string_op) : x64_instr
-syntax withPosition(&"addr32" ppSpace lineEq &"rep" ppSpace lineEq x64_string_op) : x64_instr
+/-- 32-bit addressing, for instructions whose operands cannot show it (string instructions, absolute
+    addresses). -/
+syntax withPosition(&"addr32" ppSpace lineEq x64_instr) : x64_instr
+/-- A choice of encoding, which Kraken does not model, except for the length of a multi-byte NOP. -/
+syntax withPosition(x64_disp_size ppSpace lineEq x64_instr) : x64_instr
 syntax x64_acc_ext_op : x64_instr
 syntax &"ret"  : x64_instr
 syntax &"retq" : x64_instr
@@ -627,6 +635,10 @@ syntax withPosition(&"jmp"   ppSpace lineEq "*" x64_reg_or_mem) : x64_instr
 syntax withPosition(&"jmpq"  ppSpace lineEq "*" x64_reg_or_mem) : x64_instr
 syntax &"nop" : x64_instr
 syntax withPosition(&"nop" ppSpace lineEq num) : x64_instr
+/-- The SDM's recommended multi-byte NOPs, read as `nop N` of their length `N`. -/
+syntax withPosition(&"data16" ppSpace lineEq &"nop") : x64_instr
+syntax withPosition(&"nopl" ppSpace lineEq x64_mem) : x64_instr
+syntax withPosition(&"nopw" ppSpace lineEq x64_mem) : x64_instr
 syntax withPosition(x64_prefetch_op ppSpace lineEq x64_mem) : x64_instr
 syntax withPosition(&"jrcxz" ppSpace lineEq x64_ident) : x64_instr
 syntax withPosition(&"jecxz" ppSpace lineEq x64_ident) : x64_instr

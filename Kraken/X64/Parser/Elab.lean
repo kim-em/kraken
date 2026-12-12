@@ -34,7 +34,8 @@ structure X64ElabM.State where
       a metavariable if it has not been inferred yet. Usually, instructions only have one operand
       width, with exceptions such as `.movsx` or `.movzx`. -/
   operandWidth : Expr
-  /-- Whether the instruction has a memory operand, and if so, its address width -/
+  /-- Whether the instruction has a memory operand, and if so, its address width: a metavariable if
+      no register determines it, see `elabInstr` -/
   addressWidth? : Option Expr := none
 
 abbrev X64ElabM := StateRefT X64ElabM.State TermElabM
@@ -133,7 +134,7 @@ def mkRegularInstr (body : X64ElabM Expr) (width? : Option Width := none)
     if w.isMVar then
       let d ← ifUndetermined.getDM <| throwError "could not infer operand width"
       w.mvarId!.assign (toExpr d)
-    let aw := (← get).addressWidth?.getD (toExpr Width.W64)
+    let aw ← (← get).addressWidth?.getDM (mkFreshExprMVar (mkConst ``Width))
     instantiateMVars (mkApp4 (mkConst ``Instr.regular) aw w op (toExpr false))
 
 /-- Elaborate an AVX instruction via `body` and build `Instr.avx` from the resulting operation and widths. -/
@@ -142,7 +143,7 @@ def mkAvxInstr (body : X64ElabM Expr) (width? : Option AvxWidth := none) : TermE
     let op ← body
     let w ← instantiateMVars (← getOperandWidth)
     if w.isMVar then throwError "could not infer operand width"
-    let aw := (← get).addressWidth?.getD (toExpr Width.W64)
+    let aw ← (← get).addressWidth?.getDM (mkFreshExprMVar (mkConst ``Width))
     instantiateMVars (mkApp3 (mkConst ``Instr.avx) aw w op)
 
 /-- Elaborate the term `t` of an antiquotation at the type `ty` expected by its position. Elaboration is
@@ -164,7 +165,10 @@ def elabIdent (stx : TSyntax `x64_ident) : TermElabM Expr := withRef stx do
   | `(x64_ident| ❰ $t ❱) => elabAntiquot t (mkConst ``Label)
   | _ => return toExpr (← getAsmIdent stx)
 
-def elabConstExprIdent (id : TSyntax `x64_ident) : TermElabM Expr :=
+/-- Elaborate an `x64_ident` into a `ConstExpr`: a label, or `.` for the address of the current
+    instruction. -/
+def elabConstExprIdent (id : TSyntax `x64_ident) : TermElabM Expr := do
+  if let .node _ _ #[.atom _ "."] := id.raw then return mkConst ``ConstExpr.before_current_instruction
   return (mkApp (mkConst ``ConstExpr.label) <| ← elabIdent id)
 
 /-- Elaborate `sym@mod` into an `Expr` of type `ConstExpr`. PC-relative modifiers (`SymModifier.pcRelative`)
@@ -378,6 +382,9 @@ def elabRegOrRip (stx : TSyntax `x64_reg_or_rip) : X64ElabM Expr := withRef stx 
   | `(x64_reg_or_rip| %rip) =>
     setOperandWidth (toExpr Width.W64)
     pure (toExpr RegOrRip.rip)
+  | `(x64_reg_or_rip| %eip) =>
+    setOperandWidth (toExpr Width.W32)
+    pure (toExpr RegOrRip.rip)
   | `(x64_reg_or_rip| $r:x64_reg) =>
     return mkApp (mkConst ``RegOrRip.reg) (← elabLowReg r)
   | _ => throwError "expected memory base register"
@@ -426,7 +433,6 @@ def elabMem (stx : TSyntax `x64_mem) : X64ElabM Expr := withRef stx <| computing
     let idx ← elabLowReg idxStx
     mkAddrExpr (← seg?.mapM evalSeg) disp none (some (mkApp2 (mkConst ``AddrIndex.mk) idx (toExpr scale)))
   | `(x64_mem| $[$seg?:x64_seg]? $disp:x64_const) =>
-    setOperandWidth (toExpr Width.W64)
     let d ← elabConstExpr disp
     mkAddrExpr (← seg?.mapM evalSeg) d
   | _ => throwError "invalid memory operand"
@@ -492,20 +498,24 @@ def elabRelTarget (stx : TSyntax `x64_operand) : X64ElabM Expr := withRef stx do
     unless ← isDefEq w (toExpr Width.W64) do
       throwError "expected a 64-bit register in relative addressing position"
     pure (mkApp (mkConst ``RelRegOrMem.reg) reg)
-  | `(x64_operand| $id:x64_ident) =>
-    let lbl ← elabIdent id
-    pure <| mkApp (mkConst ``RelRegOrMem.rel) <|
-      mkApp2 (mkConst ``ConstExpr.sub) (mkApp (mkConst ``ConstExpr.label) lbl) (mkConst ``ConstExpr.after_current_instruction)
+  | `(x64_operand| $id:x64_ident) => rel (← elabConstExprIdent id)
   | `(x64_operand| $c:x64_const) =>
-    -- Labels are handled above; a symbol with a modifier (`sym@PLT`) is a relative target like them.
-    unless hasSymModifier c do throwError "absolute branch targets are not supported"
-    pure <| mkApp (mkConst ``RelRegOrMem.rel) <|
-      mkApp2 (mkConst ``ConstExpr.sub) (← elabConstExpr c (allowPcRel := true)) (mkConst ``ConstExpr.after_current_instruction)
+    -- A label or `.` with an offset, or a symbol with a modifier (`sym@PLT`), is a relative target.
+    match c with
+    | `(x64_const| $_:x64_ident + $_:num) | `(x64_const| $_:x64_ident - $_:num) => rel (← elabConstExpr c)
+    | _ =>
+      unless hasSymModifier c do throwError "absolute branch targets are not supported"
+      rel (← elabConstExpr c (allowPcRel := true))
   | `(x64_operand| $m:x64_mem) =>
     return mkApp (mkConst ``RelRegOrMem.mem) (← elabMem m)
   | `(x64_operand| ❰ $t ❱) =>
     elabAntiquot t (mkConst ``RelRegOrMem)
   | _ => throwError "invalid branch target operand"
+where
+  /-- The target `c` (a label or `.`, with an offset), relative to the end of the instruction. -/
+  rel (c : Expr) : X64ElabM Expr :=
+    pure <| mkApp (mkConst ``RelRegOrMem.rel) <|
+      mkApp2 (mkConst ``ConstExpr.sub) c (mkConst ``ConstExpr.after_current_instruction)
 
 /-- Elaborate the target of `call *t`/`jmp *t`: a register or memory operand. -/
 def elabIndirectTarget (stx : TSyntax `x64_reg_or_mem) : X64ElabM Expr := withRef stx do
@@ -790,12 +800,28 @@ def evalPrefetchOp (stx : TSyntax `x64_prefetch_op) : TermElabM PrefetchLevel :=
 -- Instruction Elaboration
 -- ============================================================================
 
-/-- Elaborate an `x64_instr` syntax node without a `lock` prefix into a `Lean.Expr` of type `Instr`.
-    Each arm extracts any mnemonic stem and width suffix upfront (passing the width to
-    `mkRegularInstr`), so that each mnemonic is split at most once and any operand disagreeing with
-    the suffix is reported against it. -/
-def elabUnlockedInstr (stx : TSyntax `x64_instr) : TermElabM Expr := withRef stx do
+/-- Elaborate an `x64_instr` syntax node into a `Lean.Expr` of type `Instr`, leaving its address width a
+    metavariable if nothing determines it (see `elabInstr`). Each arm extracts any mnemonic stem and
+    width suffix upfront (passing the width to `mkRegularInstr`), so that each mnemonic is split at
+    most once and any operand disagreeing with the suffix is reported against it. -/
+private partial def elabInstrCore (stx : TSyntax `x64_instr) : TermElabM Expr := withRef stx do
   match stx with
+  | `(x64_instr| lock $i:x64_instr) =>
+    let e ← elabInstrCore i
+    unless e.isAppOfArity ``Instr.regular 4 do
+      throwErrorAt i "lock applies to general-purpose instructions"
+    -- A doubled `lock` is not a form this grammar accepts.
+    if e.appArg! == toExpr true then throwError "invalid instruction syntax"
+    return mkApp e.appFn! (toExpr true)
+  | `(x64_instr| addr32 $i:x64_instr) =>
+    let e ← elabInstrCore i
+    unless ← isDefEq (e.getArg! 0) (toExpr Width.W32) do throwError "addr32 with 64-bit addressing"
+    instantiateMVars e
+  | `(x64_instr| {disp8} nopl $m:x64_mem) => elabMultiByteNop 1 false m
+  | `(x64_instr| {disp8} nopw $m:x64_mem) => elabMultiByteNop 1 true m
+  | `(x64_instr| {disp32} nopl $m:x64_mem) => elabMultiByteNop 4 false m
+  | `(x64_instr| {disp32} nopw $m:x64_mem) => elabMultiByteNop 4 true m
+  | `(x64_instr| $_:x64_disp_size $i:x64_instr) => elabInstrCore i
   | `(x64_instr| .align $align:num $[, $pad?:num]?) =>
     mkClosedInstr (.nopalign (getAsmNat align) (pad?.map getAsmNat))
   | `(x64_instr| $op:x64_bin_op $src:x64_operand, $dst:x64_operand) =>
@@ -1032,11 +1058,10 @@ def elabUnlockedInstr (stx : TSyntax `x64_instr) : TermElabM Expr := withRef stx
   | `(x64_instr| leave) | `(x64_instr| leaveq) =>
     mkClosedInstr .leave
   | `(x64_instr| leavew) =>
-    pure (toExpr (Instr.regular .W64 .W16 .leave false))
-  | `(x64_instr| $op:x64_string_op) => elabStringInstr op false .W64
-  | `(x64_instr| rep $op:x64_string_op) => elabStringInstr op true .W64
-  | `(x64_instr| addr32 $op:x64_string_op) => elabStringInstr op false .W32
-  | `(x64_instr| addr32 rep $op:x64_string_op) => elabStringInstr op true .W32
+    pure (mkApp4 (mkConst ``Instr.regular) (← mkFreshExprMVar (mkConst ``Width)) (toExpr Width.W16)
+      (toExpr (Operation.leave (w := .W16))) (toExpr false))
+  | `(x64_instr| $op:x64_string_op) => elabStringInstr op false
+  | `(x64_instr| rep $op:x64_string_op) => elabStringInstr op true
   | `(x64_instr| $op:x64_acc_ext_op) => pure (toExpr (← evalAccExtOp op))
   | `(x64_instr| ret) | `(x64_instr| retq) =>
     mkClosedInstr .ret
@@ -1075,6 +1100,9 @@ def elabUnlockedInstr (stx : TSyntax `x64_instr) : TermElabM Expr := withRef stx
   | `(x64_instr| nop) =>
     mkClosedInstr (.nop 1)
   | `(x64_instr| nop $sz:num) => mkClosedInstr (.nop (getAsmNat sz))
+  | `(x64_instr| data16 nop) => mkClosedInstr (.nop 2)
+  | `(x64_instr| nopl $m:x64_mem) => elabMultiByteNop 0 false m
+  | `(x64_instr| nopw $m:x64_mem) => elabMultiByteNop 0 true m
   | `(x64_instr| $op:x64_prefetch_op $m:x64_mem) =>
     let hint ← evalPrefetchOp op
     mkRegularInstr (width? := some .W64) do
@@ -1097,28 +1125,52 @@ where
     let target ← elabIdent lbl
     pure (mkApp4 (mkConst ``Instr.regular) (toExpr aw) (toExpr Width.W64)
       (mkApp2 (mkConst ``Operation.jrcxz) (toExpr Width.W64) target) (toExpr false))
-  /-- A string move or store at the address width `aw`, its width named by its suffix. -/
-  elabStringInstr (op : TSyntax `x64_string_op) (rep : Bool) (aw : Width) : TermElabM Expr := do
+  /-- A string move or store, its width named by its suffix. -/
+  elabStringInstr (op : TSyntax `x64_string_op) (rep : Bool) : TermElabM Expr := do
     let (stem, some w) ← splitWidthSuffixed op | throwErrorAt op "missing width suffix"
     let mk ← match stem with
       | "movs" => pure (mkConst ``Operation.movs)
       | "stos" => pure (mkConst ``Operation.stos)
       | _ => throwErrorAt op "invalid string instruction mnemonic '{stem}'"
-    pure (mkApp4 (mkConst ``Instr.regular) (toExpr aw) (toExpr w) (mkApp2 mk (toExpr w) (toExpr rep))
-      (toExpr false))
+    pure (mkApp4 (mkConst ``Instr.regular) (← mkFreshExprMVar (mkConst ``Width)) (toExpr w)
+      (mkApp2 mk (toExpr w) (toExpr rep)) (toExpr false))
   /-- A 64-bit instruction without operands to infer widths from. -/
-  mkClosedInstr (op : Operation .W64) : TermElabM Expr :=
-    pure (toExpr (Instr.regular .W64 .W64 op false))
+  mkClosedInstr (op : Operation .W64) : TermElabM Expr := do
+    pure (mkApp4 (mkConst ``Instr.regular) (← mkFreshExprMVar (mkConst ``Width)) (toExpr Width.W64) (toExpr op)
+      (toExpr false))
+  /-- One of the SDM's recommended multi-byte NOPs (Vol. 2B, NOP), `0F 1F /0` addressing `0(%rax)` or
+      `0(%rax,%rax,1)` with a `disp`-byte displacement and, for `nopw`, an operand-size prefix. -/
+  elabMultiByteNop (disp : Nat) (nopw : Bool) (m : TSyntax `x64_mem) : TermElabM Expr := withRef m do
+    let (a, aw) ← X64ElabM.run' (W := Width) do
+      let a ← elabMem m
+      return (a, (← get).addressWidth?.get!)
+    let isAt (idx : Option AddrIndex) : MetaM Bool :=
+      isDefEq a (toExpr ({ base := some (.reg .rax), idx } : AddrExpr))
+    let indexed? ←
+      if !(← isDefEq aw (toExpr Width.W64)) then pure none
+      else if ← isAt none then pure (some false)
+      else if ← isAt (some ⟨.rax, .W8⟩) then pure (some true)
+      else pure none
+    let len? := match disp, nopw, indexed? with
+      | 0, false, some false => some 3
+      | 1, false, some false => some 4
+      | 1, false, some true  => some 5
+      | 1, true,  some true  => some 6
+      | 4, false, some false => some 7
+      | 4, false, some true  => some 8
+      | 4, true,  some true  => some 9
+      | _, _, _ => none
+    let some len := len? | throwError "not one of the SDM's recommended multi-byte NOPs"
+    mkClosedInstr (.nop len)
 
-/-- Elaborate an `x64_instr` syntax node into a `Lean.Expr` of type `Instr`. -/
-def elabInstr (stx : TSyntax `x64_instr) : TermElabM Expr := withRef stx do
-  match stx with
-  | `(x64_instr| lock $i:x64_instr) =>
-    let e ← elabUnlockedInstr i
-    unless e.isAppOfArity ``Instr.regular 4 do
-      throwErrorAt i "lock applies to general-purpose instructions"
-    return mkApp e.appFn! (toExpr true)
-  | _ => elabUnlockedInstr stx
+/-- Elaborate an `x64_instr` syntax node into a `Lean.Expr` of type `Instr`. An instruction whose syntax
+    does not determine its address width (string instructions, absolute addresses, no memory operand)
+    has 64-bit addressing, or 32-bit with an `addr32` prefix. -/
+def elabInstr (stx : TSyntax `x64_instr) : TermElabM Expr := do
+  let e ← elabInstrCore stx
+  let aw ← instantiateMVars (e.getArg! 0)
+  if aw.isMVar then aw.mvarId!.assign (toExpr Width.W64)
+  instantiateMVars e
 
 -- ============================================================================
 -- Directive & Program Elaboration
