@@ -979,6 +979,19 @@ info: ⸨prog|
 -- Test: the Intel spellings of the accumulator sign extensions
 #guard ⸨prog| cbw; cwde; cdqe; cwd; cdq; cqo ⸩ = ⸨prog| cbtw; cwtl; cltq; cwtd; cltd; cqto ⸩
 
+-- Test: `ud2`, `hlt`, `endbr64` and `mfence`, which have no operands
+/--
+info: ⸨prog|
+  endbr64
+  mfence
+  hlt
+  ud2⸩ : List _root_.Directive
+-/
+#guard_msgs (whitespace := lax) in
+#check ⸨prog| endbr64; mfence; hlt; ud2 ⸩
+
+#guard ⸨instr| ud2 ⸩ = Instr.regular .W64 .W64 .ud2
+
 -- Test: `jrcxz`/`jecxz`/`jcxz` pick the address size from the mnemonic
 /--
 info: ⸨prog|

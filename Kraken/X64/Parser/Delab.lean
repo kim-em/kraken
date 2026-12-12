@@ -803,6 +803,18 @@ private def delabOperation (aw : Width) (w? : Option Width) : X64DelabM (TSyntax
   | Operation.ret _ =>
     unless w? == some .W64 do failure
     `(x64_instr| ret)
+  | Operation.ud2 _ =>
+    unless w? == some .W64 do failure
+    `(x64_instr| ud2)
+  | Operation.hlt _ =>
+    unless w? == some .W64 do failure
+    `(x64_instr| hlt)
+  | Operation.endbr64 _ =>
+    unless w? == some .W64 do failure
+    `(x64_instr| endbr64)
+  | Operation.mfence _ =>
+    unless w? == some .W64 do failure
+    `(x64_instr| mfence)
   | Operation.call _ _ =>
     unless w? == some .W64 do failure
     if let some target ← withNaryArg 1 (delabIndirectTarget aw) then
