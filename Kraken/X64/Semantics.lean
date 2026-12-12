@@ -302,7 +302,7 @@ def MachineData.storeAvx (s : MachineData) (addr : BitVec 64) {w : AvxWidth} (v 
 
 /-- The values of relocation modifiers (`ConstExpr.sym`), which the linker and loader supply and
 the program layout (`Labels`) does not determine. Kraken only evaluates through a resolver; the
-low-priority default instance, which `Executable.step` uses, resolves nothing. -/
+low-priority default instance resolves nothing. `Executable.step` uses `Executable.resolver`. -/
 class SymbolResolver where
   symbol? : SymModifier → Label → Option Int64 := fun _ _ => none
 export SymbolResolver (symbol?)
@@ -1109,8 +1109,36 @@ theorem inert_of_size_zero {prog : Program} [layout : Layout prog] [Labels] [Sym
 def Executable.directivesFromLabel (e : Executable) (l : Label) : List (Kraken.Sized Directive) :=
   e.program.dropWhile (·.directive != .label l)
 
+/-- The resolver of an executable reads the symbol values supplied by the linker. -/
+@[instance_reducible]
+def Kraken.Executable.resolver (e : _root_.Executable) : SymbolResolver :=
+  { symbol? m l := e.resolve? (.sym m l) }
+
+/-- `e` with the symbol values of `R`. `Program.toExecutable` resolves no symbols. -/
+def Kraken.Executable.withResolver (e : _root_.Executable) (R : SymbolResolver) :
+    _root_.Executable :=
+  { e with resolve? | .sym m l => R.symbol? m l | _ => none }
+
+@[simp] theorem Kraken.Executable.resolver_withResolver (e : _root_.Executable)
+    (R : SymbolResolver) : (e.withResolver R).resolver = R := rfl
+
+@[simp] theorem Kraken.Executable.withAddresses_withResolver (e : _root_.Executable)
+    (R : SymbolResolver) : (e.withResolver R).withAddresses = e.withAddresses := by
+  simp only [withAddresses_eq_mapIdx]
+  rfl
+
+@[simp] theorem Kraken.Executable.labels_withResolver (e : _root_.Executable)
+    (R : SymbolResolver) : (e.withResolver R).labels = e.labels := by
+  simp only [labels, withAddresses_withResolver]
+
+@[simp] theorem Kraken.Executable.directivesAtAddress_withResolver (e : _root_.Executable)
+    (R : SymbolResolver) (a : Int64) :
+    (e.withResolver R).directivesAtAddress a = e.directivesAtAddress a := by
+  simp only [directivesAtAddress, withAddresses_withResolver]
+
 def Executable.step (e : Executable) (s : MachineState) (ret : MachineState → Effects) : Effects :=
   let := e.labels
+  let := e.resolver
   Directives.interp (e.directivesAtAddress s.pc) s.data s.pc (fun pc s => ret ⟨s, pc⟩)
 
 -- -- Concrete evaluators for expedient testing
