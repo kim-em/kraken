@@ -525,6 +525,7 @@ syntax withPosition(x64_push_op ppSpace lineEq x64_operand) : x64_instr
 syntax withPosition(x64_pop_op ppSpace lineEq x64_operand) : x64_instr
 syntax &"leave"  : x64_instr
 syntax &"leaveq" : x64_instr
+syntax &"leavew" : x64_instr
 syntax x64_string_op : x64_instr
 syntax withPosition(&"rep" ppSpace lineEq x64_string_op) : x64_instr
 /-- 32-bit addressing, which the implicit operands of a string instruction cannot show. -/

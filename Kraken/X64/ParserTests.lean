@@ -102,6 +102,16 @@ info: ⸨prog|
 
 #guard ⸨instr| leave ⸩ = Instr.regular .W64 .W64 .leave
 
+-- Test: `leavew` pops a 16-bit frame pointer
+/--
+info: ⸨prog|
+  leavew⸩ : List _root_.Directive
+-/
+#guard_msgs (whitespace := lax) in
+#check ⸨prog| leavew ⸩
+
+#guard ⸨instr| leavew ⸩ = Instr.regular .W64 .W16 .leave
+
 -- Test: Memory operand with displacement
 /--
 info: ⸨prog|

@@ -78,7 +78,7 @@ def operation {w} (aw : Width) (op : Operation w) : String :=
   | .movzx d x => s!"movzx {rm aw x}, {rm aw d}"
   | .push x => one "push" (operand aw x)
   | .pop d => one "pop" (rm aw d)
-  | .leave => "leave"
+  | .leave => if w == .W64 then "leave" else s!"leave{s}"
   | .movs rep => s!"{stringPrefix aw rep}movs{s}"
   | .stos rep => s!"{stringPrefix aw rep}stos{s}"
   | .setcc cc d => s!"set{cc} {rm aw d}"
