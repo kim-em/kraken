@@ -470,6 +470,12 @@ set_option maxHeartbeats 1000000
     src.interp s p (fun src s =>
     let v := if cc.interp s.status then src else s.regs.get dst
     next (s.setReg dst v))
+  | .cbw =>
+    let a := s.regs.get (.low .rax w)
+    next (s.setReg (.low .rax w) ((a.take (w.bits / 2)).signExtend _))
+  | .cwd =>
+    let a := s.regs.get (.low .rax w)
+    next (s.setReg (.low .rdx w) (a.sshiftRight (w.bits - 1)))
 -- Arithmetic
   | .lea dst src => next (s.setReg dst ((src.interp s.regs p).zeroExtend _))
   | .add dst src =>

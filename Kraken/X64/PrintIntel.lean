@@ -145,6 +145,8 @@ def Operation.toStr {w} (op : Operation w) (addr_w : Width := .W64) : String := 
   | .movzx dst src => s!"movzx {dst.toStr addr_w}, {src.toStr addr_w}"
   | .push src => s!"push {src.toStr addr_w}"
   | .pop dst => s!"pop {dst.toStr addr_w}"
+  | .cbw => match w with | .W16 => "cbw" | .W32 => "cwde" | _ => "cdqe"
+  | .cwd => match w with | .W16 => "cwd" | .W32 => "cdq" | _ => "cqo"
   | .movs rep => s!"{stringPrefix addr_w rep}movs{stringSuffix w}"
   | .stos rep => s!"{stringPrefix addr_w rep}stos{stringSuffix w}"
   | .setcc cc dst => s!"set{cc} {dst.toStr addr_w}"

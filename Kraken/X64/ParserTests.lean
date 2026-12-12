@@ -926,6 +926,25 @@ info: ⸨prog|
 #guard_msgs (whitespace := lax) in
 #check ⸨prog| cld; std ⸩
 
+-- Test: accumulator sign extension, whose mnemonic fixes the operation size
+/--
+info: ⸨prog|
+  cbtw
+  cwtl
+  cltq
+  cwtd
+  cltd
+  cqto⸩ : List _root_.Directive
+-/
+#guard_msgs (whitespace := lax) in
+#check ⸨prog| cbtw; cwtl; cltq; cwtd; cltd; cqto ⸩
+
+#guard ⸨instr| cbtw ⸩ = Instr.regular .W64 .W16 .cbw
+#guard ⸨instr| cqto ⸩ = Instr.regular .W64 .W64 .cwd
+
+-- Test: the Intel spellings of the accumulator sign extensions
+#guard ⸨prog| cbw; cwde; cdqe; cwd; cdq; cqo ⸩ = ⸨prog| cbtw; cwtl; cltq; cwtd; cltd; cqto ⸩
+
 -- Test: `jrcxz`/`jecxz`/`jcxz` pick the address size from the mnemonic
 /--
 info: ⸨prog|
