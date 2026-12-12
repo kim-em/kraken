@@ -426,7 +426,7 @@ info: regular Width.W64 Width.W64 (Operation.lea (⸨reg| %rdx ⸩) { base := no
 -/
 #guard_msgs in
 variable (i : Option AddrIndex) in
-#check (Instr.regular .W64 .W64 (.lea (.low .rdx .W64) ⟨none, i, .int64 5⟩) false : Instr)
+#check (Instr.regular .W64 .W64 (.lea (.low .rdx .W64) ⟨none, i, .int64 5, none⟩) false : Instr)
 
 /--
 info: ⸨prog|
@@ -434,6 +434,37 @@ info: ⸨prog|
 -/
 #guard_msgs (whitespace := lax) in
 #check ⸨prog| leaq 16(%ebp, %ecx, 4), %rax ⸩
+
+section segment_overrides
+
+#guard ⸨instr| movq %fs:0, %rax ⸩ = Instr.regular .W64 .W64
+  (.mov (.reg (.low .rax .W64)) (.mem { base := none, idx := none, disp := .int64 0, seg := some .fs })) false
+#guard ⸨instr| movl %fs:sym, %eax ⸩ = Instr.regular .W64 .W32
+  (.mov (.reg (.low .rax .W32)) (.mem { base := none, idx := none, disp := .label "sym", seg := some .fs })) false
+#guard ⸨instr| addq %gs:8(%rax, %rbx, 4), %rcx ⸩ = Instr.regular .W64 .W64
+  (.add (.reg (.low .rcx .W64))
+    (.mem { base := some (.reg .rax), idx := some ⟨.rbx, .W32⟩, disp := .int64 8, seg := some .gs })) false
+#guard ⸨instr| movb $1, %fs:(, %ecx, 8) ⸩ = Instr.regular .W32 .W8
+  (.mov (.mem { base := none, idx := some ⟨.rcx, .W64⟩, disp := .int64 0, seg := some .fs }) (.imm (.int64 1))) false
+#guard ⸨instr| leaq %fs:8(%rax), %rcx ⸩ = Instr.regular .W64 .W64
+  (.lea (.low .rcx .W64) { base := some (.reg .rax), idx := none, disp := .int64 8, seg := some .fs }) false
+
+/--
+info: ⸨prog|
+  movq %fs:40, %rax
+  movl %fs:sym, %eax
+  movq %rax, %gs:-8(%rbp, %rcx, 8)
+  movb $1, %fs:(%eax)⸩ : List _root_.Directive
+-/
+#guard_msgs (whitespace := lax) in
+#check ⸨prog|
+  movq %fs:0x28, %rax
+  movl %fs:sym, %eax
+  movq %rax, %gs:-8(%rbp, %rcx, 8)
+  movb $1, %fs:(%eax)
+⸩
+
+end segment_overrides
 
 section data_words
 
@@ -543,7 +574,7 @@ local elab "elabX64% " s:str : term => elabX64 s.getString
 #guard_msgs in
 #check elabX64% ".long"
 
-/-- error: <input>:1:12: expected x64_reg_name -/
+/-- error: <input>:1:12: expected 'fs', 'gs' or x64_reg_name -/
 #guard_msgs in
 #check elabX64% "xorq %rax, %unlikely"
 
@@ -1077,7 +1108,7 @@ end string_instructions
 section lock_prefix
 
 #guard ⸨instr| lock addq $1, (%rsp) ⸩ =
-  Instr.regular .W64 .W64 (.add (.mem ⟨some (.reg .rsp), none, .int64 0⟩) (.imm (.int64 1))) true
+  Instr.regular .W64 .W64 (.add (.mem ⟨some (.reg .rsp), none, .int64 0, none⟩) (.imm (.int64 1))) true
 #guard ⸨instr| lock xadd %eax, (%rsp) ⸩ ≠ ⸨instr| xadd %eax, (%rsp) ⸩
 
 /--
@@ -1248,13 +1279,14 @@ section prefetch_instructions
     prefetcht0 16(, %rdx, 8)
     prefetchnta 4096
   ⸩ = [
-    .instr (.regular .W64 .W64 (.prefetch .t0 ⟨some (.reg .rax), none, .int64 0⟩) false),
-    .instr (.regular .W64 .W64 (.prefetch .t1 ⟨some (.reg .rsi), some ⟨.rcx, .W32⟩, .int64 64⟩) false),
-    .instr (.regular .W32 .W64 (.prefetch .t2 ⟨some (.reg .rax), none, .int64 0⟩) false),
+    .instr (.regular .W64 .W64 (.prefetch .t0 ⟨some (.reg .rax), none, .int64 0, none⟩) false),
     .instr (.regular .W64 .W64
-      (.prefetch .nta ⟨some .rip, none, .sub (.label "sym") .after_current_instruction⟩) false),
-    .instr (.regular .W64 .W64 (.prefetch .t0 ⟨none, some ⟨.rdx, .W64⟩, .int64 16⟩) false),
-    .instr (.regular .W64 .W64 (.prefetch .nta ⟨none, none, .int64 4096⟩) false)
+      (.prefetch .t1 ⟨some (.reg .rsi), some ⟨.rcx, .W32⟩, .int64 64, none⟩) false),
+    .instr (.regular .W32 .W64 (.prefetch .t2 ⟨some (.reg .rax), none, .int64 0, none⟩) false),
+    .instr (.regular .W64 .W64
+      (.prefetch .nta ⟨some .rip, none, .sub (.label "sym") .after_current_instruction, none⟩) false),
+    .instr (.regular .W64 .W64 (.prefetch .t0 ⟨none, some ⟨.rdx, .W64⟩, .int64 16, none⟩) false),
+    .instr (.regular .W64 .W64 (.prefetch .nta ⟨none, none, .int64 4096, none⟩) false)
   ]
 
 run_meta do

@@ -336,12 +336,24 @@ private def isBareConstAntiquot (stx : TSyntax `x64_const) : Bool :=
     | _                    => false
   | _                           => false
 
+/-- Delaborate a concrete `Option Segment` into an optional `x64_seg`. -/
+private def delabSeg? (e : Expr) : DelabM (Option (TSyntax `x64_seg)) :=
+  match_expr e with
+  | Option.none _ => pure none
+  | Option.some _ sgExpr =>
+    match_expr sgExpr with
+    | Segment.fs => some <$> `(x64_seg| %fs:)
+    | Segment.gs => some <$> `(x64_seg| %gs:)
+    | _ => failure
+  | _ => failure
+
 /-- Delaborate an `AddrExpr` at address width `aw` into an `x64_mem`. -/
 def delabMem (aw : Width) : X64DelabM (TSyntax `x64_mem) := do
   if (← get).hasMem then failure
   modify ({ · with hasMem := true })
   match_expr ← getExpr with
-  | AddrExpr.mk baseOpt idxOpt dispExpr =>
+  | AddrExpr.mk baseOpt idxOpt dispExpr segOpt =>
+    let seg? ← delabSeg? segOpt
     match_expr baseOpt with
     | Option.some _ baseExpr =>
       let baseStx ← withNaryArg 0 (withAppArg (delabRegOrRip aw))
@@ -362,14 +374,14 @@ def delabMem (aw : Width) : X64DelabM (TSyntax `x64_mem) := do
           some <$> withNaryArg 2 delabConstExpr
       let stx ← match_expr idxOpt with
         | Option.none _ =>
-          `(x64_mem| $[$disp?:x64_const]?($baseStx:x64_reg_or_rip))
+          `(x64_mem| $[$seg?:x64_seg]? $[$disp?:x64_const]?($baseStx:x64_reg_or_rip))
         | Option.some _ idxExpr =>
           match_expr idxExpr with
           | AddrIndex.mk _ scaleExpr =>
             let some scale := evalWidth? scaleExpr | failure
             let idxReg ← withNaryArg 1 (withAppArg (withNaryArg 0 (delabLowReg aw)))
             let sc? := delabScale? scale
-            `(x64_mem| $[$disp?:x64_const]?($baseStx:x64_reg_or_rip, $idxReg:x64_reg $[, $sc?:num]?))
+            `(x64_mem| $[$seg?:x64_seg]? $[$disp?:x64_const]?($baseStx:x64_reg_or_rip, $idxReg:x64_reg $[, $sc?:num]?))
           | _ => failure
         | _ => failure
       annotateStx stx
@@ -382,12 +394,12 @@ def delabMem (aw : Width) : X64DelabM (TSyntax `x64_mem) := do
         let sc? := delabScale? scale
         let disp? : Option (TSyntax `x64_const) ←
           if isZeroDisp dispExpr then pure none else some <$> withNaryArg 2 delabConstExpr
-        annotateStx (← `(x64_mem| $[$disp?:x64_const]?(, $idxReg:x64_reg $[, $sc?:num]?)))
+        annotateStx (← `(x64_mem| $[$seg?:x64_seg]? $[$disp?:x64_const]?(, $idxReg:x64_reg $[, $sc?:num]?)))
       | Option.none _ =>
         unless aw == .W64 do failure
         let disp ← withNaryArg 2 delabConstExpr
         if isBareConstAntiquot disp then failure
-        annotateStx (← `(x64_mem| $disp:x64_const))
+        annotateStx (← `(x64_mem| $[$seg?:x64_seg]? $disp:x64_const))
       | _ => failure
     | _ => failure
   | _ => failure
@@ -490,7 +502,7 @@ def delabRelTarget (aw : Width) : X64DelabM (TSyntax `x64_operand) :=
         annotateStx (← `(x64_operand| $r:x64_reg))
       | RelRegOrMem.mem mExpr =>
         match_expr mExpr with
-        | AddrExpr.mk baseOpt _ _ =>
+        | AddrExpr.mk baseOpt _ _ _ =>
           unless baseOpt.isAppOfArity ``Option.some 2 do failure
           let m ← withAppArg (delabMem aw)
           annotateStx (← `(x64_operand| $m:x64_mem))

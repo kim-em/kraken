@@ -34,6 +34,11 @@ TIMEOUT_SECONDS = 50
 # is 0, so PF of rsp arithmetic (e.g. `subq $8, %rsp`) is predictable.
 STACK = 0x7ffecafee200
 STACK_SIZE = 800
+# Kraken's FS and GS bases (`fsBase` and `initData` in KrakenRunnerX64.lean): the start and the middle
+# of the stack mapping, so that `%fs:`/`%gs:` operands with small displacements access it. The qword
+# at FS_BASE holds FS_BASE, as in the System V ABI's TLS layout.
+FS_BASE = STACK - STACK_SIZE
+GS_BASE = STACK - STACK_SIZE // 2
 # The dumped machine state: GPRs, rflags, then vector registers (see `parse_raw_state`).
 VECTOR_BASE = (len(REGS) + 1) * 8
 STATE_BYTES = VECTOR_BASE + VECTOR_BYTES * len(ZMMS)
@@ -77,8 +82,14 @@ def if_avx512(then_insns: Sequence[str], else_insns: Sequence[str] = ()) -> List
 
 def reset_state() -> str:
     """Assembly that sets up Kraken's initial state (`initData` in KrakenRunnerX64.lean): rsp = STACK,
-    rflags = 0, the stack filled with 0xff, and all other GPRs and vector registers zero. Detects
-    AVX-512F at runtime (Intel SDM Vol. 1, 15.2) so one binary works natively and under SDE."""
+    rflags = 0, the stack filled with 0xff except for FS_BASE at FS_BASE, the FS and GS bases FS_BASE
+    and GS_BASE, and all other GPRs and vector registers zero. Detects AVX-512F at runtime (Intel SDM
+    Vol. 1, 15.2) so one binary works natively and under SDE. The bases are set with Linux's
+    arch_prctl (syscall 158, with ARCH_SET_FS = 0x1002 and ARCH_SET_GS = 0x1001), since
+    `wrfsbase`/`wrgsbase` need kernel support. Intel SDE fails when the qword at the FS base is all
+    ones, so the FS base is set after the stack is filled."""
+    set_base = lambda code, base: [
+        "movq $158, %rax", f"movq ${code:#x}, %rdi", f"movq ${base:#x}, %rsi", "syscall"]
     insns = [
         "vzeroall",
         # vzeroall leaves zmm16..31 alone.
@@ -90,6 +101,10 @@ def reset_state() -> str:
         "movb $0xff, %al",
         f"movq ${STACK_SIZE}, %rcx",
         "rep stosb                   # memset(rdi, al, rcx)",
+        f"movq ${FS_BASE:#x}, %rax",
+        "movq %rax, (%rax)",
+        *set_base(0x1002, FS_BASE),
+        *set_base(0x1001, GS_BASE),
         *[f"movq $0, %{r}" for r in REGS if r != "rsp"],
     ]
     return "\n    " + "\n    ".join(insns) + "\n"
