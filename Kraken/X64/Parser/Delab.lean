@@ -468,6 +468,18 @@ def delabAvxShiftCount (aw : Width) : X64DelabM (TSyntax `x64_avx_shift_count) :
     annotateStx (← `(x64_avx_shift_count| $imm:x64_imm))
   | _ => failure
 
+/-- Delaborate the register or memory target of an indirect branch (`call *t`), if it is one. -/
+def delabIndirectTarget (aw : Width) : X64DelabM (Option (TSyntax `x64_reg_or_mem)) := do
+  match_expr ← getExpr with
+  | RelRegOrMem.reg _ =>
+    unless aw == .W64 do failure
+    let r ← withAppArg delabReg
+    return some (← annotateStx (← `(x64_reg_or_mem| $r:x64_reg)))
+  | RelRegOrMem.mem _ =>
+    let m ← withAppArg (delabMem aw)
+    return some (← annotateStx (← `(x64_reg_or_mem| $m:x64_mem)))
+  | _ => return none
+
 /-- Delaborate a `RelRegOrMem` branch target into an `x64_operand`, falling back to `❰t❱` for open terms. -/
 def delabRelTarget (aw : Width) : X64DelabM (TSyntax `x64_operand) :=
   tryX64Delab
@@ -786,12 +798,18 @@ private def delabOperation (aw : Width) (w? : Option Width) : X64DelabM (TSyntax
     `(x64_instr| ret)
   | Operation.call _ _ =>
     unless w? == some .W64 do failure
-    let target ← withNaryArg 1 (delabRelTarget aw)
-    `(x64_instr| call $target:x64_operand)
+    if let some target ← withNaryArg 1 (delabIndirectTarget aw) then
+      `(x64_instr| call * $target:x64_reg_or_mem)
+    else
+      let target ← withNaryArg 1 (delabRelTarget aw)
+      `(x64_instr| call $target:x64_operand)
   | Operation.jmp _ _ =>
     unless w? == some .W64 do failure
-    let target ← withNaryArg 1 (delabRelTarget aw)
-    `(x64_instr| jmp $target:x64_operand)
+    if let some target ← withNaryArg 1 (delabIndirectTarget aw) then
+      `(x64_instr| jmp * $target:x64_reg_or_mem)
+    else
+      let target ← withNaryArg 1 (delabRelTarget aw)
+      `(x64_instr| jmp $target:x64_operand)
   | Operation.jcc _ ccExpr _ =>
     unless w? == some .W64 do failure
     let some cc := evalCondCode? ccExpr | failure

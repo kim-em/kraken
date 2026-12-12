@@ -462,6 +462,13 @@ def elabRelTarget (stx : TSyntax `x64_operand) : X64ElabM Expr := withRef stx do
     elabAntiquot t (mkConst ``RelRegOrMem)
   | _ => throwError "invalid branch target operand"
 
+/-- Elaborate the target of `call *t`/`jmp *t`: a register or memory operand. -/
+def elabIndirectTarget (stx : TSyntax `x64_reg_or_mem) : X64ElabM Expr := withRef stx do
+  match stx with
+  | `(x64_reg_or_mem| $r:x64_reg) => elabRelTarget (← `(x64_operand| $r:x64_reg))
+  | `(x64_reg_or_mem| $m:x64_mem) => return mkApp (mkConst ``RelRegOrMem.mem) (← elabMem m)
+  | _ => throwError "invalid indirect branch target"
+
 /-- Elaborate an `x64_shift_count` (`$imm` or `%cl`) into an `Expr` of type `ShiftCountExpr`. -/
 def elabShiftCount (stx : TSyntax `x64_shift_count) : TermElabM Expr := withRef stx do
   if stx.raw.isAntiquot then
@@ -1020,6 +1027,16 @@ def elabInstr (stx : TSyntax `x64_instr) : TermElabM Expr := withRef stx do
     mkClosedInstr .cld
   | `(x64_instr| std) =>
     mkClosedInstr .std
+  | `(x64_instr| call * $target:x64_reg_or_mem) | `(x64_instr| callq * $target:x64_reg_or_mem) =>
+    mkRegularInstr (width? := some .W64) do
+      let mk := mkConst ``Operation.call
+      let target ← elabIndirectTarget target
+      mkAppWidth mk #[target]
+  | `(x64_instr| jmp * $target:x64_reg_or_mem) | `(x64_instr| jmpq * $target:x64_reg_or_mem) =>
+    mkRegularInstr (width? := some .W64) do
+      let mk := mkConst ``Operation.jmp
+      let target ← elabIndirectTarget target
+      mkAppWidth mk #[target]
   | `(x64_instr| call $target:x64_operand) | `(x64_instr| callq $target:x64_operand) =>
     mkRegularInstr (width? := some .W64) do
       let mk := mkConst ``Operation.call

@@ -575,6 +575,11 @@ syntax withPosition(&"call"  ppSpace lineEq x64_operand) : x64_instr
 syntax withPosition(&"callq" ppSpace lineEq x64_operand) : x64_instr
 syntax withPosition(&"jmp"   ppSpace lineEq x64_operand) : x64_instr
 syntax withPosition(&"jmpq"  ppSpace lineEq x64_operand) : x64_instr
+/-- Indirect branches, `call *%rax`. As in GNU `as`, the `*` is optional. -/
+syntax withPosition(&"call"  ppSpace lineEq "*" x64_reg_or_mem) : x64_instr
+syntax withPosition(&"callq" ppSpace lineEq "*" x64_reg_or_mem) : x64_instr
+syntax withPosition(&"jmp"   ppSpace lineEq "*" x64_reg_or_mem) : x64_instr
+syntax withPosition(&"jmpq"  ppSpace lineEq "*" x64_reg_or_mem) : x64_instr
 syntax &"nop" : x64_instr
 syntax withPosition(&"nop" ppSpace lineEq num) : x64_instr
 syntax withPosition(x64_prefetch_op ppSpace lineEq x64_mem) : x64_instr
