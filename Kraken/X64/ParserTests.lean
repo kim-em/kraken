@@ -100,7 +100,7 @@ info: ⸨prog|
 #guard_msgs (whitespace := lax) in
 #check ⸨prog| leave; leaveq ⸩
 
-#guard ⸨instr| leave ⸩ = Instr.regular .W64 .W64 .leave
+#guard ⸨instr| leave ⸩ = Instr.regular .W64 .W64 .leave false
 
 -- Test: Memory operand with displacement
 /--
@@ -422,11 +422,11 @@ info: ⸨prog|
 
 -- Test: with no base, an index that is not a literal `none` must not be dropped
 /--
-info: regular Width.W64 Width.W64 (Operation.lea (⸨reg| %rdx ⸩) { base := none, idx := i, disp := ⸨const| 5 ⸩ }) : Instr
+info: regular Width.W64 Width.W64 (Operation.lea (⸨reg| %rdx ⸩) { base := none, idx := i, disp := ⸨const| 5 ⸩ }) false : Instr
 -/
 #guard_msgs in
 variable (i : Option AddrIndex) in
-#check (Instr.regular .W64 .W64 (.lea (.low .rdx .W64) ⟨none, i, .int64 5⟩) : Instr)
+#check (Instr.regular .W64 .W64 (.lea (.low .rdx .W64) ⟨none, i, .int64 5⟩) false : Instr)
 
 /--
 info: ⸨prog|
@@ -605,6 +605,14 @@ local elab "elabX64% " s:str : term => elabX64 s.getString
 /-- error: <input>:1:0: expected end of input -/
 #guard_msgs in
 #check elabX64% "foo\n:"
+
+/-- error: lock applies to general-purpose instructions -/
+#guard_msgs in
+#check ⸨prog| lock vmovups %ymm0, (%rsp) ⸩
+
+/-- error: invalid instruction syntax -/
+#guard_msgs in
+#check ⸨prog| lock lock incq (%rsp) ⸩
 
 end error_reporting
 
@@ -809,7 +817,7 @@ info: ⸨prog|
   ret⸩ : List _root_.Directive
 -/
 #guard_msgs in
-#check ⸨prog| ❰.label "foo"❱; ❰.instr <| .regular .W64 .W64 .ret❱ ⸩
+#check ⸨prog| ❰.label "foo"❱; ❰.instr <| .regular .W64 .W64 .ret false❱ ⸩
 
 -- Test: label antiquotations (`x64_ident`)
 variable (lbl : Kraken.Label)
@@ -983,8 +991,8 @@ info: ⸨prog|
 #guard_msgs (whitespace := lax) in
 #check ⸨prog| cbtw; cwtl; cltq; cwtd; cltd; cqto ⸩
 
-#guard ⸨instr| cbtw ⸩ = Instr.regular .W64 .W16 .cbw
-#guard ⸨instr| cqto ⸩ = Instr.regular .W64 .W64 .cwd
+#guard ⸨instr| cbtw ⸩ = Instr.regular .W64 .W16 .cbw false
+#guard ⸨instr| cqto ⸩ = Instr.regular .W64 .W64 .cwd false
 
 -- Test: the Intel spellings of the accumulator sign extensions
 #guard ⸨prog| cbw; cwde; cdqe; cwd; cdq; cqo ⸩ = ⸨prog| cbtw; cwtl; cltq; cwtd; cltd; cqto ⸩
@@ -1000,7 +1008,7 @@ info: ⸨prog|
 #guard_msgs (whitespace := lax) in
 #check ⸨prog| endbr64; mfence; hlt; ud2 ⸩
 
-#guard ⸨instr| ud2 ⸩ = Instr.regular .W64 .W64 .ud2
+#guard ⸨instr| ud2 ⸩ = Instr.regular .W64 .W64 .ud2 false
 
 -- Test: `jrcxz`/`jecxz`/`jcxz` pick the address size from the mnemonic
 /--
@@ -1046,8 +1054,8 @@ addr32 rep stosw
 ⸩
   ].allM agreesWithCombinatorParser
 
-#guard ⸨instr| addr32 rep movsb ⸩ = Instr.regular .W32 .W8 (.movs true)
-#guard ⸨instr| stosq ⸩ = Instr.regular .W64 .W64 (.stos false)
+#guard ⸨instr| addr32 rep movsb ⸩ = Instr.regular .W32 .W8 (.movs true) false
+#guard ⸨instr| stosq ⸩ = Instr.regular .W64 .W64 (.stos false) false
 
 /--
 info: ⸨prog|
@@ -1065,6 +1073,33 @@ info: ⸨prog|
 ⸩
 
 end string_instructions
+
+section lock_prefix
+
+#guard ⸨instr| lock addq $1, (%rsp) ⸩ =
+  Instr.regular .W64 .W64 (.add (.mem ⟨some (.reg .rsp), none, .int64 0⟩) (.imm (.int64 1))) true
+#guard ⸨instr| lock xadd %eax, (%rsp) ⸩ ≠ ⸨instr| xadd %eax, (%rsp) ⸩
+
+/--
+info: ⸨prog|
+  lock addq $1, (%rsp)
+  lock xadd %eax, 8(%rsp)
+  lock cmpxchg %rcx, (%rdi)
+  lock cmpxchg16b (%rsi)
+  lock xchgq %rax, (%rsp)
+  lock btcl %eax, (%rsp)⸩ : List _root_.Directive
+-/
+#guard_msgs in
+#check ⸨prog|
+  lock addq $1, (%rsp)
+  lock xaddl %eax, 8(%rsp)
+  lock cmpxchg %rcx, (%rdi)
+  lock cmpxchg16b (%rsi)
+  lock xchg (%rsp), %rax
+  lock btcl %eax, (%rsp)
+⸩
+
+end lock_prefix
 
 section sse_and_vex
 
@@ -1213,13 +1248,13 @@ section prefetch_instructions
     prefetcht0 16(, %rdx, 8)
     prefetchnta 4096
   ⸩ = [
-    .instr (.regular .W64 .W64 (.prefetch .t0 ⟨some (.reg .rax), none, .int64 0⟩)),
-    .instr (.regular .W64 .W64 (.prefetch .t1 ⟨some (.reg .rsi), some ⟨.rcx, .W32⟩, .int64 64⟩)),
-    .instr (.regular .W32 .W64 (.prefetch .t2 ⟨some (.reg .rax), none, .int64 0⟩)),
+    .instr (.regular .W64 .W64 (.prefetch .t0 ⟨some (.reg .rax), none, .int64 0⟩) false),
+    .instr (.regular .W64 .W64 (.prefetch .t1 ⟨some (.reg .rsi), some ⟨.rcx, .W32⟩, .int64 64⟩) false),
+    .instr (.regular .W32 .W64 (.prefetch .t2 ⟨some (.reg .rax), none, .int64 0⟩) false),
     .instr (.regular .W64 .W64
-      (.prefetch .nta ⟨some .rip, none, .sub (.label "sym") .after_current_instruction⟩)),
-    .instr (.regular .W64 .W64 (.prefetch .t0 ⟨none, some ⟨.rdx, .W64⟩, .int64 16⟩)),
-    .instr (.regular .W64 .W64 (.prefetch .nta ⟨none, none, .int64 4096⟩))
+      (.prefetch .nta ⟨some .rip, none, .sub (.label "sym") .after_current_instruction⟩) false),
+    .instr (.regular .W64 .W64 (.prefetch .t0 ⟨none, some ⟨.rdx, .W64⟩, .int64 16⟩) false),
+    .instr (.regular .W64 .W64 (.prefetch .nta ⟨none, none, .int64 4096⟩) false)
   ]
 
 run_meta do
@@ -1237,9 +1272,9 @@ run_meta do
 
 end prefetch_instructions
 
-#guard ⸨instr| divq %rcx ⸩ = Instr.regular .W64 .W64 (.div (.reg (.low .rcx .W64)))
-#guard ⸨instr| idivb 8(%rsp) ⸩ = Instr.regular .W64 .W8 (.idiv (.mem { base := some (.reg .rsp), idx := none, disp := .int64 8 }))
-#guard ⸨instr| idiv %r9w ⸩ = Instr.regular .W64 .W16 (.idiv (.reg (.low .r9 .W16)))
+#guard ⸨instr| divq %rcx ⸩ = Instr.regular .W64 .W64 (.div (.reg (.low .rcx .W64))) false
+#guard ⸨instr| idivb 8(%rsp) ⸩ = Instr.regular .W64 .W8 (.idiv (.mem { base := some (.reg .rsp), idx := none, disp := .int64 8 })) false
+#guard ⸨instr| idiv %r9w ⸩ = Instr.regular .W64 .W16 (.idiv (.reg (.low .r9 .W16))) false
 
 run_meta do
   let checkDelab (stx : TSyntax `term) (expected : String) : Elab.Term.TermElabM Unit := do

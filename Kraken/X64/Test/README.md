@@ -58,7 +58,7 @@ nondeterministic flags, and sandwich instructions that:
 
   * are generally equally distributed among mnemonics
     * `rep` + a mnemonic counts as a new unique mnemonic
-    * `addr32` does not make a mnemonic unique
+    * `addr32` and `lock` do not make a mnemonic unique
     * condition codes distinguish mnemonics
   * are well-behaved
     * they assemble

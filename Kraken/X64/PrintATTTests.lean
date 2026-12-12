@@ -67,6 +67,8 @@ def corpus : List String := [
   "xaddq %rax, (%rsp)", "xadd %al, %bl", "xaddl %eax, 4(%rsp)", "xaddw %ax, %ax",
   "cmpxchgq %rbx, (%rsp)", "cmpxchg %ecx, %edx", "cmpxchgb %ah, (%rax)", "cmpxchgw %ax, 2(%rsp)",
   "cmpxchg16b (%rsp)", "cmpxchg16b 16(%rax,%rbx,8)", "cmpxchg16b (%eax)",
+  "lock addq $1, (%rsp)", "lock xaddl %eax, (%rsp)", "lock cmpxchgb %cl, 1(%rax)", "lock cmpxchg16b (%rsp)",
+  "lock xchgq %rax, (%rsp)", "lock incw (%rsp)", "lock notb (%eax)",
   "rorx $7, %rax, %rbx", "shlx %rcx, (%rsp), %rax", "shrx %ecx, %eax, %edx", "sarx %rcx, %rax, %rbx",
   -- flag control
   "cld", "std",

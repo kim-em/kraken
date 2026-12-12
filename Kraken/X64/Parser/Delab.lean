@@ -1010,10 +1010,14 @@ private def delabAvxOperation (aw : Width) (w? : Option AvxWidth) : X64DelabM (T
 def delabInstr : DelabM (TSyntax `x64_instr) := do
   let act : X64DelabM (TSyntax `x64_instr) := do
     match_expr ← getExpr with
-    | Instr.regular awExpr wExpr _ =>
+    | Instr.regular awExpr wExpr _ lockExpr =>
       let some aw := evalWidth? awExpr | failure
       let w? := evalWidth? wExpr
-      withNaryArg 2 (delabOperation aw w?)
+      let i ← withNaryArg 2 (delabOperation aw w?)
+      match_expr lockExpr with
+      | Bool.true => `(x64_instr| lock $i:x64_instr)
+      | Bool.false => pure i
+      | _ => failure
     | Instr.avx awExpr wExpr _ =>
       let some aw := evalWidth? awExpr | failure
       let w? := evalAvxWidth? wExpr

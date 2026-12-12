@@ -20,9 +20,9 @@ open Kraken.X64.Parser
 #guard
   let p : Program := ⸨prog| rorxq $foo + 010, %rax, %rbx ⸩
   p == [.instr (.regular .W64 .W64
-    (.rorx (.low .rbx .W64) (.reg (.low .rax .W64)) (.add (.label "foo") (.int64 8))))]
+    (.rorx (.low .rbx .W64) (.reg (.low .rax .W64)) (.add (.label "foo") (.int64 8))) false)]
 
 #guard
   let p : Program := ⸨prog| rorxq $foo - 033, %rax, %rcx ⸩
   p == [.instr (.regular .W64 .W64
-    (.rorx (.low .rcx .W64) (.reg (.low .rax .W64)) (.sub (.label "foo") (.int64 27))))]
+    (.rorx (.low .rcx .W64) (.reg (.low .rax .W64)) (.sub (.label "foo") (.int64 27))) false)]
