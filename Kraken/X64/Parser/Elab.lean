@@ -622,6 +622,9 @@ def elabBinOp : String → TermElabM Expr
   | "or"             => pure (mkConst ``Operation.or)
   | "cmp"            => pure (mkConst ``Operation.cmp)
   | "test"           => pure (mkConst ``Operation.test)
+  | "bt"             => pure (mkConst ``Operation.bt)
+  | "bts"            => pure (mkConst ``Operation.bts)
+  | "btr"            => pure (mkConst ``Operation.btr)
   | "btc"            => pure (mkConst ``Operation.btc)
   | stem             => throwError "invalid binary instruction mnemonic '{stem}'"
 
@@ -1029,7 +1032,7 @@ def elabUnlockedInstr (stx : TSyntax `x64_instr) : TermElabM Expr := withRef stx
   | `(x64_instr| leave) | `(x64_instr| leaveq) =>
     mkClosedInstr .leave
   | `(x64_instr| leavew) =>
-    pure (toExpr (Instr.regular .W64 .W16 .leave))
+    pure (toExpr (Instr.regular .W64 .W16 .leave false))
   | `(x64_instr| $op:x64_string_op) => elabStringInstr op false .W64
   | `(x64_instr| rep $op:x64_string_op) => elabStringInstr op true .W64
   | `(x64_instr| addr32 $op:x64_string_op) => elabStringInstr op false .W32

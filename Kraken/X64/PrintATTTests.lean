@@ -63,7 +63,9 @@ def corpus : List String := [
   "rolq $1, %rax", "rorb %cl, %al", "rclq $1, %rax", "rcrl %cl, (%rsp)",
   "bswap %eax", "bswapq %rax",
   "tzcnt %rax, %rbx", "tzcntl (%rsp), %eax", "lzcnt %rcx, %rdx", "bsf %eax, %ecx", "bsr %eax, %ecx",
-  "popcnt %rax, %rbx", "btcq $3, %rax", "btcl %eax, (%rsp)", "xchgq %rax, (%rsp)",
+  "popcnt %rax, %rbx", "btcq $3, %rax", "btcl %eax, (%rsp)",
+  "btw $3, %ax", "btl %eax, %ebx", "btq %rax, (%rsp)", "btsq $3, %rax", "btsl %eax, (%rsp)",
+  "btrw %ax, %bx", "btrq $63, 8(%rsp)", "xchgq %rax, (%rsp)", "lock btsl %eax, (%rsp)", "lock btrq $1, (%rsp)",
   "xaddq %rax, (%rsp)", "xadd %al, %bl", "xaddl %eax, 4(%rsp)", "xaddw %ax, %ax",
   "cmpxchgq %rbx, (%rsp)", "cmpxchg %ecx, %edx", "cmpxchgb %ah, (%rax)", "cmpxchgw %ax, 2(%rsp)",
   "cmpxchg16b (%rsp)", "cmpxchg16b 16(%rax,%rbx,8)", "cmpxchg16b (%eax)",
@@ -151,7 +153,7 @@ run_meta do
 
 -- The 8-bit accumulator sign extensions, which the parser never produces, print as spellings that GNU as
 -- rejects rather than as another instruction.
-#guard toATT [.instr (.regular .W64 .W8 .cbw), .instr (.regular .W64 .W8 .cwd)] == "cbwb\ncwdb"
+#guard toATT [.instr (.regular .W64 .W8 .cbw false), .instr (.regular .W64 .W8 .cwd false)] == "cbwb\ncwdb"
 
 -- Printed form is canonical AT&T.
 run_meta do

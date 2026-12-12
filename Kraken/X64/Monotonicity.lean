@@ -106,12 +106,12 @@ theorem Operation.interp_mono [address_size : AddressSize] {w} (i : Operation w)
     (next : MachineData → Effects) (jmp : Int64 → MachineData → Effects) :
     @Operation.interp L₁ _ _ w i p s next jmp = @Operation.interp L₂ _ _ w i p s next jmp := by
   cases i <;> (try cases ‹Option (Dst w)›)
-  case btc dst src =>
+  case bt dst src | bts dst src | btr dst src | btc dst src =>
     cases dst <;> cases src <;> (try cases ‹RegOrMem w›) <;>
       simp (disch := exact fun (l : Label) hl => hb l (by
         simp [Operation.usedLabels, RegOrMem.usedLabels] at hl ⊢ <;>
           first | exact hl | exact .inl hl | exact .inr hl)) only
-        [Operation.interp, Operand.interp_mono hL, RegOrMem.interp_mono hL,
+        [Operation.interp, MachineData.bitTest, Operand.interp_mono hL, RegOrMem.interp_mono hL,
          MachineData.set_mono hL, AddrExpr.interp_mono hL]
   all_goals
     simp (disch := first

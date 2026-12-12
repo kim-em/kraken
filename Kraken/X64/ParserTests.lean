@@ -110,7 +110,7 @@ info: ⸨prog|
 #guard_msgs (whitespace := lax) in
 #check ⸨prog| leavew ⸩
 
-#guard ⸨instr| leavew ⸩ = Instr.regular .W64 .W16 .leave
+#guard ⸨instr| leavew ⸩ = Instr.regular .W64 .W16 .leave false
 
 -- Test: Memory operand with displacement
 /--
@@ -831,6 +831,9 @@ info: ⸨prog|
   bsr %eax, %ecx
   popcnt %rax, %rbx
   btcq $3, %rax
+  btq $3, %rax
+  btsl %eax, (%rsp)
+  btrw %ax, %bx
   xchgq %rax, (%rsp)
   xchgq %rax, (%rsp)
   xadd %rax, (%rsp)
@@ -855,6 +858,9 @@ info: ⸨prog|
   bsr %eax, %ecx
   popcnt %rax, %rbx
   btcq $3, %rax
+  btq $3, %rax
+  btsl %eax, (%rsp)
+  btrw %ax, %bx
   xchgq %rax, (%rsp)
   xchgq (%rsp), %rax
   xaddq %rax, (%rsp)
