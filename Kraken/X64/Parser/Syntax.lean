@@ -592,6 +592,7 @@ syntax withPosition(x64_push_op ppSpace lineEq x64_operand) : x64_instr
 syntax withPosition(x64_pop_op ppSpace lineEq x64_operand) : x64_instr
 syntax &"leave"  : x64_instr
 syntax &"leaveq" : x64_instr
+syntax &"leavew" : x64_instr
 syntax x64_string_op : x64_instr
 syntax withPosition(&"rep" ppSpace lineEq x64_string_op) : x64_instr
 /-- Atomic execution (`lock`), which assemblers accept only for lockable instructions with a memory

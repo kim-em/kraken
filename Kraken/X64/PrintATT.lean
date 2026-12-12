@@ -85,7 +85,7 @@ def operation {w} (aw : Width) (op : Operation w) : String :=
   -- The 8-bit forms have no encoding; their spellings are rejected by GNU as.
   | .cbw => match w with | .W8 => "cbwb" | .W16 => "cbtw" | .W32 => "cwtl" | .W64 => "cltq"
   | .cwd => match w with | .W8 => "cwdb" | .W16 => "cwtd" | .W32 => "cltd" | .W64 => "cqto"
-  | .leave => "leave"
+  | .leave => if w == .W64 then "leave" else s!"leave{s}"
   | .movs rep => s!"{stringPrefix aw rep}movs{s}"
   | .stos rep => s!"{stringPrefix aw rep}stos{s}"
   | .setcc cc d => s!"set{cc} {rm aw d}"

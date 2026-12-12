@@ -1028,6 +1028,8 @@ def elabUnlockedInstr (stx : TSyntax `x64_instr) : TermElabM Expr := withRef stx
       mkAppWidth mk #[dst]
   | `(x64_instr| leave) | `(x64_instr| leaveq) =>
     mkClosedInstr .leave
+  | `(x64_instr| leavew) =>
+    pure (toExpr (Instr.regular .W64 .W16 .leave))
   | `(x64_instr| $op:x64_string_op) => elabStringInstr op false .W64
   | `(x64_instr| rep $op:x64_string_op) => elabStringInstr op true .W64
   | `(x64_instr| addr32 $op:x64_string_op) => elabStringInstr op false .W32

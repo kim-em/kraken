@@ -152,7 +152,7 @@ def Operation.toStr {w} (op : Operation w) (addr_w : Width := .W64) : String := 
   -- The 8-bit forms have no encoding; their spellings are rejected by GNU as.
   | .cbw => match w with | .W8 => "cbwb" | .W16 => "cbw" | .W32 => "cwde" | .W64 => "cdqe"
   | .cwd => match w with | .W8 => "cwdb" | .W16 => "cwd" | .W32 => "cdq" | .W64 => "cqo"
-  | .leave => "leave"
+  | .leave => match w with | .W64 => "leave" | .W32 => "leavel" | .W16 => "leavew" | .W8 => "leaveb"
   | .movs rep => s!"{stringPrefix addr_w rep}movs{stringSuffix w}"
   | .stos rep => s!"{stringPrefix addr_w rep}stos{stringSuffix w}"
   | .setcc cc dst => s!"set{cc} {dst.toStr addr_w}"
