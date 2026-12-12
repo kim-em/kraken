@@ -123,6 +123,17 @@ def delabIdent : DelabM (TSyntax `x64_ident) := do
   let t ← delab
   annotateStx (← `(x64_ident| ❰ $t ❱))
 
+/-- Whether a `ConstExpr` is a label or `.`, which can carry an offset. -/
+private def isConstBase (e : Expr) : Bool :=
+  e.isAppOfArity ``ConstExpr.label 1 || e.isConstOf ``ConstExpr.before_current_instruction
+
+/-- Delaborate a label or `.` (see `isConstBase`) into an `x64_ident`. -/
+private def delabConstBase : DelabM (TSyntax `x64_ident) := do
+  if (← getExpr).isConstOf ``ConstExpr.before_current_instruction then
+    annotateStx ⟨Syntax.node .none ``x64_ident_ #[Syntax.atom .none "."]⟩
+  else
+    withAppArg delabIdent
+
 /-- Delaborate a `ConstExpr` into an `x64_const`, falling back to `❰t❱` for open terms. -/
 def delabConstExpr : DelabM (TSyntax `x64_const) := do
   let stx ← match_expr ← getExpr with
@@ -140,12 +151,15 @@ def delabConstExpr : DelabM (TSyntax `x64_const) := do
   | ConstExpr.label _ =>
     let id ← withAppArg delabIdent
     `(x64_const| $id:x64_ident)
+  | ConstExpr.before_current_instruction =>
+    let id ← delabConstBase
+    `(x64_const| $id:x64_ident)
   | ConstExpr.add aExpr bExpr =>
-    if aExpr.isAppOfArity ``ConstExpr.label 1 then
+    if isConstBase aExpr then
       match_expr bExpr with
       | ConstExpr.int64 iExpr =>
         if let some i := evalInt64? iExpr then
-          let id ← withNaryArg 0 (withAppArg delabIdent)
+          let id ← withNaryArg 0 delabConstBase
           if i ≥ 0 then
             let n := Syntax.mkNumLit (toString i.toNat)
             `(x64_const| $id:x64_ident + $n:num)
@@ -162,11 +176,11 @@ def delabConstExpr : DelabM (TSyntax `x64_const) := do
       let t ← delab
       `(x64_const| ❰ $t ❱)
   | ConstExpr.sub aExpr bExpr =>
-    if aExpr.isAppOfArity ``ConstExpr.label 1 then
+    if isConstBase aExpr then
       match_expr bExpr with
       | ConstExpr.int64 iExpr =>
         if let some i := evalInt64? iExpr then
-          let id ← withNaryArg 0 (withAppArg delabIdent)
+          let id ← withNaryArg 0 delabConstBase
           if i ≥ 0 then
             let n := Syntax.mkNumLit (toString i.toNat)
             `(x64_const| $id:x64_ident - $n:num)
@@ -177,7 +191,7 @@ def delabConstExpr : DelabM (TSyntax `x64_const) := do
           let t ← delab
           `(x64_const| ❰ $t ❱)
       | ConstExpr.label _ =>
-        let a ← withNaryArg 0 (withAppArg delabIdent)
+        let a ← withNaryArg 0 delabConstBase
         let b ← withNaryArg 1 (withAppArg delabIdent)
         `(x64_const| $a:x64_ident - $b:x64_ident)
       | _ =>
@@ -273,8 +287,12 @@ def delabLowReg (aw : Width) : X64DelabM (TSyntax `x64_reg) := do
 def delabRegOrRip (aw : Width) : X64DelabM (TSyntax `x64_reg_or_rip) := do
   match_expr ← getExpr with
   | RegOrRip.rip =>
-    unless aw == .W64 do failure
-    annotateStx (← `(x64_reg_or_rip| %rip))
+    match aw with
+    | .W64 => annotateStx (← `(x64_reg_or_rip| %rip))
+    | .W32 =>
+      modify ({ · with hasAddrReg := true })
+      annotateStx (← `(x64_reg_or_rip| %eip))
+    | _ => failure
   | RegOrRip.reg _ =>
     let r ← withAppArg (delabLowReg aw)
     annotateStx (← `(x64_reg_or_rip| $r:x64_reg))
@@ -384,7 +402,6 @@ def delabMem (aw : Width) : X64DelabM (TSyntax `x64_mem) := do
           if isZeroDisp dispExpr then pure none else some <$> withNaryArg 2 delabConstExpr
         annotateStx (← `(x64_mem| $[$disp?:x64_const]?(, $idxReg:x64_reg $[, $sc?:num]?)))
       | Option.none _ =>
-        unless aw == .W64 do failure
         let disp ← withNaryArg 2 delabConstExpr
         if isBareConstAntiquot disp then failure
         annotateStx (← `(x64_mem| $disp:x64_const))
@@ -463,17 +480,21 @@ def delabRelTarget (aw : Width) : X64DelabM (TSyntax `x64_operand) :=
     (do
       match_expr ← getExpr with
       | RelRegOrMem.rel cExpr =>
-        unless aw == .W64 do failure
         match_expr cExpr with
-        | ConstExpr.sub lblExpr afterExpr =>
+        | ConstExpr.sub tgtExpr afterExpr =>
           unless afterExpr.isConstOf ``ConstExpr.after_current_instruction do failure
-          unless lblExpr.isAppOfArity ``ConstExpr.label 1 do failure
-          let id ← withAppArg (withNaryArg 0 (withAppArg delabIdent))
-          if id matches `(x64_ident| ❰ $_ ❱) then failure
-          annotateStx (← `(x64_operand| $id:x64_ident))
+          if isConstBase tgtExpr then
+            let id ← withAppArg (withNaryArg 0 delabConstBase)
+            if id matches `(x64_ident| ❰ $_ ❱) then failure
+            annotateStx (← `(x64_operand| $id:x64_ident))
+          else
+            -- A label or `.` with an offset
+            let c ← withAppArg (withNaryArg 0 delabConstExpr)
+            unless c matches `(x64_const| $_:x64_ident + $_:num) | `(x64_const| $_:x64_ident - $_:num) do
+              failure
+            annotateStx (← `(x64_operand| $c:x64_const))
         | _ => failure
       | RelRegOrMem.reg _ =>
-        unless aw == .W64 do failure
         let r ← withAppArg delabReg
         annotateStx (← `(x64_operand| $r:x64_reg))
       | RelRegOrMem.mem mExpr =>
@@ -598,23 +619,15 @@ private def delabExtMov (isSigned : Bool) (aw : Width) (wDst? : Option Width) (w
     let src ← withNaryArg 3 (delabRegOrMemOperand aw)
     `(x64_instr| $op:x64_ext_mov_op $src:x64_operand, $dst:x64_reg)
 
-/-- A string move or store, with its `addr32` and `rep` prefixes. -/
-private def delabStringOp (stem : String) (aw : Width) (w? : Option Width) (repExpr : Expr) :
+/-- A string move or store, with its `rep` prefix. -/
+private def delabStringOp (stem : String) (w? : Option Width) (repExpr : Expr) :
     X64DelabM (TSyntax `x64_instr) := do
   let some w := w? | failure
   let op := mkSuffixed `x64_string_op stem (widthSuffix (some w))
-  let rep ← match_expr repExpr with
-    | Bool.true => pure true
-    | Bool.false => pure false
-    | _ => failure
-  match aw, rep with
-  | .W64, false => `(x64_instr| $op:x64_string_op)
-  | .W64, true  => `(x64_instr| rep $op:x64_string_op)
-  | .W32, rep =>
-    -- The prefix shows the address width, as a memory operand's registers would.
-    modify ({ · with hasAddrReg := true })
-    if rep then `(x64_instr| addr32 rep $op:x64_string_op) else `(x64_instr| addr32 $op:x64_string_op)
-  | _, _ => failure
+  match_expr repExpr with
+  | Bool.true => `(x64_instr| rep $op:x64_string_op)
+  | Bool.false => `(x64_instr| $op:x64_string_op)
+  | _ => failure
 
 /-- Delaborate a carry-chain or bit-scan `Operation` constructor taking `(dst : Reg, src : RegOrMem)`. -/
 private def delabRmRegOp (stem : String) (aw : Width) : X64DelabM (TSyntax `x64_instr) := do
@@ -762,8 +775,8 @@ private def delabOperation (aw : Width) (w? : Option Width) : X64DelabM (TSyntax
     ensureWidthDetermined w? #[dst]
     `(x64_instr| $op:x64_pop_op $dst:x64_operand)
   -- Flag control, control flow & nop/align
-  | Operation.movs _ repExpr => delabStringOp "movs" aw w? repExpr
-  | Operation.stos _ repExpr => delabStringOp "stos" aw w? repExpr
+  | Operation.movs _ repExpr => delabStringOp "movs" w? repExpr
+  | Operation.stos _ repExpr => delabStringOp "stos" w? repExpr
   | Operation.cld _ =>
     unless w? == some .W64 do failure
     `(x64_instr| cld)
@@ -959,7 +972,11 @@ def delabInstr : DelabM (TSyntax `x64_instr) := do
       withNaryArg 2 (delabAvxOperation aw w?)
     | _ => failure
   let (stx, st) ← act.run {}
-  unless st.hasAddrReg || evalWidth? ((← getExpr).getArg! 0) == some Width.W64 do failure
+  -- `addr32` shows a 32-bit address width that no register does.
+  let stx ← match evalWidth? ((← getExpr).getArg! 0), st.hasAddrReg with
+    | some .W64, _ | _, true => pure stx
+    | some .W32, false => `(x64_instr| addr32 $stx:x64_instr)
+    | _, _ => failure
   annotateStx stx
 
 -- ============================================================================

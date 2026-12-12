@@ -33,7 +33,8 @@ def corpus : List String := [
   "movq sym, %rax", "movq $sym+8, %rax", "movq sym-4(%rax), %rcx", "addq 16, %rax", "pushq sym",
   "movq 8(%rsp), %rax", "movq %rax, -16(%rbp,%rcx,8)",
   "movb $1, (%eax)", "movl %eax, 4(%r8d,%r9d,2)", "movq (%rax,%rbx), %rcx",
-  "movq 8(%rip), %rax", "movsx %al, %ecx", "movzx %bx, %rdx", "movsbq %al, %rax",
+  "movq 8(%rip), %rax", "movq 8(%eip), %rax", "leal sym(%eip), %ecx", "addr32 movq 16, %rax",
+  "addr32 addl $1, sym", "addr32 vmovups 16, %xmm0", "addr32 prefetcht0 sym", "movsx %al, %ecx", "movzx %bx, %rdx", "movsbq %al, %rax",
   "movzwl %cx, %edx", "movsbl (%rsp), %ecx", "movzwq 8(%rax), %rdx", "movslq (%rax), %rbx",
   "movsxd %eax, %rbx", "pushq %rbx", "pushq $7", "pushw (%rsp)", "popq %rax", "popq 8(%rsp)",
   "sete %al", "setnz 3(%rsp)", "setb %dh", "setae %bl", "seta %cl", "setbe %al",
@@ -69,7 +70,11 @@ def corpus : List String := [
   "foo:\n  jmp foo", "je foo", "jne .L1", "jb foo", "jae foo", "ja foo", "jbe foo",
   "jl foo", "jle foo", "jrcxz foo", "jecxz foo", "jcxz foo", "call foo", "call %rax",
   "jmp %rax",
-  "jmp 8(%rax)", "call (%rsp)", "ret", "nop", "nop 5", ".align 16", ".align 16, 0x90",
+  "jmp 8(%rax)", "call (%rsp)", "jmp .+7", "call .-3", "jmp foo+8", "jmp .", "{disp32} jmp .+200",
+  "ret", "nop", "nop 5", "nop 12", ".align 16", ".align 16, 0x90",
+  "data16 nop", "nopl (%rax)", "{disp8} nopl 0(%rax)", "{disp8} nopl 0(%rax,%rax,1)",
+  "{disp8} nopw 0(%rax,%rax,1)", "{disp32} nopl 0(%rax)", "{disp32} nopl 0(%rax,%rax,1)",
+  "{disp32} nopw 0(%rax,%rax,1)", "{disp8} movl 8(%rax), %eax",
   "a:\nb: ret\n\nc:",
   "prefetcht0 (%rax)", "prefetcht1 64(%rsi,%rcx,4)", "prefetcht2 (%eax)",
   "prefetchnta sym(%rip)", "prefetcht0 16(,%rdx,8)", "prefetchnta 4096",
@@ -126,6 +131,36 @@ run_meta do
 
 run_meta do
   assert! ← ["cmove %ax, %bx", "cmovzl %eax, %ebx", "cmovnew %ax, %bx", "cmovnel %eax, %ebx", "cmovneq %rax, %rbx"].allM roundtrips
+
+-- `nop N` prints as the SDM's recommended NOP of length `N`, where there is one, and branches to
+-- constants `.rel k` (`k` bytes after the instruction) relative to its start `.`, pinning the
+-- length: a `jmp` is 2 bytes if `k` fits 8 bits and 5 bytes with `{disp32}` otherwise, a `call` 5.
+#guard toATT ([2, 3, 4, 5, 6, 7, 8, 9, 10].map (.instr <| .regular .W64 .W64 <| .nop ·)) ==
+  "data16 nop\nnopl (%rax)\n{disp8} nopl 0(%rax)\n{disp8} nopl 0(%rax,%rax,1)\n" ++
+  "{disp8} nopw 0(%rax,%rax,1)\n{disp32} nopl 0(%rax)\n{disp32} nopl 0(%rax,%rax,1)\n" ++
+  "{disp32} nopw 0(%rax,%rax,1)\nnop 10"
+#guard toATT ([(.jmp (.rel (.int64 127))), .jmp (.rel (.int64 (-128))), .jmp (.rel (.int64 128)),
+    .jmp (.rel (.int64 (-129))), .call (.rel (.int64 (-5))), .call (.rel (.int64 3))].map
+    (.instr <| .regular .W64 .W64 ·)) ==
+  "jmp .+129\njmp .-126\n{disp32} jmp .+133\n{disp32} jmp .-124\ncall .+0\ncall .+8"
+
+-- Other `.rel e` targets lie `e` bytes after the instruction too: for a label `e` that is no address GNU
+-- as can express, and it rejects the printed sum of two addresses.
+#guard toATT [.instr (.regular .W64 .W64 (.jmp (.rel (.label "l")))),
+    .instr (.regular .W64 .W64 (.call (.rel (.label "l"))))] ==
+  "{disp32} jmp .+5+l\ncall .+5+l"
+
+-- Printed `.rel k` branches read back as targets relative to `.`.
+run_meta do
+  let p ← Meta.parse (toATT [.instr (.regular .W64 .W64 (.jmp (.rel (.int64 (-129)))))])
+  unless p == [.instr (.regular .W64 .W64 (.jmp (.rel
+      (.sub (.sub .before_current_instruction (.int64 124)) .after_current_instruction))))] do
+    throwError "{repr p}"
+
+-- 32-bit absolute addresses print with `addr32`, 32-bit rip-relative ones with `%eip`.
+#guard toATT ([⟨none, none, .int64 16⟩, ⟨some .rip, none, .sub (.label "sym") .after_current_instruction⟩].map
+    fun a => .instr (.regular .W32 .W64 (.mov (.reg .rax) (.mem a)))) ==
+  "addr32 movq 16, %rax\nmovq sym(%eip), %rax"
 
 -- Printed form is canonical AT&T.
 run_meta do

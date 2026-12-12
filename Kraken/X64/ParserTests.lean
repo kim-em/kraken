@@ -990,6 +990,72 @@ info: ⸨prog|
 
 end string_instructions
 
+section encodings
+
+-- The SDM's recommended multi-byte NOPs read as `nop N` of their length.
+#guard ⸨prog|
+  data16 nop
+  nopl (%rax)
+  {disp8} nopl 0(%rax)
+  {disp8} nopl 0(%rax, %rax, 1)
+  {disp8} nopw 0(%rax, %rax, 1)
+  {disp32} nopl 0(%rax)
+  {disp32} nopl 0(%rax, %rax, 1)
+  {disp32} nopw 0(%rax, %rax, 1)
+⸩ = [2, 3, 4, 5, 6, 7, 8, 9].map (.instr <| .regular .W64 .W64 <| .nop ·)
+
+/-- error: not one of the SDM's recommended multi-byte NOPs -/
+#guard_msgs in
+#check ⸨prog| {disp8} nopw (%rax) ⸩
+
+/-- error: not one of the SDM's recommended multi-byte NOPs -/
+#guard_msgs in
+#check ⸨prog| {disp8} nopl 0(%eax) ⸩
+
+-- Other pseudo-prefixes choose an encoding only.
+#guard ⸨instr| {disp32} movl 8(%rax), %eax ⸩ = ⸨instr| movl 8(%rax), %eax ⸩
+
+-- `addr32` gives 32-bit addressing to an absolute address, which shows no address width; `%eip` is
+-- the 32-bit `%rip`.
+#guard ⸨instr| addr32 movq 16, %rax ⸩ =
+  Instr.regular .W32 .W64 (.mov (.reg .rax) (.mem { base := none, idx := none, disp := .int64 16 }))
+#guard ⸨instr| movq 16, %rax ⸩ =
+  Instr.regular .W64 .W64 (.mov (.reg .rax) (.mem { base := none, idx := none, disp := .int64 16 }))
+#guard ⸨instr| movq 8(%eip), %rax ⸩ =
+  Instr.regular .W32 .W64 (.mov (.reg .rax) (.mem { base := some .rip, idx := none, disp := .int64 8 }))
+#guard ⸨instr| addr32 movl (%eax), %ebx ⸩ = ⸨instr| movl (%eax), %ebx ⸩
+
+/-- error: addr32 with 64-bit addressing -/
+#guard_msgs in
+#check ⸨prog| addr32 movq (%rax), %rbx ⸩
+
+-- Branch targets relative to `.`, the start of the instruction, or to a label with an offset.
+#guard ⸨instr| jmp .+7 ⸩ = Instr.regular .W64 .W64
+  (.jmp (.rel (.sub (.add .before_current_instruction (.int64 7)) .after_current_instruction)))
+#guard ⸨instr| call foo-8 ⸩ = Instr.regular .W64 .W64
+  (.call (.rel (.sub (.sub (.label "foo") (.int64 8)) .after_current_instruction)))
+
+/--
+info: ⸨prog|
+  addr32 movq 16, %rax
+  movq 8(%eip), %rax
+  addr32 stosl
+  jmp .+7
+  call foo-8
+  jmp .⸩ : List _root_.Directive
+-/
+#guard_msgs in
+#check ⸨prog|
+  addr32 movq 16, %rax
+  movq 8(%eip), %rax
+  addr32 stosl
+  jmp .+7
+  call foo-8
+  jmp .
+⸩
+
+end encodings
+
 section sse_and_vex
 
 run_meta do

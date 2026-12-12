@@ -56,7 +56,7 @@ instance {w} : ToString (AvxReg w) where
 
 def RegOrRip.toStr (b : RegOrRip) (addr_w : Width := .W64) : String := match b with
   | .reg r => toString (Reg.low r addr_w)
-  | .rip => "rip"
+  | .rip => if addr_w == .W32 then "eip" else "rip"
 instance : ToString RegOrRip where toString b := b.toStr
 
 def ConstExpr.toStr : ConstExpr → String
@@ -110,12 +110,25 @@ def Operand.toStr {w} (op : Operand w) (addr_w : Width := .W64) : String := matc
   | .imm v => s!"OFFSET {v}"
 instance {w} : ToString (Operand w) where toString op := op.toStr
 
-def RelRegOrMem.toStr (rel : RelRegOrMem) (addr_w : Width := .W64) : String := match rel with
-  | .rel (.sub e .after_current_instruction) => toString e
-  | .rel c => toString c
-  | .reg r => toString r
-  | .mem a => "QWORD PTR " ++ a.toStr addr_w
-instance : ToString RelRegOrMem where toString rel := rel.toStr
+/-- A branch `mn` (`jmp` or `call`) to `.rel e`, the address `e` bytes after the instruction, printing
+    constants with `const`. GNU as can only express it from the start `.` of the instruction, so the
+    encoding's length is pinned: 2 bytes for a `jmp` with an 8-bit displacement, 5 for `call` and a
+    `jmp` with a 32-bit one. -/
+def relBranch (mn : String) (e : ConstExpr) (const : ConstExpr → String) : String :=
+  let dot (n : Int) := if n < 0 then s!".{n}" else s!".+{n}"
+  let long := if mn == "jmp" then "{disp32} jmp" else mn
+  match e with
+  | .int64 k =>
+    if mn == "jmp" && -128 ≤ k.toInt && k.toInt < 128 then s!"jmp {dot (2 + k.toInt)}"
+    else s!"{long} {dot (5 + k.toInt)}"
+  | e => s!"{long} .+5+{const e}"
+
+/-- A `jmp` or `call` (`mn`) to `rel`. -/
+def RelRegOrMem.toStr (mn : String) (rel : RelRegOrMem) (addr_w : Width := .W64) : String := match rel with
+  | .rel (.sub e .after_current_instruction) => s!"{mn} {e}"
+  | .rel e => relBranch mn e toString
+  | .reg r => s!"{mn} {r}"
+  | .mem a => s!"{mn} QWORD PTR {a.toStr addr_w}"
 
 instance : ToString CondCode where toString
   | .o => "o" | .no => "no" | .c => "b" | .nc => "ae" | .z => "e" | .nz => "ne" | .be => "be" | .a => "a"
@@ -197,9 +210,19 @@ def Operation.toStr {w} (op : Operation w) (addr_w : Width := .W64) : String := 
   | .std => "std"
   | .jcc cc l => s!"j{cc} {l}"
   | .jrcxz l => match addr_w with | .W16 => s!"jcxz {l}" | .W32 => s!"jecxz {l}" | _ => s!"jrcxz {l}"
-  | .jmp tgt => s!"jmp {tgt.toStr addr_w}"
-  | .call tgt => s!"call {tgt.toStr addr_w}"
+  | .jmp tgt => tgt.toStr "jmp" addr_w
+  | .call tgt => tgt.toStr "call" addr_w
   | .ret => "ret"
+  -- The SDM's recommended multi-byte NOPs (Vol. 2B, NOP), as in `ATT.operation`.
+  | .nop 1 => "nop"
+  | .nop 2 => "data16 nop"
+  | .nop 3 => "nop DWORD PTR [rax]"
+  | .nop 4 => "{disp8} nop DWORD PTR [rax+0]"
+  | .nop 5 => "{disp8} nop DWORD PTR [rax+rax*1+0]"
+  | .nop 6 => "{disp8} nop WORD PTR [rax+rax*1+0]"
+  | .nop 7 => "{disp32} nop DWORD PTR [rax+0]"
+  | .nop 8 => "{disp32} nop DWORD PTR [rax+rax*1+0]"
+  | .nop 9 => "{disp32} nop WORD PTR [rax+rax*1+0]"
   | .nop n => s!".nops {n}"
   | .nopalign a none => s!".align {a}"
   | .nopalign a (some p) => s!".align {a}, {p}"
@@ -246,10 +269,15 @@ def AvxOperation.toStr {w} (op : AvxOperation w) (addr_w : Width := .W64) : Stri
     s!"vinserti64x4 {dst.toStr addr_w}, {a.toStr addr_w}, {b.toStr addr_w}, {imm}"
 instance {w} : ToString (Operation w) where toString op := op.toStr
 
+/-- `s` (printed at address width `aw`), with an `addr32` prefix if `aw` is 32 bits but `s` reads the same
+    as `s64` (printed at 64 bits), as for absolute addresses. -/
+def addr32Prefix (aw : Width) (s s64 : String) : String :=
+  if aw == .W32 && s == s64 then "addr32 " ++ s else s
+
 instance : ToString Instr where
   toString i := match i with
-  | .regular a _ o => o.toStr a
-  | .avx a _ o => o.toStr a
+  | .regular a _ o => addr32Prefix a (o.toStr a) (o.toStr .W64)
+  | .avx a _ o => addr32Prefix a (o.toStr a) (o.toStr .W64)
 
 instance : ToString Directive where
   toString
