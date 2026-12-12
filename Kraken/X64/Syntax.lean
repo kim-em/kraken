@@ -249,11 +249,16 @@ inductive Operation (w : Width)
   | jmp (target : RelRegOrMem)
   | call (target : RelRegOrMem)
   | ret
+  | ud2
+  | hlt
+  -- Marks a valid indirect branch target under CET, and is a `nop` otherwise
+  | endbr64
   | nop (length : Nat)
   -- TODO: optiona third argument, with the caveat that `.align 16,,0` is valid
   -- syntax
   | nopalign (alignment : Nat) (pad : Option Nat)
   | prefetch (hint : PrefetchLevel) (src : AddrExpr)
+  | mfence
   deriving Repr, DecidableEq, Hashable, Lean.ToExpr
 
 -- The non-v* variants take SSE registers only.

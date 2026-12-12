@@ -949,6 +949,14 @@ def elabInstr (stx : TSyntax `x64_instr) : TermElabM Expr := withRef stx do
     mkClosedInstr .cld
   | `(x64_instr| std) =>
     mkClosedInstr .std
+  | `(x64_instr| ud2) =>
+    mkClosedInstr .ud2
+  | `(x64_instr| hlt) =>
+    mkClosedInstr .hlt
+  | `(x64_instr| endbr64) =>
+    mkClosedInstr .endbr64
+  | `(x64_instr| mfence) =>
+    mkClosedInstr .mfence
   | `(x64_instr| call $target:x64_operand) | `(x64_instr| callq $target:x64_operand) =>
     mkRegularInstr (width? := some .W64) do
       let mk := mkConst ``Operation.call

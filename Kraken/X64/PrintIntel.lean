@@ -200,10 +200,14 @@ def Operation.toStr {w} (op : Operation w) (addr_w : Width := .W64) : String := 
   | .jmp tgt => s!"jmp {tgt.toStr addr_w}"
   | .call tgt => s!"call {tgt.toStr addr_w}"
   | .ret => "ret"
+  | .ud2 => "ud2"
+  | .hlt => "hlt"
+  | .endbr64 => "endbr64"
   | .nop n => s!".nops {n}"
   | .nopalign a none => s!".align {a}"
   | .nopalign a (some p) => s!".align {a}, {p}"
   | .prefetch h src => s!"prefetch{h} BYTE PTR {src.toStr addr_w}"
+  | .mfence => "mfence"
 instance {w} : ToString (Operation w) where toString op := op.toStr
 
 /-- The mnemonic of a move between a vector register and 32 or 64 bits elsewhere. -/

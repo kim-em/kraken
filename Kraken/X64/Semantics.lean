@@ -829,10 +829,15 @@ set_option maxHeartbeats 1000000
     let rsp := s.regs.get64 .rsp
     s.load rsp .W64 (fun ra s =>
     jmp (.ofBitVec ra) { s with regs := s.regs.set64 .rsp (rsp + 8) })
+  | .ud2 => .invalid_opcode
+  -- Outside ring 0 this raises #GP(0) instead; either way, execution stops.
+  | .hlt => .halt
   | .cld => next { s with df := false }
   | .std => next { s with df := true }
-  | nop _ | nopalign _ _ => next s
-  | .prefetch _ _ => next s
+  -- Kraken does not model CET indirect branch tracking.
+  | nop _ | nopalign _ _ | .endbr64 => next s
+  -- Kraken's memory accesses already happen one at a time, in program order.
+  | .prefetch _ _ | .mfence => next s
 
 -- AVX Operations Interpreter
 def AvxOperation.interp [Labels] [address_size : AddressSize]
