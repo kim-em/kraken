@@ -292,6 +292,21 @@ info: ⸨prog|
 
 /--
 info: ⸨prog|
+  notrack jmp %rax
+  notrack call 8(%rax)⸩ : List _root_.Directive
+-/
+#guard_msgs (whitespace := lax) in
+#check ⸨prog| notrack jmp %rax; notrack call 8(%rax) ⸩
+
+#guard ⸨prog| notrack jmp (%rcx,%rax,8) ⸩ ==
+  [.instr (.regular .W64 .W64 (.jmp (.mem ⟨some (.reg .rcx), some ⟨.rax, .W64⟩, .int64 0⟩) true))]
+
+/-- error: notrack applies to jmp and call -/
+#guard_msgs in
+#check ⸨prog| notrack ret ⸩
+
+/--
+info: ⸨prog|
   movq 8(%rip), %rax⸩ : List _root_.Directive
 -/
 #guard_msgs (whitespace := lax) in

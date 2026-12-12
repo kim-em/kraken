@@ -536,6 +536,8 @@ syntax withPosition(&"call"  ppSpace lineEq x64_operand) : x64_instr
 syntax withPosition(&"callq" ppSpace lineEq x64_operand) : x64_instr
 syntax withPosition(&"jmp"   ppSpace lineEq x64_operand) : x64_instr
 syntax withPosition(&"jmpq"  ppSpace lineEq x64_operand) : x64_instr
+/-- An indirect branch exempt from CET indirect branch tracking (`notrack jmp %rax`). -/
+syntax withPosition(&"notrack" ppSpace lineEq x64_instr) : x64_instr
 syntax &"nop" : x64_instr
 syntax withPosition(&"nop" ppSpace lineEq num) : x64_instr
 syntax withPosition(x64_prefetch_op ppSpace lineEq x64_mem) : x64_instr

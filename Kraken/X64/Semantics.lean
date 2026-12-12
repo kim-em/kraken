@@ -818,10 +818,10 @@ set_option maxHeartbeats 1000000
     if s.regs.get c == 0
     then jmp (label! l) s
     else next s
-  | .jmp tgt =>
+  | .jmp tgt _ =>
     tgt.interp s p (fun a s =>
     jmp (.ofBitVec a) s)
-  | .call tgt =>
+  | .call tgt _ =>
     tgt.interp s p (fun a s =>
     let rsp := s.regs.get64 .rsp - Width.W64.bytesv
     { s with regs := s.regs.set64 .rsp rsp }.store rsp (w:=.W64) p.upper.toBitVec (jmp (.ofBitVec a)))

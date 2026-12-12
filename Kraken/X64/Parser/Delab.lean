@@ -616,6 +616,13 @@ private def delabStringOp (stem : String) (aw : Width) (w? : Option Width) (repE
     if rep then `(x64_instr| addr32 rep $op:x64_string_op) else `(x64_instr| addr32 $op:x64_string_op)
   | _, _ => failure
 
+/-- An indirect branch `i`, with its `notrack` prefix if `notrackExpr` is `true`. -/
+private def withNotrack (notrackExpr : Expr) (i : TSyntax `x64_instr) : X64DelabM (TSyntax `x64_instr) := do
+  match_expr notrackExpr with
+  | Bool.true => `(x64_instr| notrack $i:x64_instr)
+  | Bool.false => pure i
+  | _ => failure
+
 /-- Delaborate a carry-chain or bit-scan `Operation` constructor taking `(dst : Reg, src : RegOrMem)`. -/
 private def delabRmRegOp (stem : String) (aw : Width) : X64DelabM (TSyntax `x64_instr) := do
   let op := mkSuffixed `x64_rm_reg_op stem ""
@@ -773,14 +780,14 @@ private def delabOperation (aw : Width) (w? : Option Width) : X64DelabM (TSyntax
   | Operation.ret _ =>
     unless w? == some .W64 do failure
     `(x64_instr| ret)
-  | Operation.call _ _ =>
+  | Operation.call _ _ notrackExpr =>
     unless w? == some .W64 do failure
     let target ← withNaryArg 1 (delabRelTarget aw)
-    `(x64_instr| call $target:x64_operand)
-  | Operation.jmp _ _ =>
+    withNotrack notrackExpr (← `(x64_instr| call $target:x64_operand))
+  | Operation.jmp _ _ notrackExpr =>
     unless w? == some .W64 do failure
     let target ← withNaryArg 1 (delabRelTarget aw)
-    `(x64_instr| jmp $target:x64_operand)
+    withNotrack notrackExpr (← `(x64_instr| jmp $target:x64_operand))
   | Operation.jcc _ ccExpr _ =>
     unless w? == some .W64 do failure
     let some cc := evalCondCode? ccExpr | failure

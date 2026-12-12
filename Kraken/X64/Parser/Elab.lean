@@ -714,10 +714,10 @@ def evalPrefetchOp (stx : TSyntax `x64_prefetch_op) : TermElabM PrefetchLevel :=
 -- Instruction Elaboration
 -- ============================================================================
 
-/-- Elaborate an `x64_instr` syntax node into a `Lean.Expr` of type `Instr`. Each arm extracts any
+/-- Elaborate an `x64_instr` syntax node without a `notrack` prefix into a `Lean.Expr` of type `Instr`. Each arm extracts any
     mnemonic stem and width suffix upfront (passing the width to `mkRegularInstr`), so that each
     mnemonic is split at most once and any operand disagreeing with the suffix is reported against it. -/
-def elabInstr (stx : TSyntax `x64_instr) : TermElabM Expr := withRef stx do
+def elabTrackedInstr (stx : TSyntax `x64_instr) : TermElabM Expr := withRef stx do
   match stx with
   | `(x64_instr| .align $align:num $[, $pad?:num]?) =>
     mkClosedInstr (.nopalign (getAsmNat align) (pad?.map getAsmNat))
@@ -953,12 +953,12 @@ def elabInstr (stx : TSyntax `x64_instr) : TermElabM Expr := withRef stx do
     mkRegularInstr (width? := some .W64) do
       let mk := mkConst ``Operation.call
       let target ← elabRelTarget target
-      mkAppWidth mk #[target]
+      mkAppWidth mk #[target, toExpr false]
   | `(x64_instr| jmp $target:x64_operand) | `(x64_instr| jmpq $target:x64_operand) =>
     mkRegularInstr (width? := some .W64) do
       let mk := mkConst ``Operation.jmp
       let target ← elabRelTarget target
-      mkAppWidth mk #[target]
+      mkAppWidth mk #[target, toExpr false]
   | `(x64_instr| nop) =>
     mkClosedInstr (.nop 1)
   | `(x64_instr| nop $sz:num) => mkClosedInstr (.nop (getAsmNat sz))
@@ -995,6 +995,17 @@ where
   /-- A 64-bit instruction without operands to infer widths from. -/
   mkClosedInstr (op : Operation .W64) : TermElabM Expr :=
     pure (toExpr (Instr.regular .W64 .W64 op))
+
+/-- Elaborate an `x64_instr` syntax node into a `Lean.Expr` of type `Instr`. -/
+def elabInstr (stx : TSyntax `x64_instr) : TermElabM Expr := withRef stx do
+  match stx with
+  | `(x64_instr| notrack $i:x64_instr) =>
+    let e ← elabTrackedInstr i
+    let_expr Instr.regular aw w op := e | throwErrorAt i "notrack applies to jmp and call"
+    unless op.isAppOfArity ``Operation.jmp 3 || op.isAppOfArity ``Operation.call 3 do
+      throwErrorAt i "notrack applies to jmp and call"
+    return mkApp3 (mkConst ``Instr.regular) aw w (mkApp op.appFn! (toExpr true))
+  | _ => elabTrackedInstr stx
 
 -- ============================================================================
 -- Directive & Program Elaboration
