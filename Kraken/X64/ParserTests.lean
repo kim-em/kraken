@@ -359,6 +359,10 @@ info: ⸨prog|
 #guard_msgs in
 #check ⸨prog| notrack jmp *%fs:8(%rax) ⸩
 
+/-- error: notrack applies to indirect jmp and call -/
+#guard_msgs in
+#check ⸨prog| notrack call foo ⸩
+
 /--
 info: ⸨prog|
   movq 8(%rip), %rax⸩ : List _root_.Directive
