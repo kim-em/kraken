@@ -137,11 +137,15 @@ def operation {w} (aw : Width) (op : Operation w) : String :=
   | .jmp t => s!"jmp {target aw t}"
   | .call t => s!"call {target aw t}"
   | .ret => "ret"
+  | .ud2 => "ud2"
+  | .hlt => "hlt"
+  | .endbr64 => "endbr64"
   | .nop 1 => "nop"
   | .nop n => s!"nop {n}"
   | .nopalign a none => s!".align {a}"
   | .nopalign a (some p) => s!".align {a}, {p}"
   | .prefetch h a => s!"prefetch{h} {addr aw a}"
+  | .mfence => "mfence"
 
 def avxOperation {w} (aw : Width) (op : AvxOperation w) : String :=
   let two (mn : String) {w} (d x : AvxRegOrMem w) := s!"{mn} {avxRm aw x}, {avxRm aw d}"

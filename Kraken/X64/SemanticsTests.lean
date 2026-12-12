@@ -84,6 +84,23 @@ private def busy : MachineData :=
   accessChecks (Operation.interp (w := .W64) (.prefetch h ⟨none, none, .int64 0⟩) ⟨0, 1⟩ busy
     (fun s => .done ⟨s, 1⟩) (fun _ _ => .unimplemented "jump")) == some ([], []))
 
+/-! `endbr64` and `mfence` change nothing, and `ud2` and `hlt` stop execution. -/
+
+#guard runOp .endbr64 busy == some busy
+#guard runOp .mfence busy == some busy
+
+#guard match (letI : Labels := ⟨fun _ => none⟩; letI : AddressSize := ⟨.W64⟩
+    Operation.interp (w := .W64) .ud2 ⟨0, 1⟩ busy
+      (fun s => .done ⟨s, 1⟩) (fun _ _ => .unimplemented "jump")) with
+  | .invalid_opcode => true
+  | _ => false
+
+#guard match (letI : Labels := ⟨fun _ => none⟩; letI : AddressSize := ⟨.W64⟩
+    Operation.interp (w := .W64) .hlt ⟨0, 1⟩ busy
+      (fun s => .done ⟨s, 1⟩) (fun _ _ => .unimplemented "jump")) with
+  | .halt => true
+  | _ => false
+
 /-! `interp!` and `jcc` resolve labels through the `Labels` instance. -/
 
 @[instance_reducible] private def known : Labels := ⟨fun l => if l == "known" then some 16 else none⟩

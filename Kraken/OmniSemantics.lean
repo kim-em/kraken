@@ -76,6 +76,8 @@ namespace Kraken
   | .unimplemented _ => False
   | .gp_unaligned .. => False
   | .divide_error => False
+  | .invalid_opcode => False
+  | .halt => False
   | .unaligned_sp .. => False
   | .nonmem_load .. => False
   | .nonmem_store .. => False
