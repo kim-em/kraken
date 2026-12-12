@@ -1004,6 +1004,9 @@ def elabInstr (stx : TSyntax `x64_instr) : TermElabM Expr := withRef stx do
     let_expr Instr.regular aw w op := e | throwErrorAt i "notrack applies to jmp and call"
     unless op.isAppOfArity ``Operation.jmp 3 || op.isAppOfArity ``Operation.call 3 do
       throwErrorAt i "notrack applies to jmp and call"
+    -- As in GNU `as`, the prefix is only for indirect branches.
+    if (op.getArg! 1).isAppOf ``RelRegOrMem.rel then
+      throwErrorAt i "notrack applies to indirect jmp and call"
     return mkApp3 (mkConst ``Instr.regular) aw w (mkApp op.appFn! (toExpr true))
   | _ => elabTrackedInstr stx
 

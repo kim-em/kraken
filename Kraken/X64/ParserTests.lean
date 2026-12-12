@@ -305,6 +305,14 @@ info: ⸨prog|
 #guard_msgs in
 #check ⸨prog| notrack ret ⸩
 
+/-- error: notrack applies to indirect jmp and call -/
+#guard_msgs in
+#check ⸨prog| notrack jmp foo ⸩
+
+/-- error: notrack applies to indirect jmp and call -/
+#guard_msgs in
+#check ⸨prog| notrack call foo ⸩
+
 /--
 info: ⸨prog|
   movq 8(%rip), %rax⸩ : List _root_.Directive
