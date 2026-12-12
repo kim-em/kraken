@@ -796,6 +796,48 @@ set_option maxHeartbeats 1000000
     let b := s.regs.get src
     s.set dst b p (fun s =>
     next (s.setReg src a)))
+  -- The source gets the old destination before the destination gets the sum, so `xadd %r, %r`
+  -- leaves the sum in `r`. A memory destination's address is computed before either write.
+  | .xadd dst src =>
+    dst.interp s p (fun b s =>
+    let a := s.regs.get src
+    let v := a + b
+    let status := .from_result v {
+      cf := v.unsigned != a.unsigned + b.unsigned
+      af := (v.take 4).unsigned != (a.take 4).unsigned + (b.take 4).unsigned,
+      of := v.signed != a.signed + b.signed }
+    let s := { s with status }
+    match dst with
+    | .reg d => next ((s.setReg src b).setReg d v)
+    | .mem _ => s.set dst v p (fun s => next (s.setReg src b)))
+  -- If the destination differs from the accumulator, the accumulator gets it, and a memory
+  -- destination is written back with its own value. A register destination is not written back.
+  | .cmpxchg dst src =>
+    dst.interp s p (fun b s =>
+    let acc := Reg.low .rax w
+    let a := s.regs.get acc
+    let v := a - b
+    let status := .from_result v {
+      cf := v.unsigned != a.unsigned - b.unsigned
+      af := (v.take 4).unsigned != (a.take 4).unsigned - (b.take 4).unsigned,
+      of := v.signed != a.signed - b.signed }
+    let s := { s with status }
+    if a == b then s.set dst (s.regs.get src) p next
+    else match dst with
+      -- TODO: a 32-bit register destination keeps its upper half, following hardware and Intel
+      -- SDE rather than the SDM pseudo-code's `DEST := TEMP`; not corroborated by the SDM.
+      | .reg _ => next (s.setReg acc b)
+      | .mem _ => s.set dst b p (fun s => next (s.setReg acc b)))
+  -- The destination must be 16-byte aligned, and is written either way; only ZF changes.
+  | .cmpxchg16b dst =>
+    let addr := (dst.interp s.regs p).zeroExtend 64
+    s.loadAvx addr .W128 (checkAlign := true) (fun m s =>
+    let zf := m == s.regs.get64 .rdx ++ s.regs.get64 .rax
+    let v : AvxWidth.W128.type := if zf then s.regs.get64 .rcx ++ s.regs.get64 .rbx else m
+    s.storeAvx addr v (checkAlign := true) (fun s =>
+    let s := { s with status := { s.status with zf } }
+    next (if zf then s else
+      { s with regs := (s.regs.set64 .rax (m.take 64)).set64 .rdx (m.extractLsb' 64 64) })))
   | .rorx dst src imm =>
     src.interp s p (fun a s =>
     let count := ((imm.interp! p).toBitVec.take 8).toNat &&& (match w with | .W64 => 0x3f | _ => 0x1f)
