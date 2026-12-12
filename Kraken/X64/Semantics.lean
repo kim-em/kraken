@@ -841,7 +841,7 @@ set_option maxHeartbeats 1000000
       | .mem _ => s.set dst b p (fun s => next (s.setReg acc b)))
   -- The destination must be 16-byte aligned, and is written either way; only ZF changes.
   | .cmpxchg16b dst =>
-    let addr := (dst.interp s.regs p).zeroExtend 64
+    let addr := s.linear dst.seg (dst.interp s.regs p)
     s.loadAvx addr .W128 (checkAlign := true) (fun m s =>
     let zf := m == s.regs.get64 .rdx ++ s.regs.get64 .rax
     let v : AvxWidth.W128.type := if zf then s.regs.get64 .rcx ++ s.regs.get64 .rbx else m

@@ -103,16 +103,24 @@ private def busy : MachineData :=
 /-! `cmpxchg16b` faults on a misaligned operand, and writes its operand even when the comparison
 fails (`s` holds zeros, `busy` has `rax = 7`). -/
 
-private def cmpxchg16b (addr : Int64) (s : MachineData) : Effects :=
+private def cmpxchg16b (addr : Int64) (s : MachineData) (seg : Option Segment := none) : Effects :=
   letI : Labels := ⟨fun _ => none⟩
   letI : AddressSize := ⟨.W64⟩
-  Operation.interp (w := .W64) (.cmpxchg16b ⟨none, none, .int64 addr, none⟩) ⟨0, 1⟩ s
+  Operation.interp (w := .W64) (.cmpxchg16b ⟨none, none, .int64 addr, seg⟩) ⟨0, 1⟩ s
     (fun s => .done ⟨s, 1⟩) (fun _ _ => .unimplemented "jump")
 
 #guard match cmpxchg16b 0x1008 s with
   | .gp_unaligned addr bytes => addr == 0x1008 && bytes == 16
   | _ => false
 #guard accessChecks (cmpxchg16b 0x1010 busy) == some ([(0x1010, 0x1020)], [(0x1010, 0x1020)])
+
+/-! A `%fs:` operand of `cmpxchg16b` is accessed, and checked for alignment, at its linear address. -/
+
+#guard match cmpxchg16b 0x10 { s with fsBase := 0x1008 } (some .fs) with
+  | .gp_unaligned addr bytes => addr == 0x1018 && bytes == 16
+  | _ => false
+#guard accessChecks (cmpxchg16b 8 { busy with fsBase := 0x1008 } (some .fs)) ==
+  some ([(0x1010, 0x1020)], [(0x1010, 0x1020)])
 
 /-! The linear address of a `%fs:` or `%gs:` operand is the segment base plus the offset, wrapping
 at 64 bits; `lea` computes the offset alone. -/
