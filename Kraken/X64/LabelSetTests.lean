@@ -45,3 +45,16 @@ example [layout : WellFormedLayout (otherProgram ++ jumpProgram)] (s : MachineDa
   kprologue jumpProgram with s
   sym => kstep; tactic =>
   exact .done _ rfl
+
+def gotProgram : Program := ⸨prog| leaq foo@GOTPCREL(%rip), %rax ⸩
+
+-- A proof about linked code lifts to the linked program followed by more code.
+example [layout : WellFormedLayout (gotProgram ++ otherProgram)] (R : SymbolResolver) (slot : Int64)
+    (hslot : R.symbol? .got "foo" = some slot) (s : MachineData) :
+    Eventually (step1 ((gotProgram ++ otherProgram).toExecutable.withResolver R))
+      (fun s' => s'.1.regs.rax.toBitVec = slot.toBitVec) ⟨s, layout.start⟩ := by
+  refine Eventually.append_left_withResolver R gotProgram otherProgram (by decide) _ _ ?_
+  letI := layout.take gotProgram
+  kprologue gotProgram with s
+  sym => kstep; tactic =>
+  exact .done _ (by dsimp only; grind)

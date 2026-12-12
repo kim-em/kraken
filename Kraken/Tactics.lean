@@ -99,11 +99,16 @@ elab_rules : tactic
       let statePat ← `(rcasesPat| ⟨$[$statePats],*⟩)
 
       let step1Id := mkIdent `step1
+      let withResolverId := mkIdent `Kraken.Executable.withResolver
 
+      -- The executable may be linked against a symbol resolver (x64 only).
       evalTactic (← `(tactic|
         (let ss := $s
-         change (Eventually ($step1Id:ident (Kraken.Layout.apply $p _)) _
-           ⟨ss, (Kraken.Layout.apply $p _).startAddr⟩)
+         first
+           | change (Eventually ($step1Id:ident ($withResolverId:ident (Kraken.Layout.apply $p _) _)) _
+               ⟨ss, (Kraken.Layout.apply $p _).startAddr⟩)
+           | change (Eventually ($step1Id:ident (Kraken.Layout.apply $p _)) _
+               ⟨ss, (Kraken.Layout.apply $p _).startAddr⟩)
          obtain $statePat:rcasesPat := $s
          rw [← Kraken.Executable.addrOf_zero])))
 
@@ -407,6 +412,24 @@ partial def evalSymKStep : Grind.GrindTactic :=
       return { goal with mvarId }
     return some goal
 
+  -- Rewrite `symbol! m l` with a hypothesis `h : symbol? m l = some a` (x64 only).
+  let resolveSymbol? (goal : Grind.Goal) : Grind.GrindTacticM (Option Grind.Goal) := goal.withContext do
+    let goalT ← instantiateMVars (← goal.mvarId.getType)
+    let_expr gimmickId goalT' := goalT | return none
+    for decl in ← getLCtx do
+      if decl.isImplementationDetail then continue
+      let some (_, lhs, rhs) := (← instantiateMVars decl.type).eq? | continue
+      unless lhs.isAppOfArity `SymbolResolver.symbol? 3 && rhs.isAppOfArity ``Option.some 2 do continue
+      unless (goalT'.find? fun e =>
+          e.isAppOfArity `SymbolResolver.symbol! 3 && e.getAppArgs == lhs.getAppArgs).isSome do
+        continue
+      let heq ← mkAppM `SymbolResolver.symbol!_of_symbol? #[decl.toExpr]
+      let r ← goal.mvarId.rewrite (← goal.mvarId.getType) heq false
+      let eNew ← Grind.liftSymM <| Sym.preprocessExpr r.eNew
+      let mvarId ← goal.mvarId.replaceTargetEq eNew r.eqProof
+      return some { goal with mvarId }
+    return none
+
   let stepAt? (goal : Grind.Goal) : Grind.GrindTacticM (Option Grind.Goal) := do
     if (← maxInstrCount.mapM (·.get)) == some 0 then
       return none
@@ -414,7 +437,12 @@ partial def evalSymKStep : Grind.GrindTactic :=
     let_expr gimmickId goalT' := goalT | return none
     let_expr Eventually _ trans post state := goalT' | return none
     unless trans.isAppOfArity `step1 1 do return none
-    let exe := trans.getArg! 0
+    -- A linked executable `Executable.withResolver exe R` (x64 only) steps like `exe` under `R`.
+    let (exe, resolver?) :=
+      let exe := trans.getArg! 0
+      if exe.isAppOfArity `Kraken.Executable.withResolver 2 then
+        (exe.getArg! 0, some (exe.getArg! 1))
+      else (exe, none)
     let_expr Kraken.Layout.apply _ _ p _ := exe | return none
     let_expr Kraken.MachineState.mk _ s pc := state | return none
     let_expr Kraken.Executable.addrOf _ _ pcExe kExpr := pc | return none
@@ -431,8 +459,10 @@ partial def evalSymKStep : Grind.GrindTactic :=
       let getElemExpr ← mkAppM ``GetElem?.getElem? #[p, mkNatLit k]
       let hdType ← mkEq getElemExpr someD
       let hdProof ← mkExpectedTypeHint (← mkEqRefl someD) hdType
-      let stepFn ← mkAppOptM `step_at
-        #[some p, none, some (mkNatLit k), some d, some hdProof, some post, some s]
+      let args := #[some p, none, some (mkNatLit k), some d, some hdProof, some post, some s]
+      let stepFn ← match resolver? with
+        | none => mkAppOptM `step_at args
+        | some r => mkAppOptM `step_at_withResolver (#[some r] ++ args)
       let .forallE _ hType _ _ ← inferType stepFn | throwError "kstep: unexpected step_at type"
       let hType' ← Grind.liftSymM <| Sym.preprocessExpr hType
       let mvarNew ← mkFreshExprMVar hType'
@@ -475,6 +505,9 @@ partial def evalSymKStep : Grind.GrindTactic :=
         logInfo m!"MAIN LOOP, after step 2: {t}"
 
     if let some goal' ← resolveLabel? goal then
+      return ← go goal'
+
+    if let some goal' ← resolveSymbol? goal then
       return ← go goal'
 
     if let some goal' ← stepAt? goal then

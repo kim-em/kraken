@@ -73,6 +73,8 @@ abbrev Program Instr Const := List (Directive Instr Const)
 structure Executable (Instr Const : Type) where
   startAddr : Int64
   program : List (Sized (Directive Instr Const))
+  /-- The values of constants that the linker and loader supply, such as relocated symbols. -/
+  resolve? : Const → Option Int64 := fun _ => none
 
 structure MachineState (Data : Type) where
   data : Data
@@ -180,7 +182,7 @@ variable (e : Executable Instr Const) (program : List (Sized (Directive Instr Co
 -- Returns each directive paired with its start address and size.
 -- TODO: tail-recursive version for efficiency?
 def Executable.withAddresses (e : Executable Instr Const) : List (Addressable (Directive Instr Const)) :=
-  let {startAddr, program} := e
+  let {startAddr, program, ..} := e
   match program with
   | [] => []
   | instr :: program =>
@@ -191,9 +193,9 @@ def Executable.directivesAtAddress (a : Int64) : List (Sized (Directive Instr Co
   let starts_at_a := e.withAddresses.dropWhile (·.addr ≠ a)
   (starts_at_a.takeWhile (·.addr = a)).map (·.toSized)
 
-theorem Executable.withAddresses_map_snd (startAddr : Int64) :
-    (Executable.withAddresses {startAddr, program}).map (·.toSized) = program := by
-  induction program generalizing startAddr <;> grind [Executable.withAddresses]
+theorem Executable.withAddresses_map_snd (startAddr : Int64) (resolve? : Const → Option Int64) :
+    (Executable.withAddresses {startAddr, program, resolve?}).map (·.toSized) = program := by
+  induction program generalizing startAddr resolve? <;> grind [Executable.withAddresses]
 
 @[grind hom] theorem Int64.toBitVec_ofNat_grind (a : Nat) :
     (Int64.ofNat a).toBitVec = OfNat.ofNat a := by
@@ -231,16 +233,17 @@ theorem Executable.addrOf_succ {n : Nat}
   grind [addrOf]
 
 theorem Executable.getElem?_withAddresses_mk :
-    ∀ (program : List (Sized (Directive Instr Const))) (startAddr : Int64) (k : Nat),
-      (Executable.withAddresses {startAddr, program})[k]?
+    ∀ (program : List (Sized (Directive Instr Const))) (startAddr : Int64)
+      (resolve? : Const → Option Int64) (k : Nat),
+      (Executable.withAddresses {startAddr, program, resolve?})[k]?
         = program[k]?.map (fun c => {c with addr := Executable.addrOf {startAddr, program} k})
-  | [], a, k => by rw [Executable.withAddresses]; simp
-  | c :: program, a, 0 => by
+  | [], a, _, k => by rw [Executable.withAddresses]; simp
+  | c :: program, a, _, 0 => by
     rw [Executable.withAddresses]
     simp
-  | c :: program, a, k + 1 => by
+  | c :: program, a, _, k + 1 => by
     rw [Executable.withAddresses]
-    simp only [List.getElem?_cons_succ, getElem?_withAddresses_mk program _ k]
+    simp only [List.getElem?_cons_succ, getElem?_withAddresses_mk program _ _ k]
     congr 2
     funext c'
     simp only [addrOf, sizeBefore, List.take_succ_cons, List.map_cons, List.sum_cons]
@@ -248,7 +251,7 @@ theorem Executable.getElem?_withAddresses_mk :
 
 theorem Executable.getElem?_withAddresses_eq (k : Nat) :
     e.withAddresses[k]? = e.program[k]?.map (fun c => {c with addr := e.addrOf k}) :=
-  getElem?_withAddresses_mk e.program e.startAddr k
+  getElem?_withAddresses_mk e.program e.startAddr e.resolve? k
 
 
 private theorem dropWhile_eq_drop_of {α : Type _} {p : α → Bool} {l : List α} {j : Nat}
@@ -371,19 +374,20 @@ def Executable.labels (e : Executable Instr Const) : Labels :=
       fun {directive, addr, ..} => if directive.isLabel l then .some addr else .none }
 
 theorem Executable.withAddresses_findSome?_label_mk :
-    ∀ (program : List (Sized (Directive Instr Const))) (startAddr : Int64) (lbl : Label) (k : Nat),
+    ∀ (program : List (Sized (Directive Instr Const))) (startAddr : Int64)
+      (resolve? : Const → Option Int64) (lbl : Label) (k : Nat),
       program.findIdx? (·.directive.isLabel lbl) = some k →
-      (Executable.withAddresses {startAddr, program}).findSome?
+      (Executable.withAddresses {startAddr, program, resolve?}).findSome?
         (fun {directive, addr, ..} => if directive.isLabel lbl then .some addr else .none) =
         some (Executable.addrOf {startAddr, program} k)
-  | [], _, _, _, hk => by simp at hk
-  | c :: program, startAddr, lbl, k, hk => by
+  | [], _, _, _, _, hk => by simp at hk
+  | c :: program, startAddr, _, lbl, k, hk => by
     rw [Executable.withAddresses, List.findSome?_cons]
     rw [List.findIdx?_cons] at hk
     cases his : c.directive.isLabel lbl
     · simp only [his, Bool.false_eq_true, ↓reduceIte] at hk ⊢
       obtain ⟨k', hk', rfl⟩ := Option.map_eq_some_iff.mp hk
-      rw [withAddresses_findSome?_label_mk program _ lbl k' hk']
+      rw [withAddresses_findSome?_label_mk program _ _ lbl k' hk']
       simp only [addrOf, sizeBefore, List.take_succ_cons, List.map_cons, List.sum_cons]
       grind
     · simp [his] at hk
