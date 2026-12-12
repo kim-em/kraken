@@ -63,9 +63,8 @@ private def wrapping : MachineData :=
 private def runOp (op : Operation .W64) (s : MachineData) : Option MachineData :=
   let : Labels := ⟨fun _ => none⟩
   let : AddressSize := ⟨.W64⟩
-  match op.interp ⟨0, 1⟩ s (fun s => .done ⟨s, 1⟩) (fun _ _ => .unimplemented "jump") with
-  | .done st => some st.data
-  | _ => none
+  ((op.interp ⟨0, 1⟩ s (fun s => .done ⟨s, 1⟩) (fun _ _ => .unimplemented "jump")).run 0).toOption.map
+    (·.data)
 
 /-- A state with every status flag set and some register and memory contents. -/
 private def busy : MachineData :=
@@ -78,10 +77,10 @@ private def busy : MachineData :=
 #guard (runOp .std busy >>= runOp .cld) == some busy
 
 #guard ([PrefetchLevel.t0, .t1, .t2, .nta].all fun h =>
-  runOp (.prefetch h ⟨none, none, .int64 0⟩) busy == some busy &&
+  runOp (.prefetch h ⟨none, none, .int64 0, none⟩) busy == some busy &&
   letI : Labels := ⟨fun _ => none⟩
   letI : AddressSize := ⟨.W64⟩
-  accessChecks (Operation.interp (w := .W64) (.prefetch h ⟨none, none, .int64 0⟩) ⟨0, 1⟩ busy
+  accessChecks (Operation.interp (w := .W64) (.prefetch h ⟨none, none, .int64 0, none⟩) ⟨0, 1⟩ busy
     (fun s => .done ⟨s, 1⟩) (fun _ _ => .unimplemented "jump")) == some ([], []))
 
 /-! `endbr64` and `mfence` change nothing, and `ud2` and `hlt` stop execution. -/
@@ -107,13 +106,27 @@ fails (`s` holds zeros, `busy` has `rax = 7`). -/
 private def cmpxchg16b (addr : Int64) (s : MachineData) : Effects :=
   letI : Labels := ⟨fun _ => none⟩
   letI : AddressSize := ⟨.W64⟩
-  Operation.interp (w := .W64) (.cmpxchg16b ⟨none, none, .int64 addr⟩) ⟨0, 1⟩ s
+  Operation.interp (w := .W64) (.cmpxchg16b ⟨none, none, .int64 addr, none⟩) ⟨0, 1⟩ s
     (fun s => .done ⟨s, 1⟩) (fun _ _ => .unimplemented "jump")
 
 #guard match cmpxchg16b 0x1008 s with
   | .gp_unaligned addr bytes => addr == 0x1008 && bytes == 16
   | _ => false
 #guard accessChecks (cmpxchg16b 0x1010 busy) == some ([(0x1010, 0x1020)], [(0x1010, 0x1020)])
+
+/-! The linear address of a `%fs:` or `%gs:` operand is the segment base plus the offset, wrapping
+at 64 bits; `lea` computes the offset alone. -/
+
+private def tls : MachineData := { s with dmem := Mem.storeInt s.dmem 0x1008 8 42 }
+
+#guard (runOp (.mov (.reg (.low .rax .W64))
+    (.mem { base := none, idx := none, disp := .int64 0x2008, seg := some .fs }))
+  { tls with fsBase := 0xfffffffffffff000 }).map (·.regs.rax) == some 42
+#guard (runOp (.mov (.reg (.low .rax .W64))
+    (.mem { base := none, idx := none, disp := .int64 0x2008, seg := some .gs }))
+  { tls with gsBase := 0xfffffffffffff000 }).map (·.regs.rax) == some 42
+#guard (runOp (.lea (.low .rax .W64) { base := none, idx := none, disp := .int64 8, seg := some .fs })
+  { tls with fsBase := 0x1000 }).map (·.regs.rax) == some 8
 
 /-! `interp!` and `jcc` resolve labels through the `Labels` instance. -/
 

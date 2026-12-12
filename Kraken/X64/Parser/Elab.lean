@@ -359,11 +359,18 @@ def evalScale (stx : TSyntax `num) : X64ElabM Width := withRef stx do
   | 8 => pure .W64
   | s => throwError "invalid scale {s}, must be 1, 2, 4, or 8"
 
+/-- Evaluate a segment override (`%fs:` or `%gs:`). -/
+def evalSeg (stx : TSyntax `x64_seg) : X64ElabM Segment := withRef stx do
+  match stx with
+  | `(x64_seg| %fs:) => pure .fs
+  | `(x64_seg| %gs:) => pure .gs
+  | _ => throwError "invalid segment override"
+
 /-- Elaborate an `x64_mem` syntax node into an `Expr` of type `AddrExpr`, recording the instruction's
     address width. -/
 def elabMem (stx : TSyntax `x64_mem) : X64ElabM Expr := withRef stx <| computingAddrWidth do
   match stx with
-  | `(x64_mem| $[$disp?:x64_const]?($baseStx:x64_reg_or_rip $[, $idxStx?:x64_reg $[, $scStx??:num]?]?)) =>
+  | `(x64_mem| $[$seg?:x64_seg]? $[$disp?:x64_const]?($baseStx:x64_reg_or_rip $[, $idxStx?:x64_reg $[, $scStx??:num]?]?)) =>
     let base ← elabRegOrRip baseStx
     let disp ← match disp? with
       | some disp =>
@@ -376,24 +383,26 @@ def elabMem (stx : TSyntax `x64_mem) : X64ElabM Expr := withRef stx <| computing
     let idx? ← idxStx?.mapM fun idx => do
         let idx ← elabLowReg idx
         pure (mkApp2 (mkConst ``AddrIndex.mk) idx (toExpr scale))
-    mkAddrExpr disp (some base) idx?
-  | `(x64_mem| $[$disp?:x64_const]?(, $idxStx:x64_reg $[, $scStx?:num]?)) =>
+    mkAddrExpr (← seg?.mapM evalSeg) disp (some base) idx?
+  | `(x64_mem| $[$seg?:x64_seg]? $[$disp?:x64_const]?(, $idxStx:x64_reg $[, $scStx?:num]?)) =>
     let disp ← (elabConstExpr <$> disp?).getD (pure <| toExpr (ConstExpr.int64 0))
     let scale ← (evalScale <$> scStx?).getD (pure .W8)
     let idx ← elabLowReg idxStx
-    mkAddrExpr disp none (some (mkApp2 (mkConst ``AddrIndex.mk) idx (toExpr scale)))
-  | `(x64_mem| $disp:x64_const) =>
+    mkAddrExpr (← seg?.mapM evalSeg) disp none (some (mkApp2 (mkConst ``AddrIndex.mk) idx (toExpr scale)))
+  | `(x64_mem| $[$seg?:x64_seg]? $disp:x64_const) =>
     setOperandWidth (toExpr Width.W64)
     let d ← elabConstExpr disp
-    mkAddrExpr d
+    mkAddrExpr (← seg?.mapM evalSeg) d
   | _ => throwError "invalid memory operand"
 where
-  /-- `AddrExpr.mk base? idx? disp`, with `base? : Option RegOrRip` and `idx? : Option AddrIndex`. -/
-  mkAddrExpr (disp : Expr) (base? : Option Expr := none) (idx? : Option Expr := none) : Id Expr :=
+  /-- `AddrExpr.mk base? idx? disp seg?`, with `base? : Option RegOrRip` and `idx? : Option AddrIndex`. -/
+  mkAddrExpr (seg? : Option Segment) (disp : Expr) (base? : Option Expr := none) (idx? : Option Expr := none) :
+      Id Expr :=
     let optionify (ty : Name) : Option Expr → Expr
       | some e => mkApp2 (Lean.mkConst ``Option.some [0]) (Lean.mkConst ty) e
       | none => mkApp (Lean.mkConst ``Option.none [0]) (Lean.mkConst ty)
-    return mkApp3 (Lean.mkConst ``AddrExpr.mk) (optionify ``RegOrRip base?) (optionify ``AddrIndex idx?) disp
+    return mkApp4 (Lean.mkConst ``AddrExpr.mk) (optionify ``RegOrRip base?) (optionify ``AddrIndex idx?) disp
+      (toExpr seg?)
 
 /-- Elaborate an `x64_reg_or_mem` into an `Expr` of type `RegOrMem w`. -/
 def elabRegOrMem (stx : TSyntax `x64_reg_or_mem) : X64ElabM Expr := withRef stx do

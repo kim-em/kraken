@@ -59,6 +59,8 @@ def RegOrRip.toStr (b : RegOrRip) (addr_w : Width := .W64) : String := match b w
   | .rip => "rip"
 instance : ToString RegOrRip where toString b := b.toStr
 
+instance : ToString Segment where toString | .fs => "fs" | .gs => "gs"
+
 def ConstExpr.toStr : ConstExpr → String
   | .label l => l
   | .int64 i => s!"{i}"
@@ -80,7 +82,8 @@ def AddrExpr.toStr (a : AddrExpr) (addr_w : Width := .W64) : String :=
     -- (like RelRegOrMem.toStr below)
     | .some .rip, .sub e .after_current_instruction => toString e
     | _, _ => toString a.disp
-  "[" ++ "+".intercalate (
+  let segStr := match a.seg with | .some sg => s!"{sg}:" | .none => ""
+  segStr ++ "[" ++ "+".intercalate (
     (match a.base with | .some b => [b.toStr addr_w] | _ => [])
     ++ (match a.idx with | .some ⟨r, s⟩ => [s!"{Reg.low r addr_w}*{s.bytes}"] | _ => [])
     ++ [dispStr]

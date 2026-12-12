@@ -70,7 +70,13 @@ def summarize (s : MachineData) : StateSummary :=
 -- we will match PF for these operations. The hardware harness (`reset_state` in
 -- Kraken/X64/Test/asm_tests.py) runs with exactly this rsp and stack mapping.
 def stackLocation : UInt64 := 0x7ffecafee200
-def initData : MachineData := {regs := {rsp := stackLocation}, dmem := initStack stackLocation}
+-- The FS and GS bases are the start and the middle of the stack mapping. As in the System V ABI's
+-- TLS layout, `%fs:0` holds the FS base itself (Intel SDE fails if it reads all ones there).
+def fsBase : UInt64 := stackLocation - stackSize.toUInt64
+def initData : MachineData :=
+  { regs := {rsp := stackLocation},
+    dmem := Mem.storeInt (initStack stackLocation) fsBase.toBitVec 8 fsBase.toNat,
+    fsBase, gsBase := stackLocation - (stackSize / 2).toUInt64 }
 
 def runKraken (asmCode : String)
     : IO (Except String MachineState) := do
@@ -100,6 +106,7 @@ instance : Gen RegMm := ⟨gen_ctors% RegMm⟩
 instance : Gen Reg64 := ⟨gen_ctors% Reg64⟩
 instance : Gen CondCode := ⟨gen_ctors% CondCode⟩
 instance : Gen AddrIndex := ⟨gen_ctors% AddrIndex⟩
+instance : Gen Segment := ⟨gen_ctors% Segment⟩
 
 -- No nop lengths or alignments; other control flow is rejected by `stepDeterministic`.
 instance : Gen Nat := ⟨failure⟩
