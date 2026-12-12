@@ -251,7 +251,7 @@ instance {w} : ToString (Operation w) where toString op := op.toStr
 
 instance : ToString Instr where
   toString i := match i with
-  | .regular a _ o => o.toStr a
+  | .regular a _ o lock => (if lock then "lock " else "") ++ o.toStr a
   | .avx a _ o => o.toStr a
 
 instance : ToString Directive where
