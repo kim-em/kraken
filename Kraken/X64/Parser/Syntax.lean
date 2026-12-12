@@ -405,6 +405,13 @@ declare_syntax_cat x64_xchg_op (behavior := both)
 /-- Exchange register/memory with register. -/
 syntax_affixed (suffixes := bwlq) "xchg" : x64_xchg_op
 
+/-- Exchanging mnemonics taking `(src : Reg, dst : RegOrMem)`. -/
+declare_syntax_cat x64_reg_rm_op (behavior := both)
+/-- Exchange and add (`src ← dst; dst ← dst + src`). -/
+syntax_affixed (suffixes := bwlq) "xadd" : x64_reg_rm_op
+/-- Compare the accumulator with `dst`, and exchange (`dst ← src` if equal, else accumulator ← `dst`). -/
+syntax_affixed (suffixes := bwlq) "cmpxchg" : x64_reg_rm_op
+
 /-- BMI2 rotate right logical without affecting flags (`rorx*`) mnemonics. -/
 declare_syntax_cat x64_rorx_op (behavior := both)
 /-- Rotate right logical without affecting flags. -/
@@ -515,6 +522,9 @@ syntax withPosition(x64_vmov_gp_op ppSpace lineEq x64_avx_reg ", " lineEq x64_op
 syntax withPosition(x64_vmov_gp_op ppSpace lineEq x64_operand ", " lineEq x64_avx_reg) : x64_instr
 syntax &"vzeroupper" : x64_instr
 syntax withPosition(x64_xchg_op ppSpace lineEq x64_operand ", " lineEq x64_operand) : x64_instr
+syntax withPosition(x64_reg_rm_op ppSpace lineEq x64_reg ", " lineEq x64_operand) : x64_instr
+/-- Compare `%rdx:%rax` with 16 bytes of memory, and exchange (with `%rcx:%rbx` if equal). -/
+syntax withPosition(&"cmpxchg16b" ppSpace lineEq x64_mem) : x64_instr
 syntax withPosition(x64_rorx_op ppSpace lineEq x64_operand ", " lineEq x64_operand ", " lineEq x64_reg) : x64_instr
 syntax withPosition(x64_bmi2_shift_op ppSpace lineEq x64_reg ", " lineEq x64_operand ", " lineEq x64_reg) : x64_instr
 syntax withPosition(x64_shift_op ppSpace lineEq x64_operand) : x64_instr

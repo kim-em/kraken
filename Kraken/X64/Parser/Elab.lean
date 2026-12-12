@@ -586,6 +586,12 @@ def elabRmRegOp : String → TermElabM Expr
   | "popcnt" => pure (mkConst ``Operation.popcnt)
   | stem     => throwError "invalid carry-chain or bit-scan mnemonic '{stem}'"
 
+/-- The `Operation` constructor for the stem of an `x64_reg_rm_op`. -/
+def elabRegRmOp : String → TermElabM Expr
+  | "xadd"    => pure (mkConst ``Operation.xadd)
+  | "cmpxchg" => pure (mkConst ``Operation.cmpxchg)
+  | stem      => throwError "invalid exchanging mnemonic '{stem}'"
+
 /-- The `Operation` constructor for the stem of an `x64_unary_op`. -/
 def elabUnaryOp : String → TermElabM Expr
   | "mul" => pure (mkConst ``Operation.mul)
@@ -884,6 +890,17 @@ def elabInstr (stx : TSyntax `x64_instr) : TermElabM Expr := withRef stx do
         mkAppWidth mk #[dst, src]
       else
         throwError "expected at least one register operand for xchg"
+  | `(x64_instr| $op:x64_reg_rm_op $src:x64_reg, $dst:x64_operand) =>
+    let (stem, width?) ← splitWidthSuffixed op
+    mkRegularInstr (width? := width?) do
+      let mk ← elabRegRmOp stem
+      let src ← elabReg src
+      let dst ← elabRegOrMemOperand dst
+      mkAppWidth mk #[dst, src]
+  | `(x64_instr| cmpxchg16b $m:x64_mem) =>
+    mkRegularInstr (width? := some .W64) do
+      let dst ← elabMem m
+      mkAppWidth (mkConst ``Operation.cmpxchg16b) #[dst]
   | `(x64_instr| $op:x64_rorx_op $imm:x64_operand, $src:x64_operand, $dst:x64_reg) =>
     let width? ← evalSuffixWidth? op
     mkRegularInstr (width? := width?) do
