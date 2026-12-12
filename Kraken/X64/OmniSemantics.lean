@@ -46,7 +46,7 @@ def step1 (e : Executable) (s : MachineState) (post : @Post MachineState) : Prop
 abbrev FragmentSpec := @Kraken.FragmentSpec _ _ _ step1
 abbrev CallSpec := @Kraken.CallSpec _ _ _ step1
 
-theorem Directives.interp_directivesAtAddress_of_zeroSizePrefix {_ : Labels}
+theorem Directives.interp_directivesAtAddress_of_zeroSizePrefix {_ : Labels} [SymbolResolver]
     {p : Program} [l : Layout p] {pc : Int64} {rest : List (Kraken.Sized Directive)}
     (h : Kraken.ZeroSizePrefix (p.toExecutable.directivesAtAddress pc) rest)
     (s : MachineData) (ret : Int64 → MachineData → Effects) :

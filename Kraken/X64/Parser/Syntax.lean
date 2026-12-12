@@ -26,8 +26,18 @@ syntax x64_ident "+" num : x64_const
 syntax x64_ident "-" num : x64_const
 syntax x64_ident "-" x64_ident : x64_const
 syntax x64_ident : x64_const
+/-- Symbol with a relocation modifier (`sym@GOTPCREL`, `sym@PLT`, `sym@tpoff`, ...; any case, as in
+    GNU as) and an optional offset after it (`sym@tpoff+8`). -/
+syntax x64_ident noWs "@" noWs ident : x64_const
+syntax x64_ident noWs "@" noWs ident "+" num : x64_const
+syntax x64_ident noWs "@" noWs ident "-" num : x64_const
 /-- Constant expression antiquotation -/
 syntax (priority := default - 1) "❰" term "❱" : x64_const
+
+/-- Whether an `x64_const` is a symbol with a modifier (`sym@PLT`, `sym@PLT+4`). -/
+public def hasSymModifier (stx : TSyntax `x64_const) : Bool :=
+  stx matches `(x64_const| $_:x64_ident@$_:ident) | `(x64_const| $_:x64_ident@$_:ident + $_:num)
+    | `(x64_const| $_:x64_ident@$_:ident - $_:num)
 
 /-- X64 general-purpose register name (`rax`..`r15`, `eax`..`r15d`, `ax`..`r15w`, `al`..`r15b`, `ah`..`dh`). -/
 declare_syntax_cat x64_reg_name (behavior := both)
@@ -166,6 +176,9 @@ syntax "❰" term "❱" : x64_operand
 syntax x64_operand "+" num : x64_operand
 syntax x64_operand "-" num : x64_operand
 syntax x64_operand "-" x64_ident : x64_operand
+/-- Symbolic immediate with a relocation modifier (`$sym@tpoff`, `$sym@dtpoff+8`), attached here for the
+    same reason. -/
+syntax x64_operand noWs "@" noWs ident : x64_operand
 
 /-- X64 AVX instruction operand (AVX register or memory). -/
 declare_syntax_cat x64_avx_operand

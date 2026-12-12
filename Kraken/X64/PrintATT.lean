@@ -23,6 +23,7 @@ def avxReg {w} (r : AvxReg w) : String := "%" ++ toString r
 
 def const : ConstExpr → String
   | .label l => l
+  | .sym m l => s!"{l}@{m}"
   | .int64 i => toString i
   | .add a b => s!"{const a}+{const b}"
   | .sub a b => s!"{const a}-{const b}"

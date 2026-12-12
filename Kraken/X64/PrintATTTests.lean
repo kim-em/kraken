@@ -114,6 +114,11 @@ def corpus : List String := [
   "movq %rax, %gs:8(%rbx,%rcx,4)", "movb $1, %fs:(%eax)", "leaq %fs:8(%rax), %rcx",
   "pushq %fs:(,%rax,8)", "call %gs:8", "call *%fs:8(%rax)", "jmp *%fs:0",
   "movups %fs:16(%rax), %xmm0", "cmpxchg16b %fs:16", "lock cmpxchg16b %gs:(%rax)", "prefetcht0 %gs:(%rax)",
+  -- symbols with relocation modifiers
+  "movq foo@GOTPCREL(%rip), %rax", "movq foo@GOTPCREL+4(%rip), %rax", "leaq foo@GOTPCREL(%rip), %rax",
+  "call foo@PLT", "jmp foo@PLT", "call foo@PLT+4", "movq $x@tpoff, %rax", "movq $x@tpoff-8, %rax",
+  "leaq x@tpoff+8(%rax), %rcx", "movq x@gottpoff(%rip), %rax", "leaq x@tlsgd(%rip), %rdi",
+  "leaq x@tlsld(%rip), %rdi", "leaq x@dtpoff(%rax), %rcx", ".long x@dtpoff", ".quad x@tpoff",
   -- a jump table: clang -O2 output for a three-case switch
   jumpTable
 ]
@@ -148,6 +153,12 @@ run_meta do
 run_meta do
   let p ← Meta.parse "movq %rax, -16(%rbp,%rcx,8)\nfoo: imul $3, 8(%eax), %ebx\njne foo\nnop"
   assert! toATT p == "movq %rax, -16(%rbp,%rcx,8)\nfoo:\nimull $3, 8(%eax), %ebx\njne foo\nnop"
+
+-- Symbol modifiers print in GNU as's spelling, whatever their case in the source.
+run_meta do
+  let p ← Meta.parse "movq foo@gotpcrel(%rip), %rax\ncall foo@plt\nmovq $x@TPOFF, %rax\nleaq x@TLSGD(%rip), %rdi"
+  unless toATT p == "movq foo@GOTPCREL(%rip), %rax\ncall foo@PLT\nmovq $x@tpoff, %rax\nlea x@tlsgd(%rip), %rdi" do
+    throwError "symbol modifiers are not printed canonically: {toATT p}"
 
 -- Every program in the hardware test corpus round-trips.
 run_meta do

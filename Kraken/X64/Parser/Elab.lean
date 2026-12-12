@@ -167,8 +167,26 @@ def elabIdent (stx : TSyntax `x64_ident) : TermElabM Expr := withRef stx do
 def elabConstExprIdent (id : TSyntax `x64_ident) : TermElabM Expr :=
   return (mkApp (mkConst ``ConstExpr.label) <| ← elabIdent id)
 
-/-- Elaborate an `x64_const` syntax node into an `Expr` of type `ConstExpr`. -/
-def elabConstExpr (stx : TSyntax `x64_const) : TermElabM Expr := withRef stx do
+/-- Elaborate `sym@mod` into an `Expr` of type `ConstExpr`. PC-relative modifiers (`SymModifier.pcRelative`)
+    are rejected unless `allowPcRel`: elsewhere the assembler would make them relative to the place they are
+    stored, which `ConstExpr.sym` does not model. -/
+def elabSym (sym : Expr) (mod : TSyntax `ident) (allowPcRel : Bool) : TermElabM Expr := withRef mod do
+  let m ← match mod.getId.toString.toLower with
+    | "gotpcrel" => pure SymModifier.got
+    | "plt" => pure .plt
+    | "tpoff" => pure .tpoff
+    | "gottpoff" => pure .gottpoff
+    | "tlsgd" => pure .tlsgd
+    | "tlsld" => pure .tlsld
+    | "dtpoff" => pure .dtpoff
+    | _ => throwError "unsupported symbol modifier `@{mod.getId}`"
+  unless allowPcRel || !m.pcRelative do
+    throwError "`@{m}` is PC-relative, so it is only supported in a `(%rip)` displacement or a branch target"
+  return mkApp2 (mkConst ``ConstExpr.sym) (toExpr m) sym
+
+/-- Elaborate an `x64_const` syntax node into an `Expr` of type `ConstExpr`, admitting PC-relative symbol
+    modifiers if `allowPcRel` (see `elabSym`). -/
+def elabConstExpr (stx : TSyntax `x64_const) (allowPcRel := false) : TermElabM Expr := withRef stx do
   match stx with
   | `(x64_const| ❰ $t ❱) => elabAntiquot t (mkConst ``ConstExpr)
   | `(x64_const| +$n:num)
@@ -190,6 +208,16 @@ def elabConstExpr (stx : TSyntax `x64_const) : TermElabM Expr := withRef stx do
     pure (mkApp2 (mkConst ``ConstExpr.sub) (← elabConstExprIdent a) (← elabConstExprIdent b))
   | `(x64_const| $id:x64_ident) =>
     elabConstExprIdent id
+  | `(x64_const| $id:x64_ident@$m:ident) =>
+    elabSym (← elabIdent id) m allowPcRel
+  | `(x64_const| $id:x64_ident@$m:ident + $n:num) =>
+    let s ← elabSym (← elabIdent id) m allowPcRel
+    let i ← withRef n <| Int64.ofNatNoOverflow (getAsmNat n)
+    pure (mkApp2 (mkConst ``ConstExpr.add) s (toExpr (ConstExpr.int64 i)))
+  | `(x64_const| $id:x64_ident@$m:ident - $n:num) =>
+    let s ← elabSym (← elabIdent id) m allowPcRel
+    let i ← withRef n <| Int64.ofNatNoOverflow (getAsmNat n)
+    pure (mkApp2 (mkConst ``ConstExpr.sub) s (toExpr (ConstExpr.int64 i)))
   | _ => throwError "invalid constant expression"
 
 /-- The constant of an `x64_imm` (`$const`). -/
@@ -204,6 +232,14 @@ def getAntiquotSym (stx : Syntax) : TermElabM String := withRef stx do
   let name := stx.getAntiquotTerm.getId
   if name.isAnonymous then throwError "invalid operand"
   pure name.toString
+
+/-- Elaborate the left operand of a symbolic immediate, a `$sym` antiquotation node or `$sym@mod` (see the
+    grammar), into an `Expr` of type `ConstExpr`. -/
+def elabImmSym (stx : TSyntax `x64_operand) : TermElabM Expr := withRef stx do
+  match stx with
+  | `(x64_operand| $sym:x64_operand@$m:ident) =>
+    elabSym (toExpr (← getAntiquotSym sym.raw)) m (allowPcRel := false)
+  | _ => return toExpr (ConstExpr.label (← getAntiquotSym stx.raw))
 
 /-- Elaborate an `x64_imm` (`$const` or `$sym` antiquotation) into an `Expr` of type `ConstExpr`. -/
 def elabImm (stx : TSyntax `x64_imm) : TermElabM Expr := withRef stx do
@@ -374,7 +410,7 @@ def elabMem (stx : TSyntax `x64_mem) : X64ElabM Expr := withRef stx <| computing
     let base ← elabRegOrRip baseStx
     let disp ← match disp? with
       | some disp =>
-        let disp ← elabConstExpr disp
+        let disp ← elabConstExpr disp (allowPcRel := base.isConstOf ``RegOrRip.rip)
         if base.isConstOf ``RegOrRip.rip && !disp.isAppOfArity ``ConstExpr.int64 1 then
           pure <| mkApp2 (mkConst ``ConstExpr.sub) disp (mkConst ``ConstExpr.after_current_instruction)
         else pure disp
@@ -428,18 +464,16 @@ def elabOperand (stx : TSyntax `x64_operand) : X64ElabM Expr := withRef stx do
   | `(x64_operand| $rm:x64_reg_or_mem) => mkAppWidth (mkConst ``Operand.regOrMem) #[← elabRegOrMem rm]
   | `(x64_operand| $i:x64_imm) => imm (← elabImm i)
   | `(x64_operand| ❰ $t ❱) => elabAntiquot t (← mkAppWidth (mkConst ``Operand))
-  -- `$sym ± n` / `$sym - b`: the left operand is the `$sym` antiquotation node (see the grammar).
+  | `(x64_operand| $_:x64_operand@$_:ident) => imm (← elabImmSym stx)
+  -- `$sym ± n` / `$sym - b`: the left operand is the `$sym` (or `$sym@mod`) node (see the grammar).
   | `(x64_operand| $sym:x64_operand + $n:num) =>
-    let s ← getAntiquotSym sym.raw
     let i ← withRef n <| Int64.ofNatNoOverflow (getAsmNat n)
-    imm (toExpr (ConstExpr.add (.label s) (.int64 i)))
+    imm (mkApp2 (mkConst ``ConstExpr.add) (← elabImmSym sym) (toExpr (ConstExpr.int64 i)))
   | `(x64_operand| $sym:x64_operand - $n:num) =>
-    let s ← getAntiquotSym sym.raw
     let i ← withRef n <| Int64.ofNatNoOverflow (getAsmNat n)
-    imm (toExpr (ConstExpr.sub (.label s) (.int64 i)))
+    imm (mkApp2 (mkConst ``ConstExpr.sub) (← elabImmSym sym) (toExpr (ConstExpr.int64 i)))
   | `(x64_operand| $sym:x64_operand - $b:x64_ident) =>
-    let s := toExpr (ConstExpr.label (← getAntiquotSym sym.raw))
-    imm (mkApp2 (mkConst ``ConstExpr.sub) s (← elabConstExprIdent b))
+    imm (mkApp2 (mkConst ``ConstExpr.sub) (← elabImmSym sym) (← elabConstExprIdent b))
   | _ => throwError "invalid operand"
 
 /-- Elaborate an `x64_avx_operand` into an `Expr` of type `AvxRegOrMem w`. -/
@@ -462,9 +496,11 @@ def elabRelTarget (stx : TSyntax `x64_operand) : X64ElabM Expr := withRef stx do
     let lbl ← elabIdent id
     pure <| mkApp (mkConst ``RelRegOrMem.rel) <|
       mkApp2 (mkConst ``ConstExpr.sub) (mkApp (mkConst ``ConstExpr.label) lbl) (mkConst ``ConstExpr.after_current_instruction)
-  | `(x64_operand| $_:x64_const) =>
-    -- Labels are handled above.
-    throwError "absolute branch targets are not supported"
+  | `(x64_operand| $c:x64_const) =>
+    -- Labels are handled above; a symbol with a modifier (`sym@PLT`) is a relative target like them.
+    unless hasSymModifier c do throwError "absolute branch targets are not supported"
+    pure <| mkApp (mkConst ``RelRegOrMem.rel) <|
+      mkApp2 (mkConst ``ConstExpr.sub) (← elabConstExpr c (allowPcRel := true)) (mkConst ``ConstExpr.after_current_instruction)
   | `(x64_operand| $m:x64_mem) =>
     return mkApp (mkConst ``RelRegOrMem.mem) (← elabMem m)
   | `(x64_operand| ❰ $t ❱) =>
@@ -495,17 +531,15 @@ def elabImmOperand (stx : TSyntax `x64_operand) : TermElabM Expr := withRef stx 
     return toExpr (ConstExpr.label (← getAntiquotSym stx.raw))
   else match stx with
   | `(x64_operand| $i:x64_imm) => elabImm i
+  | `(x64_operand| $_:x64_operand@$_:ident) => elabImmSym stx
   | `(x64_operand| $sym:x64_operand + $n:num) =>
-    let s ← getAntiquotSym sym.raw
     let i ← withRef n <| Int64.ofNatNoOverflow (getAsmNat n)
-    return toExpr (ConstExpr.add (.label s) (.int64 i))
+    return mkApp2 (mkConst ``ConstExpr.add) (← elabImmSym sym) (toExpr (ConstExpr.int64 i))
   | `(x64_operand| $sym:x64_operand - $n:num) =>
-    let s ← getAntiquotSym sym.raw
     let i ← withRef n <| Int64.ofNatNoOverflow (getAsmNat n)
-    return toExpr (ConstExpr.sub (.label s) (.int64 i))
+    return mkApp2 (mkConst ``ConstExpr.sub) (← elabImmSym sym) (toExpr (ConstExpr.int64 i))
   | `(x64_operand| $sym:x64_operand - $b:x64_ident) =>
-    let s := toExpr (ConstExpr.label (← getAntiquotSym sym.raw))
-    return mkApp2 (mkConst ``ConstExpr.sub) s (← elabConstExprIdent b)
+    return mkApp2 (mkConst ``ConstExpr.sub) (← elabImmSym sym) (← elabConstExprIdent b)
   | _ => throwError "expected immediate operand"
 
 -- ============================================================================

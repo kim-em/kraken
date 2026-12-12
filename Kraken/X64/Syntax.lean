@@ -85,8 +85,45 @@ inductive AvxReg : AvxWidth → Type
 
 abbrev Label := String
 
+/-- A relocation modifier `sym@MOD`, naming a value the linker or loader supplies for `sym`
+(System V AMD64 ABI, including its TLS supplement). `ConstExpr.interp!` reads these values from a
+`SymbolResolver`. -/
+inductive SymModifier
+  /-- The address of the symbol's GOT slot (`sym@GOTPCREL(%rip)`). -/
+  | got
+  /-- The address of the code a call to `sym@PLT` reaches: the resolved, possibly interposed,
+  definition of the symbol. -/
+  | plt
+  /-- The symbol's offset from the thread pointer, negative (local-exec TLS, `sym@tpoff`). -/
+  | tpoff
+  /-- The address of the GOT slot holding the symbol's `tpoff` (initial-exec TLS, `sym@gottpoff`). -/
+  | gottpoff
+  /-- The address of the pair of GOT slots for `__tls_get_addr` (general-dynamic TLS, `sym@tlsgd`). -/
+  | tlsgd
+  /-- The address of the pair of GOT slots for `__tls_get_addr` on the symbol's module
+  (local-dynamic TLS, `sym@tlsld`). -/
+  | tlsld
+  /-- The symbol's offset within its module's TLS block (`sym@dtpoff`). -/
+  | dtpoff
+  deriving Repr, BEq, DecidableEq, Hashable, Lean.ToExpr
+
+/-- The modifier as GNU as spells it (it also accepts any other case). -/
+instance : ToString SymModifier where
+  toString
+    | .got => "GOTPCREL" | .plt => "PLT" | .tpoff => "tpoff" | .gottpoff => "gottpoff"
+    | .tlsgd => "tlsgd" | .tlsld => "tlsld" | .dtpoff => "dtpoff"
+
+/-- Whether the assembler encodes `sym@MOD` relative to the place it is stored, so Kraken accepts
+it only where the value is relative to the end of the instruction (`(%rip)` displacements and
+branch targets). -/
+def SymModifier.pcRelative : SymModifier → Bool
+  | .got | .plt | .gottpoff | .tlsgd | .tlsld => true
+  | .tpoff | .dtpoff => false
+
 inductive ConstExpr
   | label (_ : Label)
+  /-- `l@m`: the value of the modifier `m` for the symbol `l`. -/
+  | sym (m : SymModifier) (l : Label)
   | int64 (_ : Int64)
   | before_current_instruction | after_current_instruction
   | add (_ _ : ConstExpr) | sub (_ _ : ConstExpr)

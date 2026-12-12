@@ -123,8 +123,27 @@ def delabIdent : DelabM (TSyntax `x64_ident) := do
   let t ← delab
   annotateStx (← `(x64_ident| ❰ $t ❱))
 
-/-- Delaborate a `ConstExpr` into an `x64_const`, falling back to `❰t❱` for open terms. -/
-def delabConstExpr : DelabM (TSyntax `x64_const) := do
+private def evalSymModifier? (e : Expr) : Option SymModifier :=
+  match_expr e with
+  | SymModifier.got => some .got | SymModifier.plt => some .plt | SymModifier.tpoff => some .tpoff
+  | SymModifier.gottpoff => some .gottpoff | SymModifier.tlsgd => some .tlsgd
+  | SymModifier.tlsld => some .tlsld | SymModifier.dtpoff => some .dtpoff
+  | _ => none
+
+/-- The modifier of `ConstExpr.sym m l` if it is concrete and, unless `allowPcRel`, not PC-relative (as the
+    elaborator requires, see `elabSym`). -/
+private def symModifier? (allowPcRel : Bool) (e : Expr) : Option SymModifier :=
+  match_expr e with
+  | ConstExpr.sym mExpr _ => (evalSymModifier? mExpr).filter (allowPcRel || !·.pcRelative)
+  | _ => none
+
+/-- The `ident` spelling of a symbol modifier. -/
+private def symModifierIdent (m : SymModifier) : Ident :=
+  mkIdent (.mkSimple (toString m))
+
+/-- Delaborate a `ConstExpr` into an `x64_const`, falling back to `❰t❱` for open terms. PC-relative symbol
+    modifiers are only delaborated in place if `allowPcRel`. -/
+def delabConstExpr (allowPcRel := false) : DelabM (TSyntax `x64_const) := do
   let stx ← match_expr ← getExpr with
   | ConstExpr.int64 iExpr =>
     if let some i := evalInt64? iExpr then
@@ -140,8 +159,23 @@ def delabConstExpr : DelabM (TSyntax `x64_const) := do
   | ConstExpr.label _ =>
     let id ← withAppArg delabIdent
     `(x64_const| $id:x64_ident)
+  | ConstExpr.sym _ _ =>
+    if let some m := symModifier? allowPcRel (← getExpr) then
+      let id ← withAppArg delabIdent
+      `(x64_const| $id:x64_ident@$(symModifierIdent m):ident)
+    else
+      let t ← delab
+      `(x64_const| ❰ $t ❱)
   | ConstExpr.add aExpr bExpr =>
-    if aExpr.isAppOfArity ``ConstExpr.label 1 then
+    if let (some m, some i) := (symModifier? allowPcRel aExpr, symOffset? bExpr) then
+      let id ← withNaryArg 0 (withAppArg delabIdent)
+      if i ≥ 0 then
+        let n := Syntax.mkNumLit (toString i.toNat)
+        `(x64_const| $id:x64_ident@$(symModifierIdent m):ident + $n:num)
+      else
+        let n := Syntax.mkNumLit (toString (-i).toNat)
+        `(x64_const| $id:x64_ident@$(symModifierIdent m):ident - $n:num)
+    else if aExpr.isAppOfArity ``ConstExpr.label 1 then
       match_expr bExpr with
       | ConstExpr.int64 iExpr =>
         if let some i := evalInt64? iExpr then
@@ -162,7 +196,15 @@ def delabConstExpr : DelabM (TSyntax `x64_const) := do
       let t ← delab
       `(x64_const| ❰ $t ❱)
   | ConstExpr.sub aExpr bExpr =>
-    if aExpr.isAppOfArity ``ConstExpr.label 1 then
+    if let (some m, some i) := (symModifier? allowPcRel aExpr, symOffset? bExpr) then
+      let id ← withNaryArg 0 (withAppArg delabIdent)
+      if i ≥ 0 then
+        let n := Syntax.mkNumLit (toString i.toNat)
+        `(x64_const| $id:x64_ident@$(symModifierIdent m):ident - $n:num)
+      else
+        let n := Syntax.mkNumLit (toString (-i).toNat)
+        `(x64_const| $id:x64_ident@$(symModifierIdent m):ident + $n:num)
+    else if aExpr.isAppOfArity ``ConstExpr.label 1 then
       match_expr bExpr with
       | ConstExpr.int64 iExpr =>
         if let some i := evalInt64? iExpr then
@@ -190,6 +232,12 @@ def delabConstExpr : DelabM (TSyntax `x64_const) := do
     let t ← delab
     `(x64_const| ❰ $t ❱)
   annotateStx stx
+where
+  /-- The value of a concrete `ConstExpr.int64` offset. -/
+  symOffset? (e : Expr) : Option Int :=
+    match_expr e with
+    | ConstExpr.int64 iExpr => evalInt64? iExpr
+    | _ => none
 
 -- ============================================================================
 -- Registers
@@ -363,7 +411,7 @@ def delabMem (aw : Width) : X64DelabM (TSyntax `x64_mem) := do
           | ConstExpr.sub dExpr afterExpr =>
             unless afterExpr.isConstOf ``ConstExpr.after_current_instruction do failure
             if dExpr.isAppOfArity ``ConstExpr.int64 1 then failure
-            some <$> withNaryArg 2 (withNaryArg 0 delabConstExpr)
+            some <$> withNaryArg 2 (withNaryArg 0 (delabConstExpr (allowPcRel := true)))
           | ConstExpr.int64 _ =>
             if isZeroDisp dispExpr then pure none
             else some <$> withNaryArg 2 delabConstExpr
@@ -491,10 +539,15 @@ def delabRelTarget (aw : Width) : X64DelabM (TSyntax `x64_operand) :=
         match_expr cExpr with
         | ConstExpr.sub lblExpr afterExpr =>
           unless afterExpr.isConstOf ``ConstExpr.after_current_instruction do failure
-          unless lblExpr.isAppOfArity ``ConstExpr.label 1 do failure
-          let id ← withAppArg (withNaryArg 0 (withAppArg delabIdent))
-          if id matches `(x64_ident| ❰ $_ ❱) then failure
-          annotateStx (← `(x64_operand| $id:x64_ident))
+          if lblExpr.isAppOfArity ``ConstExpr.label 1 then
+            let id ← withAppArg (withNaryArg 0 (withAppArg delabIdent))
+            if id matches `(x64_ident| ❰ $_ ❱) then failure
+            annotateStx (← `(x64_operand| $id:x64_ident))
+          else
+            -- A symbol with a modifier (`sym@PLT`), which the elaborator accepts as a relative target.
+            let c ← withAppArg (withNaryArg 0 (delabConstExpr (allowPcRel := true)))
+            unless hasSymModifier c do failure
+            annotateStx (← `(x64_operand| $c:x64_const))
         | _ => failure
       | RelRegOrMem.reg _ =>
         unless aw == .W64 do failure
@@ -1200,19 +1253,22 @@ def delabRegEmbedding : Delab := do
 private def isConcreteConstExpr (e : Expr) : Bool :=
   let isInt (e : Expr) := e.isAppOfArity ``ConstExpr.int64 1 && (evalInt64? e.appArg!).isSome
   let isLabel (e : Expr) := e.isAppOfArity ``ConstExpr.label 1
+  let isSym (e : Expr) := (symModifier? true e).isSome
   match_expr e with
   | ConstExpr.int64 _ => isInt e
   | ConstExpr.label lbl => if let .lit (.strVal s) := lbl then isAsmIdent s else false
-  | ConstExpr.add a b => isLabel a && isInt b
-  | ConstExpr.sub a b => isLabel a && (isInt b || isLabel b)
+  | ConstExpr.sym _ lbl => isSym e && if let .lit (.strVal s) := lbl then isAsmIdent s else false
+  | ConstExpr.add a b => (isLabel a || isSym a) && isInt b
+  | ConstExpr.sub a b => (isLabel a && (isInt b || isLabel b)) || (isSym a && isInt b)
   | _ => false
 
 /-- `⸨const| ... ⸩` for a `ConstExpr` written in `x64_const`. -/
-@[app_delab ConstExpr.int64, app_delab ConstExpr.label, app_delab ConstExpr.add, app_delab ConstExpr.sub]
+@[app_delab ConstExpr.int64, app_delab ConstExpr.label, app_delab ConstExpr.sym, app_delab ConstExpr.add,
+  app_delab ConstExpr.sub]
 def delabConstExprEmbedding : Delab := do
   if ← getPPOption getPPExplicit then failure
   unless isConcreteConstExpr (← getExpr) do failure
-  let c ← delabConstExpr
+  let c ← delabConstExpr (allowPcRel := true)
   annotateTermInfo (← `(⸨const| $c ⸩))
 
 end

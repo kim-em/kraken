@@ -63,6 +63,7 @@ instance : ToString Segment where toString | .fs => "fs" | .gs => "gs"
 
 def ConstExpr.toStr : ConstExpr → String
   | .label l => l
+  | .sym m l => s!"{l}@{m}"
   | .int64 i => s!"{i}"
   | .before_current_instruction => "."
   | .after_current_instruction => "."
