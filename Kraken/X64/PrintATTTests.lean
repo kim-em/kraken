@@ -149,6 +149,10 @@ run_meta do
 run_meta do
   assert! ← ["cmove %ax, %bx", "cmovzl %eax, %ebx", "cmovnew %ax, %bx", "cmovnel %eax, %ebx", "cmovneq %rax, %rbx"].allM roundtrips
 
+-- The 8-bit accumulator sign extensions, which the parser never produces, print as spellings that GNU as
+-- rejects rather than as another instruction.
+#guard toATT [.instr (.regular .W64 .W8 .cbw), .instr (.regular .W64 .W8 .cwd)] == "cbwb\ncwdb"
+
 -- Printed form is canonical AT&T.
 run_meta do
   let p ← Meta.parse "movq %rax, -16(%rbp,%rcx,8)\nfoo: imul $3, 8(%eax), %ebx\njne foo\nnop"

@@ -82,8 +82,9 @@ def operation {w} (aw : Width) (op : Operation w) : String :=
   | .movzx d x => s!"movzx {rm aw x}, {rm aw d}"
   | .push x => one "push" (operand aw x)
   | .pop d => one "pop" (rm aw d)
-  | .cbw => match w with | .W16 => "cbtw" | .W32 => "cwtl" | _ => "cltq"
-  | .cwd => match w with | .W16 => "cwtd" | .W32 => "cltd" | _ => "cqto"
+  -- The 8-bit forms have no encoding; their spellings are rejected by GNU as.
+  | .cbw => match w with | .W8 => "cbwb" | .W16 => "cbtw" | .W32 => "cwtl" | .W64 => "cltq"
+  | .cwd => match w with | .W8 => "cwdb" | .W16 => "cwtd" | .W32 => "cltd" | .W64 => "cqto"
   | .leave => "leave"
   | .movs rep => s!"{stringPrefix aw rep}movs{s}"
   | .stos rep => s!"{stringPrefix aw rep}stos{s}"
