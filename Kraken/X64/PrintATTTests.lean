@@ -97,6 +97,10 @@ def corpus : List String := [
   ".long sym", "a:\nb:\n  .long b-a", ".long -1",
   ".quad sym", "a:\nb:\n  .quad b-a", ".quad 0xFFFFFFFFFFFFFFFF", ".quad sym+8",
   "movq $b-a, %rax",
+  -- segment overrides
+  "movq %fs:0, %rax", "movq %fs:0x28, %rax", "movl %fs:sym, %eax", "addq %fs:0, %rax",
+  "movq %rax, %gs:8(%rbx,%rcx,4)", "movb $1, %fs:(%eax)", "leaq %fs:8(%rax), %rcx",
+  "pushq %fs:(,%rax,8)", "call %gs:8", "movups %fs:16(%rax), %xmm0", "prefetcht0 %gs:(%rax)",
   -- a jump table: clang -O2 output for a three-case switch
   jumpTable
 ]

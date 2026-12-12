@@ -222,6 +222,8 @@ structure MachineData where -- does not include code or program position
   zmms : RegZmms := {}
   status : StatusFlags := .mk false false false false false false
   df : Bool := false  -- Direction flag (RFLAGS bit 10)
+  fsBase : UInt64 := 0
+  gsBase : UInt64 := 0
   dmem : DataMem := ∅
   deriving Repr, BEq, DecidableEq
 
@@ -317,19 +319,28 @@ open Kraken (Labels label!)
              | .none => 0
   BitVec.ofInt address_size.address_size.bits (base + idx + (a.disp.interp! p).toInt)
 
+/-- The linear address of the effective address `ea` in segment `seg`: in 64-bit mode, the FS or GS
+base plus `ea` zero-extended to 64 bits. -/
+@[kstep] def MachineData.linear [address_size : AddressSize] (s : MachineData) (seg : Option Segment)
+    (ea : BitVec address_size.address_size.bits) : BitVec 64 :=
+  match seg with
+  | none => ea.zeroExtend _
+  | some .fs => s.fsBase.toBitVec + ea.zeroExtend _
+  | some .gs => s.gsBase.toBitVec + ea.zeroExtend _
+
 @[kstep] def RegOrMem.interp {w} [Labels] [AddressSize]
   (o : RegOrMem w) (s : MachineData) (p : Std.Rco Int64)
   (ret : w.type → MachineData → Effects) :=
 match o with
   | .reg r => ret (s.regs.get r) s
-  | .mem a => s.load ((a.interp s.regs p).zeroExtend _) w ret
+  | .mem a => s.load (s.linear a.seg (a.interp s.regs p)) w ret
 
 def AvxRegOrMem.interp {w} [Labels] [AddressSize]
   (o : AvxRegOrMem w) (s : MachineData) (p : Std.Rco Int64)
   (ret : w.type → MachineData → Effects) (checkAlign : Bool := false) :=
 match o with
   | .avx r => ret (s.zmms.get r) s
-  | .mem a => s.loadAvx ((a.interp s.regs p).zeroExtend _) w ret checkAlign
+  | .mem a => s.loadAvx (s.linear a.seg (a.interp s.regs p)) w ret checkAlign
 
 @[kstep]
 def MachineData.setReg (s : MachineData) {w} (r : Reg w) (v : w.type) : MachineData :=
@@ -345,17 +356,17 @@ def MachineData.setAvxLegacyReg (s : MachineData) {w : AvxWidth} (r : AvxReg w) 
 def MachineData.set {w} [Labels] [AddressSize] (s : MachineData) (d : Dst w) (v : w.type) (p : Std.Rco Int64) (ret : MachineData → Effects) : Effects :=
   match d with
   | .reg r => ret (s.setReg r v)
-  | .mem a => s.store ((a.interp s.regs p).zeroExtend _) v ret
+  | .mem a => s.store (s.linear a.seg (a.interp s.regs p)) v ret
 
 def MachineData.setAvx {aw} [Labels] [AddressSize] (s : MachineData) (d : AvxDst aw) (v : aw.type) (p : Std.Rco Int64) (ret : MachineData → Effects) (checkAlign : Bool := false) : Effects :=
 match d with
   | .avx r => ret (s.setAvxReg r v)
-  | .mem a => s.storeAvx ((a.interp s.regs p).zeroExtend _) v ret checkAlign
+  | .mem a => s.storeAvx (s.linear a.seg (a.interp s.regs p)) v ret checkAlign
 
 def MachineData.setAvxLegacy {w} [Labels] [AddressSize] (s : MachineData) (d : AvxDst w) (v : w.type) (p : Std.Rco Int64) (ret : MachineData → Effects) (checkAlign : Bool := false) : Effects :=
 match d with
   | .avx r => ret (s.setAvxLegacyReg r v)
-  | .mem a => s.storeAvx ((a.interp s.regs p).zeroExtend _) v ret checkAlign
+  | .mem a => s.storeAvx (s.linear a.seg (a.interp s.regs p)) v ret checkAlign
 
 @[kstep] def Operand.interp {w} [Labels] [AddressSize]
   (o : Operand w) (s : MachineData) (p : Std.Rco Int64)
@@ -388,7 +399,7 @@ def CondCode.interp (cc : CondCode) (s : StatusFlags) : Bool := match cc with
   match o with
   | .rel c => ret (p.upper + c.interp! p).toBitVec s
   | .reg r => ret (s.regs.get r) s
-  | .mem a => s.load ((a.interp s.regs p).zeroExtend _) .W64 ret
+  | .mem a => s.load (s.linear a.seg (a.interp s.regs p)) .W64 ret
 
 structure StatusFlags.from_result.Remaining where
   cf : Bool
@@ -778,7 +789,7 @@ set_option maxHeartbeats 1000000
     match dst, src with
     | .mem a, .regOrMem (.reg _) =>
       let wordOff := b.toInt.fdiv w.bits * w.bytes
-      let effAddr := (a.interp s.regs p + BitVec.ofInt address_size.address_size.bits wordOff).zeroExtend 64
+      let effAddr := s.linear a.seg (a.interp s.regs p + BitVec.ofInt address_size.address_size.bits wordOff)
       s.load effAddr w (fun val s =>
         toggle val (b.toInt.fmod w.bits).toNat (fun v ret => s.store effAddr v ret))
     | _, _ =>
@@ -1044,7 +1055,7 @@ abbrev eval (prog : Program) [layout : Layout prog] := Executable.eval prog.toEx
 #eval
   let exe := Program.fakeLayout [
     .label "main",
-    .instr (.regular .W64 .W64 (.lea (.low .rax .W64) (.mk .none .none (.int64 41)))),
+    .instr (.regular .W64 .W64 (.lea (.low .rax .W64) { base := none, idx := none, disp := .int64 41 })),
     .instr (.regular .W64 .W64 (.inc (.reg (.low .rax .W64)))),
     .instr (.regular .W64 .W64 .ret) ]
   let := exe.labels

@@ -131,10 +131,15 @@ structure AddrIndex where
   scale: Width
   deriving Repr, BEq, DecidableEq, Hashable, Lean.ToExpr
 
+-- In 64-bit mode, only the FS and GS segment overrides change the address.
+inductive Segment | fs | gs
+  deriving Repr, BEq, DecidableEq, Hashable, Lean.ToExpr
+
 structure AddrExpr where
   base : Option RegOrRip
   idx : Option AddrIndex
   disp : ConstExpr := .int64 0
+  seg : Option Segment := none
   deriving Repr, BEq, DecidableEq, Hashable, Lean.ToExpr
 
 class AddressSize where address_size : Width

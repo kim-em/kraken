@@ -40,8 +40,11 @@ def addr (aw : Width) (a : AddrExpr) : String :=
   let idx := match a.idx with
     | some ⟨r, s⟩ => s!",{reg (.low r aw)},{s.bytes}"
     | none => ""
+  let seg := match a.seg with
+    | some sg => s!"%{sg}:"
+    | none => ""
   -- Without registers, the displacement alone is an absolute address.
-  if a.base.isNone && a.idx.isNone then const a.disp else s!"{disp}({base}{idx})"
+  seg ++ if a.base.isNone && a.idx.isNone then const a.disp else s!"{disp}({base}{idx})"
 
 def rm {w} (aw : Width) : RegOrMem w → String
   | .reg r => reg r

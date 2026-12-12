@@ -139,12 +139,17 @@ declare_syntax_cat x64_shift_count
 syntax x64_imm : x64_shift_count
 syntax "%" noWs &"cl" : x64_shift_count
 
+/-- X64 segment override (`%fs:` or `%gs:`). -/
+declare_syntax_cat x64_seg
+syntax "%" noWs &"fs" ":" : x64_seg
+syntax "%" noWs &"gs" ":" : x64_seg
+
 /-- X64 memory addressing operand (`disp(%base, %idx, scale)`, `disp(, %idx, scale)` with no base
-    register, or bare displacement). -/
+    register, or bare displacement), with an optional segment override (`%fs:8(%rax)`). -/
 declare_syntax_cat x64_mem
-syntax (x64_const)? "(" x64_reg_or_rip (", " x64_reg (", " num)?)? ")" : x64_mem
-syntax (x64_const)? "(" ", " x64_reg (", " num)? ")" : x64_mem
-syntax x64_const : x64_mem
+syntax (x64_seg)? (x64_const)? "(" x64_reg_or_rip (", " x64_reg (", " num)?)? ")" : x64_mem
+syntax (x64_seg)? (x64_const)? "(" ", " x64_reg (", " num)? ")" : x64_mem
+syntax (x64_seg)? x64_const : x64_mem
 
 declare_syntax_cat x64_reg_or_mem
 syntax x64_reg : x64_reg_or_mem
