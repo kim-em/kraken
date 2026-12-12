@@ -709,6 +709,17 @@ def elabShdOp : String → TermElabM Expr
   | "shrd" => pure (mkConst ``Operation.shrd)
   | stem   => throwError "invalid double-precision shift mnemonic '{stem}'"
 
+/-- The instruction an accumulator sign extension mnemonic names. -/
+def evalAccExtOp (stx : TSyntax `x64_acc_ext_op) : TermElabM Instr := withRef stx do
+  match stx with
+  | `(x64_acc_ext_op| cbtw) | `(x64_acc_ext_op| cbw)  => pure (.regular .W64 .W16 .cbw)
+  | `(x64_acc_ext_op| cwtl) | `(x64_acc_ext_op| cwde) => pure (.regular .W64 .W32 .cbw)
+  | `(x64_acc_ext_op| cltq) | `(x64_acc_ext_op| cdqe) => pure (.regular .W64 .W64 .cbw)
+  | `(x64_acc_ext_op| cwtd) | `(x64_acc_ext_op| cwd)  => pure (.regular .W64 .W16 .cwd)
+  | `(x64_acc_ext_op| cltd) | `(x64_acc_ext_op| cdq)  => pure (.regular .W64 .W32 .cwd)
+  | `(x64_acc_ext_op| cqto) | `(x64_acc_ext_op| cqo)  => pure (.regular .W64 .W64 .cwd)
+  | _ => throwError "invalid accumulator sign extension mnemonic"
+
 def evalPrefetchOp (stx : TSyntax `x64_prefetch_op) : TermElabM PrefetchLevel := withRef stx do
   match stx with
   | `(x64_prefetch_op| prefetcht0)  => pure .t0
@@ -950,6 +961,7 @@ def elabInstr (stx : TSyntax `x64_instr) : TermElabM Expr := withRef stx do
   | `(x64_instr| rep $op:x64_string_op) => elabStringInstr op true .W64
   | `(x64_instr| addr32 $op:x64_string_op) => elabStringInstr op false .W32
   | `(x64_instr| addr32 rep $op:x64_string_op) => elabStringInstr op true .W32
+  | `(x64_instr| $op:x64_acc_ext_op) => pure (toExpr (← evalAccExtOp op))
   | `(x64_instr| ret) | `(x64_instr| retq) =>
     mkClosedInstr .ret
   | `(x64_instr| cld) =>

@@ -473,6 +473,33 @@ syntax_affixed (suffixes := string_widths) "movs" : x64_string_op
 /-- Store the accumulator to `(%rdi)`, stepping the pointer. -/
 syntax_affixed (suffixes := string_widths) "stos" : x64_string_op
 
+/-- Accumulator sign extension mnemonics, whose operands are implicit, in AT&T and Intel spelling. -/
+declare_syntax_cat x64_acc_ext_op (behavior := both)
+/-- Sign-extend `%al` into `%ax`. -/
+syntax &"cbtw" : x64_acc_ext_op
+/-- Sign-extend `%ax` into `%eax`. -/
+syntax &"cwtl" : x64_acc_ext_op
+/-- Sign-extend `%eax` into `%rax`. -/
+syntax &"cltq" : x64_acc_ext_op
+/-- Sign-extend `%ax` into `%dx:%ax`. -/
+syntax &"cwtd" : x64_acc_ext_op
+/-- Sign-extend `%eax` into `%edx:%eax`. -/
+syntax &"cltd" : x64_acc_ext_op
+/-- Sign-extend `%rax` into `%rdx:%rax`. -/
+syntax &"cqto" : x64_acc_ext_op
+/-- Intel spelling of `cbtw`. -/
+syntax &"cbw" : x64_acc_ext_op
+/-- Intel spelling of `cwtl`. -/
+syntax &"cwde" : x64_acc_ext_op
+/-- Intel spelling of `cltq`. -/
+syntax &"cdqe" : x64_acc_ext_op
+/-- Intel spelling of `cwtd`. -/
+syntax &"cwd" : x64_acc_ext_op
+/-- Intel spelling of `cltd`. -/
+syntax &"cdq" : x64_acc_ext_op
+/-- Intel spelling of `cqto`. -/
+syntax &"cqo" : x64_acc_ext_op
+
 /-- Conditional jump (`j<cc>`) mnemonics taking a target label. -/
 declare_syntax_cat x64_jcc_op (behavior := both)
 /-- Conditional relative jump to label if condition holds. -/
@@ -528,6 +555,7 @@ syntax withPosition(&"rep" ppSpace lineEq x64_string_op) : x64_instr
 /-- 32-bit addressing, which the implicit operands of a string instruction cannot show. -/
 syntax withPosition(&"addr32" ppSpace lineEq x64_string_op) : x64_instr
 syntax withPosition(&"addr32" ppSpace lineEq &"rep" ppSpace lineEq x64_string_op) : x64_instr
+syntax x64_acc_ext_op : x64_instr
 syntax &"ret"  : x64_instr
 syntax &"retq" : x64_instr
 syntax &"cld"  : x64_instr

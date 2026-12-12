@@ -190,6 +190,10 @@ inductive Operation (w : Width)
   | pop  (_ : Dst w)
   | setcc (_ : CondCode) (_ : Dst w) -- {_ : w = .W8}
   | cmovcc (_ : CondCode) (_ : Reg w) (src : RegOrMem w)
+  -- Sign-extend the low half of the accumulator into all of it (CBW/CWDE/CDQE), or the
+  -- accumulator into the data register (CWD/CDQ/CQO) -- {_ : 16 <= w.bits}
+  | cbw
+  | cwd
   -- String moves and stores, once or with a `rep` prefix
   | movs (rep : Bool)
   | stos (rep : Bool)

@@ -773,6 +773,21 @@ private def delabOperation (aw : Width) (w? : Option Width) : X64DelabM (TSyntax
     let dst ← withNaryArg 1 (delabRegOrMemOperand aw)
     ensureWidthDetermined w? #[dst]
     `(x64_instr| $op:x64_pop_op $dst:x64_operand)
+  -- Accumulator sign extension
+  | Operation.cbw _ =>
+    let op ← match w? with
+      | some .W16 => `(x64_acc_ext_op| cbtw)
+      | some .W32 => `(x64_acc_ext_op| cwtl)
+      | some .W64 => `(x64_acc_ext_op| cltq)
+      | _ => failure
+    `(x64_instr| $op:x64_acc_ext_op)
+  | Operation.cwd _ =>
+    let op ← match w? with
+      | some .W16 => `(x64_acc_ext_op| cwtd)
+      | some .W32 => `(x64_acc_ext_op| cltd)
+      | some .W64 => `(x64_acc_ext_op| cqto)
+      | _ => failure
+    `(x64_instr| $op:x64_acc_ext_op)
   -- Flag control, control flow & nop/align
   | Operation.movs _ repExpr => delabStringOp "movs" aw w? repExpr
   | Operation.stos _ repExpr => delabStringOp "stos" aw w? repExpr
