@@ -156,13 +156,13 @@ def FuzzConfig.genPool (cfg : FuzzConfig MachineData StatusFlags StateSummary) (
 def FuzzConfig.assemblable (cfg : FuzzConfig MachineData StatusFlags StateSummary) (cands : Array String) : IO (Array String) :=
   filterAssemblable cfg.runAssembler cands
 
-/-- Which mnemonic to group an instruction under. We special case `rep` prefixes and drop `addr32`.
-This means that `rep movsb` is distinct from `movsb`, but `addr32 rep movsb` is not distinct from
-`rep movsb`. -/
+/-- Which mnemonic to group an instruction under. We special case `rep` prefixes and drop `addr32`
+and `lock`. This means that `rep movsb` is distinct from `movsb`, but `addr32 rep movsb` is not
+distinct from `rep movsb`, nor `lock addq $1, (%rsp)` from `addq $1, %rax`. -/
 private def mnemonic (line : String) : String :=
   match (line.splitOn " ").filter (· ≠ "") with
   | "addr32" :: "rep" :: w :: _ | "rep" :: w :: _ => s!"rep {w}"
-  | "addr32" :: w :: _ | w :: _ => w
+  | "addr32" :: w :: _ | "lock" :: w :: _ | w :: _ => w
   | [] => ""
 
 #guard mnemonic "addq $1, %rax" == "addq"
@@ -170,6 +170,7 @@ private def mnemonic (line : String) : String :=
 #guard mnemonic "addr32 movsb" == "movsb"
 #guard mnemonic "rep movsb" == "rep movsb"
 #guard mnemonic "addr32 rep movsb" == "rep movsb"
+#guard mnemonic "lock addq $1, (%rsp)" == "addq"
 #guard mnemonic "ldr x0, [x1, #8]" == "ldr"
 
 private def poolTarget : Nat := 64

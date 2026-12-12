@@ -134,7 +134,7 @@ def mkRegularInstr (body : X64ElabM Expr) (width? : Option Width := none)
       let d ← ifUndetermined.getDM <| throwError "could not infer operand width"
       w.mvarId!.assign (toExpr d)
     let aw := (← get).addressWidth?.getD (toExpr Width.W64)
-    instantiateMVars (mkApp3 (mkConst ``Instr.regular) aw w op)
+    instantiateMVars (mkApp4 (mkConst ``Instr.regular) aw w op (toExpr false))
 
 /-- Elaborate an AVX instruction via `body` and build `Instr.avx` from the resulting operation and widths. -/
 def mkAvxInstr (body : X64ElabM Expr) (width? : Option AvxWidth := none) : TermElabM Expr :=
@@ -770,10 +770,11 @@ def evalPrefetchOp (stx : TSyntax `x64_prefetch_op) : TermElabM PrefetchLevel :=
 -- Instruction Elaboration
 -- ============================================================================
 
-/-- Elaborate an `x64_instr` syntax node into a `Lean.Expr` of type `Instr`. Each arm extracts any
-    mnemonic stem and width suffix upfront (passing the width to `mkRegularInstr`), so that each
-    mnemonic is split at most once and any operand disagreeing with the suffix is reported against it. -/
-def elabInstr (stx : TSyntax `x64_instr) : TermElabM Expr := withRef stx do
+/-- Elaborate an `x64_instr` syntax node without a `lock` prefix into a `Lean.Expr` of type `Instr`.
+    Each arm extracts any mnemonic stem and width suffix upfront (passing the width to
+    `mkRegularInstr`), so that each mnemonic is split at most once and any operand disagreeing with
+    the suffix is reported against it. -/
+def elabUnlockedInstr (stx : TSyntax `x64_instr) : TermElabM Expr := withRef stx do
   match stx with
   | `(x64_instr| .align $align:num $[, $pad?:num]?) =>
     mkClosedInstr (.nopalign (getAsmNat align) (pad?.map getAsmNat))
@@ -1095,8 +1096,8 @@ where
       width. -/
   elabJrcxz (aw : Width) (lbl : TSyntax `x64_ident) : TermElabM Expr := do
     let target ← elabIdent lbl
-    pure (mkApp3 (mkConst ``Instr.regular) (toExpr aw) (toExpr Width.W64)
-      (mkApp2 (mkConst ``Operation.jrcxz) (toExpr Width.W64) target))
+    pure (mkApp4 (mkConst ``Instr.regular) (toExpr aw) (toExpr Width.W64)
+      (mkApp2 (mkConst ``Operation.jrcxz) (toExpr Width.W64) target) (toExpr false))
   /-- A string move or store at the address width `aw`, its width named by its suffix. -/
   elabStringInstr (op : TSyntax `x64_string_op) (rep : Bool) (aw : Width) : TermElabM Expr := do
     let (stem, some w) ← splitWidthSuffixed op | throwErrorAt op "missing width suffix"
@@ -1104,10 +1105,21 @@ where
       | "movs" => pure (mkConst ``Operation.movs)
       | "stos" => pure (mkConst ``Operation.stos)
       | _ => throwErrorAt op "invalid string instruction mnemonic '{stem}'"
-    pure (mkApp3 (mkConst ``Instr.regular) (toExpr aw) (toExpr w) (mkApp2 mk (toExpr w) (toExpr rep)))
+    pure (mkApp4 (mkConst ``Instr.regular) (toExpr aw) (toExpr w) (mkApp2 mk (toExpr w) (toExpr rep))
+      (toExpr false))
   /-- A 64-bit instruction without operands to infer widths from. -/
   mkClosedInstr (op : Operation .W64) : TermElabM Expr :=
-    pure (toExpr (Instr.regular .W64 .W64 op))
+    pure (toExpr (Instr.regular .W64 .W64 op false))
+
+/-- Elaborate an `x64_instr` syntax node into a `Lean.Expr` of type `Instr`. -/
+def elabInstr (stx : TSyntax `x64_instr) : TermElabM Expr := withRef stx do
+  match stx with
+  | `(x64_instr| lock $i:x64_instr) =>
+    let e ← elabUnlockedInstr i
+    unless e.isAppOfArity ``Instr.regular 4 do
+      throwErrorAt i "lock applies to general-purpose instructions"
+    return mkApp e.appFn! (toExpr true)
+  | _ => elabUnlockedInstr stx
 
 -- ============================================================================
 -- Directive & Program Elaboration

@@ -318,12 +318,14 @@ inductive AvxOperation (w : AvxWidth)
   deriving Repr, DecidableEq, Hashable, Lean.ToExpr
 
 inductive Instr
+  -- `lock` makes the operation atomic, which a single thread cannot observe
   | regular (address_size : Width) (operation_size : Width) (operation : Operation operation_size)
+      (lock : Bool)
   | avx (address_size : Width) (operation_size : AvxWidth) (operation : AvxOperation operation_size)
   deriving Repr, DecidableEq, Hashable, Lean.ToExpr
 
 instance [AddressSize] {w : Width} : CoeOut (Operation w) Instr where
-  coe op := Instr.regular address_size w op
+  coe op := Instr.regular address_size w op false
 
 instance [AddressSize] {w : AvxWidth} : CoeOut (AvxOperation w) Instr where
   coe op := Instr.avx address_size w op

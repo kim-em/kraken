@@ -73,7 +73,7 @@ def AvxOperation.usedLabels {w} : AvxOperation w → List Label
   | .vmovq _ _ | .vzeroupper => []
 
 def Instr.usedLabels : Instr → List Label
-  | .regular _ _ op => op.usedLabels
+  | .regular _ _ op _ => op.usedLabels
   | .avx _ _ op => op.usedLabels
 
 def Directive.usedLabels : Directive → List Label

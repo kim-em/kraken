@@ -192,7 +192,7 @@ def avxOperation {w} (aw : Width) (op : AvxOperation w) : String :=
   | .vpxor d a b => s!"vpxor {avxRm aw b}, {avxRm aw a}, {avxRm aw d}"
 
 def instr : Instr → String
-  | .regular aw _ op => operation aw op
+  | .regular aw _ op lock => (if lock then "lock " else "") ++ operation aw op
   | .avx aw _ op => avxOperation aw op
 
 def directive : _root_.Directive → String

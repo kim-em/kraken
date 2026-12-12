@@ -137,7 +137,7 @@ theorem Instr.interp_mono (i : Instr) (hb : ∀ l ∈ i.usedLabels, (L₁.label?
     (jmp : Int64 → MachineData → Effects) :
     @Instr.interp L₁ i s p next jmp = @Instr.interp L₂ i s p next jmp := by
   cases i with
-  | regular a _ op =>
+  | regular a _ op _ =>
     simp only [Instr.interp, Operation.interp_mono hL (address_size := ⟨a⟩) op hb]
   | avx a _ op =>
     simp only [Instr.interp, AvxOperation.interp_mono hL (address_size := ⟨a⟩) op hb]

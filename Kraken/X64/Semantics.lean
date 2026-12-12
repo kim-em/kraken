@@ -1024,7 +1024,7 @@ def Instr.interp [Labels]
   (next : MachineData → Effects) (jmp : Int64 → MachineData → Effects) : Effects :=
   require_exec_access p (fun _unit =>
     match i with
-      | .regular addr_sz op_sz op =>
+      | .regular addr_sz op_sz op _ =>
           Operation.interp (w := op_sz) (address_size := .mk addr_sz) op p s next jmp
       | .avx addr_sz op_sz op =>
           AvxOperation.interp (w := op_sz) (address_size := .mk addr_sz) op p s next
@@ -1081,7 +1081,7 @@ partial def Executable.eval (e : Executable) (s : MachineState) (until_ : Machin
 
 def Instr.fakeSize (hashOfProgram : UInt64) (i : Instr) : Nat :=
   match i with
-  | .regular _ _ (.nop sz) => max 1 sz
+  | .regular _ _ (.nop sz) _ => max 1 sz
   | i => 1 + (hash (hashOfProgram, i) % 15).toNat
 
 def Directive.fakeSize (hashOfProgram : UInt64) (d : Directive) : Nat :=
@@ -1113,9 +1113,9 @@ abbrev eval (prog : Program) [layout : Layout prog] := Executable.eval prog.toEx
 #eval
   let exe := Program.fakeLayout [
     .label "main",
-    .instr (.regular .W64 .W64 (.lea (.low .rax .W64) (.mk .none .none (.int64 41)))),
-    .instr (.regular .W64 .W64 (.inc (.reg (.low .rax .W64)))),
-    .instr (.regular .W64 .W64 .ret) ]
+    .instr (.regular .W64 .W64 (.lea (.low .rax .W64) (.mk .none .none (.int64 41))) false),
+    .instr (.regular .W64 .W64 (.inc (.reg (.low .rax .W64))) false),
+    .instr (.regular .W64 .W64 .ret false) ]
   let := exe.labels
   let start := label! "main"
   let data : MachineData := { dmem := Mem.storeInt {} 0x100 8 0x1337, regs := {rsp := 0x100} }

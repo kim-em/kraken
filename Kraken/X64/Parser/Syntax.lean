@@ -574,6 +574,9 @@ syntax withPosition(x64_push_op ppSpace lineEq x64_operand) : x64_instr
 syntax withPosition(x64_pop_op ppSpace lineEq x64_operand) : x64_instr
 syntax x64_string_op : x64_instr
 syntax withPosition(&"rep" ppSpace lineEq x64_string_op) : x64_instr
+/-- Atomic execution (`lock`), which assemblers accept only for lockable instructions with a memory
+    destination. -/
+syntax withPosition(&"lock" ppSpace lineEq x64_instr) : x64_instr
 /-- 32-bit addressing, which the implicit operands of a string instruction cannot show. -/
 syntax withPosition(&"addr32" ppSpace lineEq x64_string_op) : x64_instr
 syntax withPosition(&"addr32" ppSpace lineEq &"rep" ppSpace lineEq x64_string_op) : x64_instr
