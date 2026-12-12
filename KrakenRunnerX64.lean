@@ -134,7 +134,7 @@ instance : Gen Instr := ⟨gen_ctors% Instr⟩
 def genSeed : GenM String := do
   -- A pointer into the stack mapping, far enough from both ends for a short string, or a small count.
   match ← nextNat 4 with
-  | 0 => return s!"leaq -{100 + (← nextNat 600)}(%rsp), %{← pick #["rsi", "rdi"]}"
+  | 0 => return s!"leaq -{100 + (← nextNat 600)}(%rsp), %{← pick #["rsi", "rdi", "rbp"]}"
   | 1 => return s!"movq ${← nextNat 12}, %rcx"
   | _ => pure ()
   let r ← gen; guard (r != Reg64.rsp)

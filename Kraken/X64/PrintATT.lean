@@ -80,6 +80,7 @@ def operation {w} (aw : Width) (op : Operation w) : String :=
   | .pop d => one "pop" (rm aw d)
   | .cbw => match w with | .W16 => "cbtw" | .W32 => "cwtl" | _ => "cltq"
   | .cwd => match w with | .W16 => "cwtd" | .W32 => "cltd" | _ => "cqto"
+  | .leave => "leave"
   | .movs rep => s!"{stringPrefix aw rep}movs{s}"
   | .stos rep => s!"{stringPrefix aw rep}stos{s}"
   | .setcc cc d => s!"set{cc} {rm aw d}"

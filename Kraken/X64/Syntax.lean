@@ -188,6 +188,8 @@ inductive Operation (w : Width)
   | movzx {w'} (_ : Dst w) (src : RegOrMem w') -- {_ : w'.bits < w.bits ∧ w'.bits < 32}
   | push (src : Operand w)
   | pop  (_ : Dst w)
+  -- Release a stack frame: `%rsp` gets `%rbp`, then `%rbp` is popped
+  | leave
   | setcc (_ : CondCode) (_ : Dst w) -- {_ : w = .W8}
   | cmovcc (_ : CondCode) (_ : Reg w) (src : RegOrMem w)
   -- Sign-extend the low half of the accumulator into all of it (CBW/CWDE/CDQE), or the

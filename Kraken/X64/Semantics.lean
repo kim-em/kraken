@@ -448,6 +448,10 @@ set_option maxHeartbeats 1000000
     s.load rsp w (fun val s =>
     let s := { s with regs := s.regs.set64 .rsp (rsp + w.bytesv) }
     s.set dst val p next)
+  | .leave =>
+    let rsp := s.regs.get64 .rbp
+    s.load rsp w (fun val s =>
+    next ({ s with regs := s.regs.set64 .rsp (rsp + w.bytesv) }.setReg (.low .rbp w) val))
   -- The pointers move up when the direction flag is clear and down when it is set.
   | .movs rep =>
     let delta : Int := if s.df then -w.bytes else w.bytes

@@ -788,6 +788,9 @@ private def delabOperation (aw : Width) (w? : Option Width) : X64DelabM (TSyntax
       | some .W64 => `(x64_acc_ext_op| cqto)
       | _ => failure
     `(x64_instr| $op:x64_acc_ext_op)
+  | Operation.leave _ =>
+    unless w? == some .W64 do failure
+    `(x64_instr| leave)
   -- Flag control, control flow & nop/align
   | Operation.movs _ repExpr => delabStringOp "movs" aw w? repExpr
   | Operation.stos _ repExpr => delabStringOp "stos" aw w? repExpr
