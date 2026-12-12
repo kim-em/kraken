@@ -36,7 +36,7 @@ elab_rules : term <= expectedType?
   | `(⸨mem| $m:x64_mem ⸩) => elabEmbedding Width (elabMem m) expectedType? (widthIndexed := false)
   | `(⸨reg| $r:x64_reg ⸩) => elabEmbedding Width (elabReg r) expectedType?
   | `(⸨reg| $r:x64_avx_reg ⸩) => elabEmbedding AvxWidth (elabAvxReg r) expectedType?
-  | `(⸨const| $c:x64_const ⸩) => do ensureHasType expectedType? (← elabConstExpr c)
+  | `(⸨const| $c:x64_const ⸩) => do ensureHasType expectedType? (← elabConstExpr c (allowPcRel := true))
 
 /-- Read an X64 assembly file, strip assembler directives, parse via `runParserCategory`,
     and elaborate into a Kraken `Program`. -/

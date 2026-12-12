@@ -298,16 +298,42 @@ def MachineData.storeAvx (s : MachineData) (addr : BitVec 64) {w : AvxWidth} (v 
           ret { s with dmem := Mem.storeInt s.dmem addr w.bytes v.toInt }
       | .none => unimplemented "AVX nonmem store not supported")
 
+/-- The values of relocation modifiers (`ConstExpr.sym`), which the linker and loader supply and
+the program layout (`Labels`) does not determine. Kraken only evaluates through a resolver; the
+low-priority default instance, which `Executable.step` uses, resolves nothing. -/
+class SymbolResolver where
+  symbol? : SymModifier → Label → Option Int64 := fun _ _ => none
+export SymbolResolver (symbol?)
+
+instance (priority := low) : SymbolResolver := {}
+
+-- Opaque for the same reason as `Kraken.unresolvedLabel`.
+opaque unresolvedSymbol (m : SymModifier) (l : Label) : Int64 :=
+  panic! s!"unresolved symbol: {l}@{m}"
+
+def SymbolResolver.symbol! [SymbolResolver] (m : SymModifier) (l : Label) : Int64 :=
+  match symbol? m l with
+  | .some a => a
+  | .none => unresolvedSymbol m l
+
+export SymbolResolver (symbol!)
+
+@[simp]
+theorem SymbolResolver.symbol!_of_symbol? {_ : SymbolResolver} {m : SymModifier} {l : Label} {a : Int64}
+    (h : symbol? m l = some a) : symbol! m l = a := by
+  simp [symbol!, h]
+
 open Kraken (Labels label!)
-@[kstep] def ConstExpr.interp! [Labels] : ConstExpr → Std.Rco _root_.Int64 → _root_.Int64
+@[kstep] def ConstExpr.interp! [Labels] [SymbolResolver] : ConstExpr → Std.Rco _root_.Int64 → _root_.Int64
   | .label l, _ => label! l
+  | .sym m l, _ => symbol! m l
   | .int64 i, _ => i
   | .before_current_instruction, r => r.lower
   | .after_current_instruction, r => r.upper
   | .add e1 e2, p => e1.interp! p + e2.interp! p
   | .sub e1 e2, p => e1.interp! p - e2.interp! p
 
-@[kstep] def AddrExpr.interp [Labels] [address_size : AddressSize] (a : AddrExpr) (s : Reg64s) (p : Std.Rco Int64) :=
+@[kstep] def AddrExpr.interp [Labels] [SymbolResolver] [address_size : AddressSize] (a : AddrExpr) (s : Reg64s) (p : Std.Rco Int64) :=
   let base := match a.base with
               | .some (.reg r) => (s.get64 r).toAddressSize.signed
               | .some .rip => p.upper.toInt
@@ -317,14 +343,14 @@ open Kraken (Labels label!)
              | .none => 0
   BitVec.ofInt address_size.address_size.bits (base + idx + (a.disp.interp! p).toInt)
 
-@[kstep] def RegOrMem.interp {w} [Labels] [AddressSize]
+@[kstep] def RegOrMem.interp {w} [Labels] [SymbolResolver] [AddressSize]
   (o : RegOrMem w) (s : MachineData) (p : Std.Rco Int64)
   (ret : w.type → MachineData → Effects) :=
 match o with
   | .reg r => ret (s.regs.get r) s
   | .mem a => s.load ((a.interp s.regs p).zeroExtend _) w ret
 
-def AvxRegOrMem.interp {w} [Labels] [AddressSize]
+def AvxRegOrMem.interp {w} [Labels] [SymbolResolver] [AddressSize]
   (o : AvxRegOrMem w) (s : MachineData) (p : Std.Rco Int64)
   (ret : w.type → MachineData → Effects) (checkAlign : Bool := false) :=
 match o with
@@ -342,22 +368,22 @@ def MachineData.setAvxLegacyReg (s : MachineData) {w : AvxWidth} (r : AvxReg w) 
   { s with zmms := s.zmms.setLegacy r v }
 
 @[kstep]
-def MachineData.set {w} [Labels] [AddressSize] (s : MachineData) (d : Dst w) (v : w.type) (p : Std.Rco Int64) (ret : MachineData → Effects) : Effects :=
+def MachineData.set {w} [Labels] [SymbolResolver] [AddressSize] (s : MachineData) (d : Dst w) (v : w.type) (p : Std.Rco Int64) (ret : MachineData → Effects) : Effects :=
   match d with
   | .reg r => ret (s.setReg r v)
   | .mem a => s.store ((a.interp s.regs p).zeroExtend _) v ret
 
-def MachineData.setAvx {aw} [Labels] [AddressSize] (s : MachineData) (d : AvxDst aw) (v : aw.type) (p : Std.Rco Int64) (ret : MachineData → Effects) (checkAlign : Bool := false) : Effects :=
+def MachineData.setAvx {aw} [Labels] [SymbolResolver] [AddressSize] (s : MachineData) (d : AvxDst aw) (v : aw.type) (p : Std.Rco Int64) (ret : MachineData → Effects) (checkAlign : Bool := false) : Effects :=
 match d with
   | .avx r => ret (s.setAvxReg r v)
   | .mem a => s.storeAvx ((a.interp s.regs p).zeroExtend _) v ret checkAlign
 
-def MachineData.setAvxLegacy {w} [Labels] [AddressSize] (s : MachineData) (d : AvxDst w) (v : w.type) (p : Std.Rco Int64) (ret : MachineData → Effects) (checkAlign : Bool := false) : Effects :=
+def MachineData.setAvxLegacy {w} [Labels] [SymbolResolver] [AddressSize] (s : MachineData) (d : AvxDst w) (v : w.type) (p : Std.Rco Int64) (ret : MachineData → Effects) (checkAlign : Bool := false) : Effects :=
 match d with
   | .avx r => ret (s.setAvxLegacyReg r v)
   | .mem a => s.storeAvx ((a.interp s.regs p).zeroExtend _) v ret checkAlign
 
-@[kstep] def Operand.interp {w} [Labels] [AddressSize]
+@[kstep] def Operand.interp {w} [Labels] [SymbolResolver] [AddressSize]
   (o : Operand w) (s : MachineData) (p : Std.Rco Int64)
   (ret : w.type → MachineData → Effects) :=
   match o with
@@ -376,13 +402,13 @@ def CondCode.interp (cc : CondCode) (s : StatusFlags) : Bool := match cc with
   | .l  => s.sf != s.of | .ge => s.sf == s.of
   | .le => (s.sf != s.of) || s.zf | .g  => !s.zf && (s.sf == s.of)
 
-@[kstep] def ShiftCountExpr.interp [Labels] (c : ShiftCountExpr) (s : MachineData) (p : Std.Rco Int64) := match c with
+@[kstep] def ShiftCountExpr.interp [Labels] [SymbolResolver] (c : ShiftCountExpr) (s : MachineData) (p : Std.Rco Int64) := match c with
   | .cl => s.regs.rcx.toBitVec.take 8
   | .imm8 v => (v.interp! p).toBitVec.take _
-@[kstep] def ShiftCountExpr.interpMasked [Labels] (c : ShiftCountExpr) (s : MachineData) (p : Std.Rco Int64) (w : Width) : Nat :=
+@[kstep] def ShiftCountExpr.interpMasked [Labels] [SymbolResolver] (c : ShiftCountExpr) (s : MachineData) (p : Std.Rco Int64) (w : Width) : Nat :=
   (c.interp s p).toNat &&& match w with | .W64 => 0x3f | _ => 0x1f -- "masked to 5 bits (or 6 bits with a 64-bit operand)"
 
-@[kstep] def RelRegOrMem.interp [Labels] [AddressSize]
+@[kstep] def RelRegOrMem.interp [Labels] [SymbolResolver] [AddressSize]
   (o : RelRegOrMem) (s : MachineData) (p : Std.Rco Int64)
   (ret : BitVec 64 → MachineData → Effects) :=
   match o with
@@ -432,7 +458,7 @@ def MachineData.repString [address_size : AddressSize]
   else repeatString step count s next
 
 set_option maxHeartbeats 1000000
-@[kstep] def Operation.interp [Labels] [address_size : AddressSize]
+@[kstep] def Operation.interp [Labels] [SymbolResolver] [address_size : AddressSize]
   {w} (i : Operation w) (p : Std.Rco Int64) (s : MachineData)
   (next : MachineData → Effects) (jmp : Int64 → MachineData → Effects) : Effects :=
   match (generalizing := false) (motive := Operation w → Effects) i with
@@ -835,7 +861,7 @@ set_option maxHeartbeats 1000000
   | .prefetch _ _ => next s
 
 -- AVX Operations Interpreter
-def AvxOperation.interp [Labels] [address_size : AddressSize]
+def AvxOperation.interp [Labels] [SymbolResolver] [address_size : AddressSize]
   {w} (i : AvxOperation w) (p : Std.Rco Int64) (s : MachineData)
   (next : MachineData → Effects) : Effects :=
 match i with
@@ -950,7 +976,7 @@ match i with
       s.setAvx dst (BitVec.ofLanes _ 256 fun i => if i == half then b else a.lane 256 i) p next))
 
 @[kstep]
-def Instr.interp [Labels]
+def Instr.interp [Labels] [SymbolResolver]
   (i : Instr) (s : MachineData) (p : Std.Rco Int64)
   (next : MachineData → Effects) (jmp : Int64 → MachineData → Effects) : Effects :=
   require_exec_access p (fun _unit =>
@@ -961,7 +987,7 @@ def Instr.interp [Labels]
           AvxOperation.interp (w := op_sz) (address_size := .mk addr_sz) op p s next
   )
 
-@[kstep] def Directive.interp [Labels]
+@[kstep] def Directive.interp [Labels] [SymbolResolver]
   (d : Directive) (s : MachineData) (p : Std.Rco Int64)
   (next : MachineData → Effects) (jmp : Int64 → MachineData → Effects) : Effects :=
   match d with
@@ -973,7 +999,7 @@ def Instr.interp [Labels]
   | .word 0 _ => next s
   | .word _ _ => .unimplemented s!"Unimplemented: execution reached data word at {p.1}"
 
-def Directives.interp [Labels]
+def Directives.interp [Labels] [SymbolResolver]
   (ds : List (Kraken.Sized Directive)) (s : MachineData) (pc : Int64)
   (ret : Int64 → MachineData → Effects) : Effects :=
   match ds with
@@ -984,7 +1010,7 @@ def Directives.interp [Labels]
 
 open Kraken (Layout WellFormedLayout)
 
-theorem inert_of_size_zero {prog : Program} [layout : Layout prog] [Labels] {i : Nat} {d : Directive}
+theorem inert_of_size_zero {prog : Program} [layout : Layout prog] [Labels] [SymbolResolver] {i : Nat} {d : Directive}
     (hd : prog[i]? = some d) (hz : layout.size i = 0) (s : MachineData) (p : Std.Rco Int64)
     (next : MachineData → Effects) (jmp : Int64 → MachineData → Effects) :
     d.interp s p next jmp = next s := by

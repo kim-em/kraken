@@ -4,8 +4,11 @@ public import Kraken.X64.Syntax
 
 @[expose] public section
 
+/-- The labels whose value comes from the program layout (`Labels`). The symbol of a
+`ConstExpr.sym` is not among them: its value comes from the `SymbolResolver`. -/
 def ConstExpr.usedLabels : ConstExpr → List Label
   | .label l => [l]
+  | .sym _ _ => []
   | .int64 _ | .before_current_instruction | .after_current_instruction => []
   | .add a b | .sub a b => a.usedLabels ++ b.usedLabels
 

@@ -313,6 +313,112 @@ info: ⸨prog|
 #guard_msgs (whitespace := lax) in
 #check ⸨prog| xorq %rax, 1 ⸩
 
+-- Symbols with relocation modifiers (`sym@GOTPCREL`, `sym@PLT`, TLS). The modifiers that the assembler makes
+-- PC-relative are relative to the end of the instruction, like labels in `(%rip)` displacements and branch
+-- targets.
+#guard ⸨instr| movq foo@GOTPCREL(%rip), %rax ⸩ = Instr.regular .W64 .W64 (.mov (.reg (.low .rax .W64))
+  (.mem { base := some .rip, idx := none, disp := .sub (.sym .got "foo") .after_current_instruction }))
+#guard ⸨instr| movq foo@GOTPCREL+4(%rip), %rax ⸩ = Instr.regular .W64 .W64 (.mov (.reg (.low .rax .W64))
+  (.mem { base := some .rip, idx := none,
+          disp := .sub (.add (.sym .got "foo") (.int64 4)) .after_current_instruction }))
+#guard ⸨instr| call foo@PLT ⸩ =
+  Instr.regular .W64 .W64 (.call (.rel (.sub (.sym .plt "foo") .after_current_instruction)))
+#guard ⸨instr| movq $x@tpoff, %rax ⸩ = Instr.regular .W64 .W64 (.mov (.reg (.low .rax .W64)) (.imm (.sym .tpoff "x")))
+#guard ⸨instr| leaq x@dtpoff-8(%rax), %rcx ⸩ = Instr.regular .W64 .W64
+  (.lea (.low .rcx .W64) { base := some (.reg .rax), idx := none, disp := .sub (.sym .dtpoff "x") (.int64 8) })
+#guard ⸨dir| .quad x@tpoff ⸩ = .word 8 (.sym .tpoff "x")
+
+-- Modifiers are case-insensitive, as in GNU as.
+#guard ⸨instr| movq foo@gotpcrel(%rip), %rax ⸩ = ⸨instr| movq foo@GOTPCREL(%rip), %rax ⸩
+#guard ⸨instr| call foo@plt ⸩ = ⸨instr| call foo@PLT ⸩
+#guard ⸨instr| movq $x@TPOFF, %rax ⸩ = ⸨instr| movq $x@tpoff, %rax ⸩
+
+/--
+info: ⸨prog|
+  movq foo@GOTPCREL(%rip), %rax⸩ : List _root_.Directive
+-/
+#guard_msgs (whitespace := lax) in
+#check ⸨prog| movq foo@GOTPCREL(%rip), %rax ⸩
+
+/--
+info: ⸨prog|
+  movq foo@GOTPCREL+4(%rip), %rax⸩ : List _root_.Directive
+-/
+#guard_msgs (whitespace := lax) in
+#check ⸨prog| movq foo@GOTPCREL+4(%rip), %rax ⸩
+
+/--
+info: ⸨prog|
+  call foo@PLT⸩ : List _root_.Directive
+-/
+#guard_msgs (whitespace := lax) in
+#check ⸨prog| call foo@PLT ⸩
+
+/--
+info: ⸨prog|
+  jmp foo@PLT⸩ : List _root_.Directive
+-/
+#guard_msgs (whitespace := lax) in
+#check ⸨prog| jmp foo@PLT ⸩
+
+/--
+info: ⸨prog|
+  movq $x@tpoff-8, %rax⸩ : List _root_.Directive
+-/
+#guard_msgs (whitespace := lax) in
+#check ⸨prog| movq $x@tpoff-8, %rax ⸩
+
+/--
+info: ⸨prog|
+  lea x@tpoff+8(%rax), %rcx⸩ : List _root_.Directive
+-/
+#guard_msgs (whitespace := lax) in
+#check ⸨prog| leaq x@tpoff+8(%rax), %rcx ⸩
+
+/--
+info: ⸨prog|
+  movq x@gottpoff(%rip), %rax⸩ : List _root_.Directive
+-/
+#guard_msgs (whitespace := lax) in
+#check ⸨prog| movq x@gottpoff(%rip), %rax ⸩
+
+/--
+info: ⸨prog|
+  lea x@tlsgd(%rip), %rdi⸩ : List _root_.Directive
+-/
+#guard_msgs (whitespace := lax) in
+#check ⸨prog| leaq x@tlsgd(%rip), %rdi ⸩
+
+/--
+info: ⸨prog|
+  lea x@tlsld(%rip), %rdi⸩ : List _root_.Directive
+-/
+#guard_msgs (whitespace := lax) in
+#check ⸨prog| leaq x@tlsld(%rip), %rdi ⸩
+
+/--
+info: ⸨prog|
+  lea x@dtpoff(%rax), %rcx⸩ : List _root_.Directive
+-/
+#guard_msgs (whitespace := lax) in
+#check ⸨prog| leaq x@dtpoff(%rax), %rcx ⸩
+
+/--
+info: ⸨prog|
+  .long x@dtpoff⸩ : List _root_.Directive
+-/
+#guard_msgs (whitespace := lax) in
+#check ⸨prog| .long x@dtpoff ⸩
+
+/-- info: ⸨const| foo@GOTPCREL ⸩ : ConstExpr -/
+#guard_msgs in
+#check ConstExpr.sym .got "foo"
+
+-- Outside a PC-relative position, a PC-relative modifier is not delaborated in place (it would not elaborate).
+/-- info: ⸨operand| $❰⸨const| foo@GOTPCREL ⸩❱ ⸩ : Operand Width.W64 -/
+#guard_msgs in
+#check (Operand.imm (.sym .got "foo") : Operand .W64)
+
 -- Test: Multi-line program
 /--
 info: ⸨prog|
@@ -540,6 +646,24 @@ local elab "elabX64% " s:str : term => elabX64 s.getString
 /-- error: absolute branch targets are not supported -/
 #guard_msgs in
 #check ⸨prog| jmp 0x10 ⸩
+
+-- Outside a `(%rip)` displacement or a branch target, the assembler would make a PC-relative modifier relative
+-- to the place it is stored.
+/-- error: `@GOTPCREL` is PC-relative, so it is only supported in a `(%rip)` displacement or a branch target -/
+#guard_msgs in
+#check ⸨prog| movq foo@GOTPCREL(%rax), %rax ⸩
+
+/-- error: `@PLT` is PC-relative, so it is only supported in a `(%rip)` displacement or a branch target -/
+#guard_msgs in
+#check ⸨prog| movq $foo@PLT, %rax ⸩
+
+/-- error: `@tlsgd` is PC-relative, so it is only supported in a `(%rip)` displacement or a branch target -/
+#guard_msgs in
+#check ⸨prog| .quad x@tlsgd ⸩
+
+/-- error: unsupported symbol modifier `@GOT` -/
+#guard_msgs in
+#check ⸨prog| movq foo@GOT, %rax ⸩
 
 /-- error: <input>:1:4: unexpected end of input -/
 #guard_msgs in

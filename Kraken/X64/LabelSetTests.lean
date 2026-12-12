@@ -20,6 +20,8 @@ def danglingProgram : Program := ⸨prog| jmp elsewhere ⸩
 -- `usedLabels` collects the labels a program refers to, not the ones it defines.
 example : jumpProgram.usedLabels = ["done"] := rfl
 example : Program.usedLabels ⸨prog| prefetchnta tbl(%rip) ⸩ = ["tbl"] := rfl
+-- A symbol with a modifier is resolved by the `SymbolResolver`, not the program layout, so it is not used.
+example : Program.usedLabels ⸨prog| call foo@PLT; movq foo@GOTPCREL(%rip), %rax ⸩ = [] := rfl
 
 -- A program that jumps to a label it does not define has an unbound label.
 example : ¬ danglingProgram.usedLabels ⊆ Kraken.Program.labels danglingProgram := by decide

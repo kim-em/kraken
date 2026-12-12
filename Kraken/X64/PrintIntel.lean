@@ -61,6 +61,7 @@ instance : ToString RegOrRip where toString b := b.toStr
 
 def ConstExpr.toStr : ConstExpr → String
   | .label l => l
+  | .sym m l => s!"{l}@{m}"
   | .int64 i => s!"{i}"
   | .before_current_instruction => "."
   | .after_current_instruction => "."

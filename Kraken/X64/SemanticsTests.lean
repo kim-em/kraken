@@ -95,6 +95,36 @@ private def busy : MachineData :=
   | .done st => st.pc == 16
   | _ => false
 
+/-! `interp!` reads symbol modifiers from the `SymbolResolver` instance. -/
+
+/-- A GOT slot for `foo` at `0x1008` and its PLT target at `0x2000`. -/
+@[instance_reducible] private def linked : SymbolResolver where
+  symbol? | .got, "foo" => some 0x1008 | .plt, "foo" => some 0x2000 | _, _ => none
+
+/-- `s` with `0x1234` in the GOT slot for `foo` and the stack at its top. -/
+private def withGot : MachineData :=
+  { s with dmem := (List.replicate 8 (0 : UInt8) ++ [0x34, 0x12] ++ List.replicate 54 0).At 0x1000,
+           regs := { rsp := 0x1040 } }
+
+/-- Run `i` at `p` from `withGot`, under `linked`. -/
+private def runLinked (i : Instr) (p : Std.Rco Int64) : Except String MachineState :=
+  letI : Labels := ⟨fun _ => none⟩
+  letI := linked
+  (i.interp withGot p (fun st => .done ⟨st, p.upper⟩) (fun a st => .done ⟨st, a⟩)).run 0
+
+#guard match runLinked ⸨instr| movq foo@GOTPCREL(%rip), %rax ⸩ ⟨0x10, 0x17⟩ with
+  | .ok st => st.data.regs.rax == 0x1234
+  | .error _ => false
+
+#guard match runLinked ⸨instr| call foo@PLT ⸩ ⟨0x10, 0x15⟩ with
+  | .ok st => st.pc == 0x2000 && st.data.regs.rsp == 0x1038
+  | .error _ => false
+
+-- Proofs resolve a symbol modifier from a hypothesis about the resolver.
+example [Labels] [SymbolResolver] (h : symbol? .got "foo" = some 0x1008) (p : Std.Rco Int64) :
+    ConstExpr.interp! (.sym .got "foo") p = 0x1008 := by
+  simp [ConstExpr.interp!, h]
+
 /-! `toBitVec32x4` and `ofBitVec32x4` order the dwords from the lowest up. -/
 
 #guard (0x33333333_22222222_11111111_00000000#128).toBitVec32x4 ==
