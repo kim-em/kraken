@@ -624,6 +624,9 @@ info: ⸨prog|
   bsr %eax, %ecx
   popcnt %rax, %rbx
   btcq $3, %rax
+  btq $3, %rax
+  btsl %eax, (%rsp)
+  btrw %ax, %bx
   xchgq %rax, (%rsp)
   xchgq %rax, (%rsp)
   rorx $7, %rax, %rbx
@@ -643,6 +646,9 @@ info: ⸨prog|
   bsr %eax, %ecx
   popcnt %rax, %rbx
   btcq $3, %rax
+  btq $3, %rax
+  btsl %eax, (%rsp)
+  btrw %ax, %bx
   xchgq %rax, (%rsp)
   xchgq (%rsp), %rax
   rorx $7, %rax, %rbx

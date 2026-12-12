@@ -646,6 +646,15 @@ private def delabOperation (aw : Width) (w? : Option Width) : X64DelabM (TSyntax
   | Operation.or   _ _ _ => delabBinOp "or"   aw w?
   | Operation.cmp  _ _ _ => delabBinOp "cmp"  aw w?
   | Operation.test _ _ _ => delabBinOp "test" aw w?
+  | Operation.bt   _ _ _ =>
+    if w? == some .W8 then failure
+    delabBinOp "bt" aw w?
+  | Operation.bts  _ _ _ =>
+    if w? == some .W8 then failure
+    delabBinOp "bts" aw w?
+  | Operation.btr  _ _ _ =>
+    if w? == some .W8 then failure
+    delabBinOp "btr" aw w?
   | Operation.btc  _ _ _ =>
     if w? == some .W8 then failure
     delabBinOp "btc" aw w?
