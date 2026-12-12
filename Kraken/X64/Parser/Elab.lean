@@ -643,6 +643,14 @@ def elabAvxOp (stx : TSyntax `x64_avx_op) : X64ElabM Expr := withRef stx do
       pure (mkConst ``AvxOperation.vmovdqu)
     | "add",     "ps"                  => pure (mkConst ``AvxOperation.addps)
     | "sub",     "ps"                  => pure (mkConst ``AvxOperation.subps)
+    | "and",     "ps"                  => pure (mkConst ``AvxOperation.andps)
+    | "and",     "pd"                  => pure (mkConst ``AvxOperation.andpd)
+    | "andn",    "ps"                  => pure (mkConst ``AvxOperation.andnps)
+    | "andn",    "pd"                  => pure (mkConst ``AvxOperation.andnpd)
+    | "or",      "ps"                  => pure (mkConst ``AvxOperation.orps)
+    | "or",      "pd"                  => pure (mkConst ``AvxOperation.orpd)
+    | "xor",     "ps"                  => pure (mkConst ``AvxOperation.xorps)
+    | "xor",     "pd"                  => pure (mkConst ``AvxOperation.xorpd)
     | _, _                             => throwError "invalid AVX mnemonic"
 
 /-- The precision of a scalar floating-point mnemonic suffix: `ss` or `sd`, or for a conversion,

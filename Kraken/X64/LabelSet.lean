@@ -57,6 +57,8 @@ def Operation.usedLabels {w} : Operation w → List Label
 
 def AvxOperation.usedLabels {w} : AvxOperation w → List Label
   | .movups d m | .vmovups d m | .movaps d m | .vmovaps d m | .vmovdqa d m | .subps d m | .addps d m | .movdqu d m
+  | .andps d m | .andpd d m | .andnps d m | .andnpd d m | .orps d m | .orpd d m | .xorps d m
+  | .xorpd d m
   | .movdqa d m | .padd _ d m | .pshufb d m | .pand d m | .pandn d m | .por d m | .pxor d m
   | .punpckl _ d m | .punpckh _ d m
   | .vmovdqu d m | .sha256rnds2 d m | .sha256msg1 d m

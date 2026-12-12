@@ -379,6 +379,14 @@ syntax_affixed (suffixes := avx_dqu) "vmovdqu" : x64_avx_op
 syntax_affixed (suffixes := avx_ps) "add" : x64_avx_op
 /-- Subtract packed floating-point values. -/
 syntax_affixed (suffixes := avx_ps) "sub" : x64_avx_op
+/-- Bitwise AND of packed floating-point values. -/
+syntax_affixed (suffixes := avx_ps_pd) "and" : x64_avx_op
+/-- Bitwise AND NOT of packed floating-point values (`(NOT dst) AND src`). -/
+syntax_affixed (suffixes := avx_ps_pd) "andn" : x64_avx_op
+/-- Bitwise OR of packed floating-point values. -/
+syntax_affixed (suffixes := avx_ps_pd) "or" : x64_avx_op
+/-- Bitwise XOR of packed floating-point values. -/
+syntax_affixed (suffixes := avx_ps_pd) "xor" : x64_avx_op
 /-- Move unaligned packed integer values (SSE2). -/
 syntax &"movdqu" : x64_avx_op
 /-- Move aligned packed integer values (SSE2). -/
