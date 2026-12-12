@@ -146,8 +146,8 @@ def operation {w} (aw : Width) (op : Operation w) : String :=
   | .std => "std"
   | .jcc cc l => s!"j{cc} {l}"
   | .jrcxz l => match aw with | .W16 => s!"jcxz {l}" | .W32 => s!"jecxz {l}" | _ => s!"jrcxz {l}"
-  | .jmp t => branch "jmp" aw t
-  | .call t => branch "call" aw t
+  | .jmp t nt => notrackPrefix nt ++ branch "jmp" aw t
+  | .call t nt => notrackPrefix nt ++ branch "call" aw t
   | .ret => "ret"
   | .ud2 => "ud2"
   | .hlt => "hlt"

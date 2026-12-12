@@ -85,6 +85,8 @@ def corpus : List String := [
   "data16 nop", "nopl (%rax)", "{disp8} nopl 0(%rax)", "{disp8} nopl 0(%rax,%rax,1)",
   "{disp8} nopw 0(%rax,%rax,1)", "{disp32} nopl 0(%rax)", "{disp32} nopl 0(%rax,%rax,1)",
   "{disp32} nopw 0(%rax,%rax,1)", "{disp8} movl 8(%rax), %eax",
+  "notrack jmp *%rax", "notrack call *%rdx", "notrack jmp *(%rcx,%rax,8)", "notrack call *8(%rax)",
+  "notrack jmp *sym(%rip)",
   "a:\nb: ret\n\nc:",
   "prefetcht0 (%rax)", "prefetcht1 64(%rsi,%rcx,4)", "prefetcht2 (%eax)",
   "prefetchnta sym(%rip)", "prefetcht0 16(,%rdx,8)", "prefetchnta 4096", "mfence",
@@ -167,22 +169,22 @@ run_meta do
   "data16 nop\nnopl (%rax)\n{disp8} nopl 0(%rax)\n{disp8} nopl 0(%rax,%rax,1)\n" ++
   "{disp8} nopw 0(%rax,%rax,1)\n{disp32} nopl 0(%rax)\n{disp32} nopl 0(%rax,%rax,1)\n" ++
   "{disp32} nopw 0(%rax,%rax,1)\nnop 10"
-#guard toATT ([(.jmp (.rel (.int64 127))), .jmp (.rel (.int64 (-128))), .jmp (.rel (.int64 128)),
-    .jmp (.rel (.int64 (-129))), .call (.rel (.int64 (-5))), .call (.rel (.int64 3))].map
+#guard toATT ([(.jmp (.rel (.int64 127)) false), .jmp (.rel (.int64 (-128))) false, .jmp (.rel (.int64 128)) false,
+    .jmp (.rel (.int64 (-129))) false, .call (.rel (.int64 (-5))) false, .call (.rel (.int64 3)) false].map
     (.instr <| .regular .W64 .W64 · false)) ==
   "jmp .+129\njmp .-126\n{disp32} jmp .+133\n{disp32} jmp .-124\ncall .+0\ncall .+8"
 
 -- Other `.rel e` targets lie `e` bytes after the instruction too: for a label `e` that is no address GNU
 -- as can express, and it rejects the printed sum of two addresses.
-#guard toATT [.instr (.regular .W64 .W64 (.jmp (.rel (.label "l"))) false),
-    .instr (.regular .W64 .W64 (.call (.rel (.label "l"))) false)] ==
+#guard toATT [.instr (.regular .W64 .W64 (.jmp (.rel (.label "l")) false) false),
+    .instr (.regular .W64 .W64 (.call (.rel (.label "l")) false) false)] ==
   "{disp32} jmp .+5+l\ncall .+5+l"
 
 -- Printed `.rel k` branches read back as targets relative to `.`.
 run_meta do
-  let p ← Meta.parse (toATT [.instr (.regular .W64 .W64 (.jmp (.rel (.int64 (-129)))) false)])
+  let p ← Meta.parse (toATT [.instr (.regular .W64 .W64 (.jmp (.rel (.int64 (-129))) false) false)])
   unless p == [.instr (.regular .W64 .W64 (.jmp (.rel
-      (.sub (.sub .before_current_instruction (.int64 124)) .after_current_instruction))) false)] do
+      (.sub (.sub .before_current_instruction (.int64 124)) .after_current_instruction)) false) false)] do
     throwError "{repr p}"
 
 -- 32-bit absolute addresses print with `addr32`, 32-bit rip-relative ones with `%eip`.

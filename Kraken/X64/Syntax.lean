@@ -300,8 +300,9 @@ inductive Operation (w : Width)
   -- Control flow
   | jcc (cc : CondCode) (target : Label)
   | jrcxz (target : Label)
-  | jmp (target : RelRegOrMem)
-  | call (target : RelRegOrMem)
+  -- `notrack` exempts an indirect branch from CET indirect branch tracking, which Kraken does not model
+  | jmp (target : RelRegOrMem) (notrack : Bool)
+  | call (target : RelRegOrMem) (notrack : Bool)
   | ret
   | ud2
   | hlt

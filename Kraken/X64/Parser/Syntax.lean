@@ -633,6 +633,8 @@ syntax withPosition(&"call"  ppSpace lineEq "*" x64_reg_or_mem) : x64_instr
 syntax withPosition(&"callq" ppSpace lineEq "*" x64_reg_or_mem) : x64_instr
 syntax withPosition(&"jmp"   ppSpace lineEq "*" x64_reg_or_mem) : x64_instr
 syntax withPosition(&"jmpq"  ppSpace lineEq "*" x64_reg_or_mem) : x64_instr
+/-- An indirect branch exempt from CET indirect branch tracking (`notrack jmp *%rax`). -/
+syntax withPosition(&"notrack" ppSpace lineEq x64_instr) : x64_instr
 syntax &"nop" : x64_instr
 syntax withPosition(&"nop" ppSpace lineEq num) : x64_instr
 /-- The SDM's recommended multi-byte NOPs, read as `nop N` of their length `N`. -/

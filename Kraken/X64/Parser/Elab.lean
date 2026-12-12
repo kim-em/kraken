@@ -813,6 +813,22 @@ private partial def elabInstrCore (stx : TSyntax `x64_instr) : TermElabM Expr :=
     -- A doubled `lock` is not a form this grammar accepts.
     if e.appArg! == toExpr true then throwError "invalid instruction syntax"
     return mkApp e.appFn! (toExpr true)
+  | `(x64_instr| notrack $i:x64_instr) =>
+    let e ← elabInstrCore i
+    let_expr Instr.regular aw w op lock := e | throwErrorAt i "notrack applies to jmp and call"
+    unless op.isAppOfArity ``Operation.jmp 3 || op.isAppOfArity ``Operation.call 3 do
+      throwErrorAt i "notrack applies to jmp and call"
+    -- As in GNU `as`, the prefix is only for indirect branches.
+    if (op.getArg! 1).isAppOf ``RelRegOrMem.rel then
+      throwErrorAt i "notrack applies to indirect jmp and call"
+    -- `notrack` is the DS segment-override byte (3EH), so it cannot be combined with another segment
+    -- override (SDM Vol. 2A, 2.1.1: one prefix from each group).
+    let target ← instantiateMVars (op.getArg! 1)
+    if target.isAppOfArity ``RelRegOrMem.mem 1 then
+      let_expr AddrExpr.mk _ _ _ seg := target.appArg! | pure ()
+      if seg.isAppOf ``Option.some then
+        throwErrorAt i "notrack cannot be combined with a segment override"
+    return mkApp4 (mkConst ``Instr.regular) aw w (mkApp op.appFn! (toExpr true)) lock
   | `(x64_instr| addr32 $i:x64_instr) =>
     let e ← elabInstrCore i
     unless ← isDefEq (e.getArg! 0) (toExpr Width.W32) do throwError "addr32 with 64-bit addressing"
@@ -1081,22 +1097,22 @@ private partial def elabInstrCore (stx : TSyntax `x64_instr) : TermElabM Expr :=
     mkRegularInstr (width? := some .W64) do
       let mk := mkConst ``Operation.call
       let target ← elabIndirectTarget target
-      mkAppWidth mk #[target]
+      mkAppWidth mk #[target, toExpr false]
   | `(x64_instr| jmp * $target:x64_reg_or_mem) | `(x64_instr| jmpq * $target:x64_reg_or_mem) =>
     mkRegularInstr (width? := some .W64) do
       let mk := mkConst ``Operation.jmp
       let target ← elabIndirectTarget target
-      mkAppWidth mk #[target]
+      mkAppWidth mk #[target, toExpr false]
   | `(x64_instr| call $target:x64_operand) | `(x64_instr| callq $target:x64_operand) =>
     mkRegularInstr (width? := some .W64) do
       let mk := mkConst ``Operation.call
       let target ← elabRelTarget target
-      mkAppWidth mk #[target]
+      mkAppWidth mk #[target, toExpr false]
   | `(x64_instr| jmp $target:x64_operand) | `(x64_instr| jmpq $target:x64_operand) =>
     mkRegularInstr (width? := some .W64) do
       let mk := mkConst ``Operation.jmp
       let target ← elabRelTarget target
-      mkAppWidth mk #[target]
+      mkAppWidth mk #[target, toExpr false]
   | `(x64_instr| nop) =>
     mkClosedInstr (.nop 1)
   | `(x64_instr| nop $sz:num) => mkClosedInstr (.nop (getAsmNat sz))

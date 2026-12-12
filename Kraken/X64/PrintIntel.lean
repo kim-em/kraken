@@ -153,6 +153,9 @@ def stringSuffix : Width → String | .W8 => "b" | .W16 => "w" | .W32 => "d" | .
 def stringPrefix (addr_w : Width) (rep : Bool) : String :=
   (if addr_w == .W32 then "addr32 " else "") ++ (if rep then "rep " else "")
 
+/-- The `notrack` prefix of an indirect branch. -/
+def notrackPrefix (notrack : Bool) : String := if notrack then "notrack " else ""
+
 def Operation.toStr {w} (op : Operation w) (addr_w : Width := .W64) : String := match op with
   | .mov dst src => s!"mov {dst.toStr addr_w}, {src.toStr addr_w}"
   | @Operation.movsx _ w' dst src =>
@@ -224,8 +227,8 @@ def Operation.toStr {w} (op : Operation w) (addr_w : Width := .W64) : String := 
   | .std => "std"
   | .jcc cc l => s!"j{cc} {l}"
   | .jrcxz l => match addr_w with | .W16 => s!"jcxz {l}" | .W32 => s!"jecxz {l}" | _ => s!"jrcxz {l}"
-  | .jmp tgt => tgt.toStr "jmp" addr_w
-  | .call tgt => tgt.toStr "call" addr_w
+  | .jmp tgt nt => notrackPrefix nt ++ tgt.toStr "jmp" addr_w
+  | .call tgt nt => notrackPrefix nt ++ tgt.toStr "call" addr_w
   | .ret => "ret"
   | .ud2 => "ud2"
   | .hlt => "hlt"

@@ -336,6 +336,31 @@ info: ⸨prog|
 
 /--
 info: ⸨prog|
+  notrack jmp *%rax
+  notrack call *8(%rax)⸩ : List _root_.Directive
+-/
+#guard_msgs (whitespace := lax) in
+#check ⸨prog| notrack jmp *%rax; notrack call *8(%rax) ⸩
+
+-- As without `notrack`, the `*` is optional.
+#guard ⸨prog| notrack jmp %rax ⸩ = ⸨prog| notrack jmp *%rax ⸩
+#guard ⸨prog| notrack jmp *(%rcx,%rax,8) ⸩ ==
+  [.instr (.regular .W64 .W64 (.jmp (.mem ⟨some (.reg .rcx), some ⟨.rax, .W64⟩, .int64 0, none⟩) true) false)]
+
+/-- error: notrack applies to jmp and call -/
+#guard_msgs in
+#check ⸨prog| notrack ret ⸩
+
+/-- error: notrack applies to indirect jmp and call -/
+#guard_msgs in
+#check ⸨prog| notrack jmp foo ⸩
+
+/-- error: notrack cannot be combined with a segment override -/
+#guard_msgs in
+#check ⸨prog| notrack jmp *%fs:8(%rax) ⸩
+
+/--
+info: ⸨prog|
   movq 8(%rip), %rax⸩ : List _root_.Directive
 -/
 #guard_msgs (whitespace := lax) in
@@ -366,7 +391,7 @@ info: ⸨prog|
   (.mem { base := some .rip, idx := none,
           disp := .sub (.add (.sym .got "foo") (.int64 4)) .after_current_instruction })) false
 #guard ⸨instr| call foo@PLT ⸩ =
-  Instr.regular .W64 .W64 (.call (.rel (.sub (.sym .plt "foo") .after_current_instruction))) false
+  Instr.regular .W64 .W64 (.call (.rel (.sub (.sym .plt "foo") .after_current_instruction)) false) false
 #guard ⸨instr| movq $x@tpoff, %rax ⸩ = Instr.regular .W64 .W64 (.mov (.reg (.low .rax .W64)) (.imm (.sym .tpoff "x"))) false
 #guard ⸨instr| leaq x@dtpoff-8(%rax), %rcx ⸩ = Instr.regular .W64 .W64
   (.lea (.low .rcx .W64) { base := some (.reg .rax), idx := none, disp := .sub (.sym .dtpoff "x") (.int64 8) }) false
@@ -1313,9 +1338,9 @@ section encodings
 
 -- Branch targets relative to `.`, the start of the instruction, or to a label with an offset.
 #guard ⸨instr| jmp .+7 ⸩ = Instr.regular .W64 .W64
-  (.jmp (.rel (.sub (.add .before_current_instruction (.int64 7)) .after_current_instruction))) false
+  (.jmp (.rel (.sub (.add .before_current_instruction (.int64 7)) .after_current_instruction)) false) false
 #guard ⸨instr| call foo-8 ⸩ = Instr.regular .W64 .W64
-  (.call (.rel (.sub (.sub (.label "foo") (.int64 8)) .after_current_instruction))) false
+  (.call (.rel (.sub (.sub (.label "foo") (.int64 8)) .after_current_instruction)) false) false
 
 /--
 info: ⸨prog|
