@@ -979,6 +979,22 @@ match i with
     src.interp s p (checkAlign := true) (fun a s =>
     dst.interp s p (fun b s =>
       s.setAvxLegacy dst (BitVec.packedBinOp .W32 (sseBinOp (· + ·)) b a) p next))
+  | .andps dst src | .andpd dst src | .pand dst src =>
+    src.interp s p (checkAlign := true) (fun a s =>
+    dst.interp s p (fun b s =>
+      s.setAvxLegacy dst (b &&& a) p next))
+  | .andnps dst src | .andnpd dst src | .pandn dst src =>
+    src.interp s p (checkAlign := true) (fun a s =>
+    dst.interp s p (fun b s =>
+      s.setAvxLegacy dst (~~~b &&& a) p next))
+  | .orps dst src | .orpd dst src | .por dst src =>
+    src.interp s p (checkAlign := true) (fun a s =>
+    dst.interp s p (fun b s =>
+      s.setAvxLegacy dst (b ||| a) p next))
+  | .xorps dst src | .xorpd dst src | .pxor dst src =>
+    src.interp s p (checkAlign := true) (fun a s =>
+    dst.interp s p (fun b s =>
+      s.setAvxLegacy dst (b ^^^ a) p next))
   -- Legacy SSE memory operands must be 16-byte aligned, except for `movdqu`.
   | .movdqu dst src => src.interp s p (fun val s => s.setAvxLegacy dst val p next)
   | .movdqa dst src =>

@@ -680,6 +680,10 @@ def elabAvxOp (stx : TSyntax `x64_avx_op) : X64ElabM Expr := withRef stx do
   | `(x64_avx_op| movss)       => mkXmmOp ``AvxOperation.movss
   | `(x64_avx_op| movsd)       => mkXmmOp ``AvxOperation.movsd
   | `(x64_avx_op| paddd)       => pure (mkConst ``AvxOperation.paddd)
+  | `(x64_avx_op| pand)        => pure (mkConst ``AvxOperation.pand)
+  | `(x64_avx_op| pandn)       => pure (mkConst ``AvxOperation.pandn)
+  | `(x64_avx_op| por)         => pure (mkConst ``AvxOperation.por)
+  | `(x64_avx_op| pxor)        => pure (mkConst ``AvxOperation.pxor)
   | `(x64_avx_op| pshufb)      => pure (mkConst ``AvxOperation.pshufb)
   | `(x64_avx_op| sha256msg1)  => mkXmmOp ``AvxOperation.sha256msg1
   | `(x64_avx_op| sha256msg2)  => mkXmmOp ``AvxOperation.sha256msg2
@@ -698,6 +702,14 @@ def elabAvxOp (stx : TSyntax `x64_avx_op) : X64ElabM Expr := withRef stx do
       pure (mkConst ``AvxOperation.vmovdqu)
     | "add",     "ps"                  => pure (mkConst ``AvxOperation.addps)
     | "sub",     "ps"                  => pure (mkConst ``AvxOperation.subps)
+    | "and",   "ps"                      => pure (mkConst ``AvxOperation.andps)
+    | "and",   "pd"                      => pure (mkConst ``AvxOperation.andpd)
+    | "andn",  "ps"                      => pure (mkConst ``AvxOperation.andnps)
+    | "andn",  "pd"                      => pure (mkConst ``AvxOperation.andnpd)
+    | "or",    "ps"                      => pure (mkConst ``AvxOperation.orps)
+    | "or",    "pd"                      => pure (mkConst ``AvxOperation.orpd)
+    | "xor",   "ps"                      => pure (mkConst ``AvxOperation.xorps)
+    | "xor",   "pd"                      => pure (mkConst ``AvxOperation.xorpd)
     | _, _                             => throwError "invalid AVX mnemonic"
 
 /-- The `Operation` constructor for the stem of an `x64_bmi2_shift_op`. -/

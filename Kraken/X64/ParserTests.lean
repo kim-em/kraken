@@ -1434,6 +1434,58 @@ vinserti64x4 $0, 32(%rsp), %zmm17, %zmm18
 #guard_msgs in
 #check ⸨prog| vmovd %xmm0, %xmm1 ⸩
 
+#guard ⸨instr| xorps %xmm0, %xmm0 ⸩ = Instr.avx .W64 .W128 (.xorps (.avx (.xmm .mm0)) (.avx (.xmm .mm0)))
+#guard ⸨instr| andnpd (%rax), %xmm1 ⸩ =
+  Instr.avx .W64 .W128 (.andnpd (.avx (.xmm .mm1)) (.mem { base := some (.reg .rax), idx := none }))
+#guard ⸨instr| pandn %xmm2, %xmm3 ⸩ = Instr.avx .W64 .W128 (.pandn (.avx (.xmm .mm3)) (.avx (.xmm .mm2)))
+
+run_meta do
+  unless ← agreesWithCombinatorParser ⸨prog|
+andps %xmm0, %xmm1
+andpd (%rsp), %xmm2
+andnps %xmm3, %xmm4
+andnpd 16(%rax), %xmm5
+orps %xmm6, %xmm7
+orpd %xmm8, %xmm9
+xorps %xmm0, %xmm0
+xorpd (%rsp), %xmm15
+pand %xmm1, %xmm2
+pandn (%rsp), %xmm3
+por %xmm4, %xmm5
+pxor %xmm6, %xmm6
+⸩ do throwError "SSE bitwise operations disagree with the combinator parser"
+
+/--
+info: ⸨prog|
+  andps %xmm0, %xmm1
+  andpd (%rsp), %xmm2
+  andnps %xmm3, %xmm4
+  andnpd 16(%rax), %xmm5
+  orps %xmm6, %xmm7
+  orpd %xmm8, %xmm9
+  xorps %xmm0, %xmm0
+  xorpd %xmm10, %xmm11
+  pand %xmm1, %xmm2
+  pandn (%rsp), %xmm3
+  por %xmm4, %xmm5
+  pxor %xmm6, %xmm6⸩ : List _root_.Directive
+-/
+#guard_msgs in
+#check ⸨prog|
+  andps %xmm0, %xmm1
+  andpd (%rsp), %xmm2
+  andnps %xmm3, %xmm4
+  andnpd 16(%rax), %xmm5
+  orps %xmm6, %xmm7
+  orpd %xmm8, %xmm9
+  xorps %xmm0, %xmm0
+  xorpd %xmm10, %xmm11
+  pand %xmm1, %xmm2
+  pandn (%rsp), %xmm3
+  por %xmm4, %xmm5
+  pxor %xmm6, %xmm6
+⸩
+
 /-- error: the implicit operand of sha256rnds2 is %xmm0 -/
 #guard_msgs in
 #check ⸨prog| sha256rnds2 %xmm1, %xmm2, %xmm3 ⸩

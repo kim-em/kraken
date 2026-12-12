@@ -375,6 +375,14 @@ syntax_affixed (suffixes := avx_dqu) "vmovdqu" : x64_avx_op
 syntax_affixed (suffixes := avx_ps) "add" : x64_avx_op
 /-- Subtract packed floating-point values. -/
 syntax_affixed (suffixes := avx_ps) "sub" : x64_avx_op
+/-- Bitwise AND of packed floating-point values. -/
+syntax_affixed (suffixes := avx_ps_pd) "and" : x64_avx_op
+/-- Bitwise AND NOT of packed floating-point values (`(NOT dst) AND src`). -/
+syntax_affixed (suffixes := avx_ps_pd) "andn" : x64_avx_op
+/-- Bitwise OR of packed floating-point values. -/
+syntax_affixed (suffixes := avx_ps_pd) "or" : x64_avx_op
+/-- Bitwise XOR of packed floating-point values. -/
+syntax_affixed (suffixes := avx_ps_pd) "xor" : x64_avx_op
 /-- Move unaligned packed integer values (SSE2). -/
 syntax &"movdqu" : x64_avx_op
 /-- Move aligned packed integer values (SSE2). -/
@@ -385,6 +393,14 @@ syntax &"movss" : x64_avx_op
 syntax &"movsd" : x64_avx_op
 /-- Add packed 32-bit integers (SSE2). -/
 syntax &"paddd" : x64_avx_op
+/-- Bitwise AND (SSE2). -/
+syntax &"pand" : x64_avx_op
+/-- Bitwise AND NOT, `(NOT dst) AND src` (SSE2). -/
+syntax &"pandn" : x64_avx_op
+/-- Bitwise OR (SSE2). -/
+syntax &"por" : x64_avx_op
+/-- Bitwise XOR (SSE2). -/
+syntax &"pxor" : x64_avx_op
 /-- Packed shuffle bytes (SSSE3). -/
 syntax &"pshufb" : x64_avx_op
 /-- Perform an intermediate calculation for the next four SHA-256 message dwords. -/

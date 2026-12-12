@@ -1070,10 +1070,22 @@ private def delabAvxOperation (aw : Width) (w? : Option AvxWidth) : X64DelabM (T
   | AvxOperation.vmovdqa _ _ _ => delabAvxBinOp (mkSuffixed `x64_avx_op "vmovdqa" "") aw
   | AvxOperation.addps   _ _ _ => delabAvxBinOp (mkSuffixed `x64_avx_op "add"   "ps") aw
   | AvxOperation.subps   _ _ _ => delabAvxBinOp (mkSuffixed `x64_avx_op "sub"   "ps") aw
+  | AvxOperation.andps   _ _ _ => delabAvxBinOp (mkSuffixed `x64_avx_op "and"   "ps") aw
+  | AvxOperation.andpd   _ _ _ => delabAvxBinOp (mkSuffixed `x64_avx_op "and"   "pd") aw
+  | AvxOperation.andnps  _ _ _ => delabAvxBinOp (mkSuffixed `x64_avx_op "andn"  "ps") aw
+  | AvxOperation.andnpd  _ _ _ => delabAvxBinOp (mkSuffixed `x64_avx_op "andn"  "pd") aw
+  | AvxOperation.orps    _ _ _ => delabAvxBinOp (mkSuffixed `x64_avx_op "or"    "ps") aw
+  | AvxOperation.orpd    _ _ _ => delabAvxBinOp (mkSuffixed `x64_avx_op "or"    "pd") aw
+  | AvxOperation.xorps   _ _ _ => delabAvxBinOp (mkSuffixed `x64_avx_op "xor"   "ps") aw
+  | AvxOperation.xorpd   _ _ _ => delabAvxBinOp (mkSuffixed `x64_avx_op "xor"   "pd") aw
   | AvxOperation.movdqu      _ _ _ => delabAvxBinOp (← `(x64_avx_op| movdqu))          aw
   | AvxOperation.vmovdqu     _ _ _ => delabAvxBinOp (mkSuffixed `x64_avx_op "vmovdqu" "") aw
   | AvxOperation.movdqa      _ _ _ => delabAvxBinOp (← `(x64_avx_op| movdqa))      aw
   | AvxOperation.paddd       _ _ _ => delabAvxBinOp (← `(x64_avx_op| paddd))       aw
+  | AvxOperation.pand        _ _ _ => delabAvxBinOp (← `(x64_avx_op| pand))        aw
+  | AvxOperation.pandn       _ _ _ => delabAvxBinOp (← `(x64_avx_op| pandn))       aw
+  | AvxOperation.por         _ _ _ => delabAvxBinOp (← `(x64_avx_op| por))         aw
+  | AvxOperation.pxor        _ _ _ => delabAvxBinOp (← `(x64_avx_op| pxor))        aw
   | AvxOperation.pshufb      _ _ _ => delabAvxBinOp (← `(x64_avx_op| pshufb))      aw
   | AvxOperation.movss       _ _ _ =>
     unless w? == some .W128 do failure
