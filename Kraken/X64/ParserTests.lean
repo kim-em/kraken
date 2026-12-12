@@ -292,6 +292,29 @@ info: ⸨prog|
 
 /--
 info: ⸨prog|
+  call *%rax
+  jmp *8(%rax)⸩ : List _root_.Directive
+-/
+#guard_msgs (whitespace := lax) in
+#check ⸨prog| call *%rax
+              jmp *8(%rax) ⸩
+
+-- The `*` of an indirect branch is optional, as in GNU `as`.
+#guard ⸨prog| call *%rax ⸩ = ⸨prog| call %rax ⸩
+#guard ⸨prog| jmpq *(%rsp) ⸩ = ⸨prog| jmp (%rsp) ⸩
+
+-- `jmp *sym` jumps to the address stored at `sym`, unlike `jmp sym`.
+/--
+info: ⸨prog|
+  jmp *sym
+  jmp sym⸩ : List _root_.Directive
+-/
+#guard_msgs (whitespace := lax) in
+#check ⸨prog| jmp *sym
+              jmp sym ⸩
+
+/--
+info: ⸨prog|
   movq 8(%rip), %rax⸩ : List _root_.Directive
 -/
 #guard_msgs (whitespace := lax) in
