@@ -91,6 +91,17 @@ info: ⸨prog|
 #guard_msgs (whitespace := lax) in
 #check ⸨prog| pop (%rax) ⸩
 
+-- Test: `leave` and `leaveq` release a stack frame at 64 bits
+/--
+info: ⸨prog|
+  leave
+  leave⸩ : List _root_.Directive
+-/
+#guard_msgs (whitespace := lax) in
+#check ⸨prog| leave; leaveq ⸩
+
+#guard ⸨instr| leave ⸩ = Instr.regular .W64 .W64 .leave
+
 -- Test: Memory operand with displacement
 /--
 info: ⸨prog|
