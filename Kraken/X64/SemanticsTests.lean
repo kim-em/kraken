@@ -101,6 +101,20 @@ private def busy : MachineData :=
   | .halt => true
   | _ => false
 
+/-! `cmpxchg16b` faults on a misaligned operand, and writes its operand even when the comparison
+fails (`s` holds zeros, `busy` has `rax = 7`). -/
+
+private def cmpxchg16b (addr : Int64) (s : MachineData) : Effects :=
+  letI : Labels := ⟨fun _ => none⟩
+  letI : AddressSize := ⟨.W64⟩
+  Operation.interp (w := .W64) (.cmpxchg16b ⟨none, none, .int64 addr⟩) ⟨0, 1⟩ s
+    (fun s => .done ⟨s, 1⟩) (fun _ _ => .unimplemented "jump")
+
+#guard match cmpxchg16b 0x1008 s with
+  | .gp_unaligned addr bytes => addr == 0x1008 && bytes == 16
+  | _ => false
+#guard accessChecks (cmpxchg16b 0x1010 busy) == some ([(0x1010, 0x1020)], [(0x1010, 0x1020)])
+
 /-! `interp!` and `jcc` resolve labels through the `Labels` instance. -/
 
 @[instance_reducible] private def known : Labels := ⟨fun l => if l == "known" then some 16 else none⟩

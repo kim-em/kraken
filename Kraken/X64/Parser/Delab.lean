@@ -635,6 +635,13 @@ private def delabRmRegOp (stem : String) (aw : Width) : X64DelabM (TSyntax `x64_
   let src ← withNaryArg 2 (delabRegOrMemOperand aw)
   `(x64_instr| $op:x64_rm_reg_op $src:x64_operand, $dst:x64_reg)
 
+/-- Delaborate an exchanging `Operation` constructor taking `(dst : RegOrMem, src : Reg)`. -/
+private def delabRegRmOp (stem : String) (aw : Width) : X64DelabM (TSyntax `x64_instr) := do
+  let op := mkSuffixed `x64_reg_rm_op stem ""
+  let dst ← withNaryArg 1 (delabRegOrMemOperand aw)
+  let src ← withNaryArg 2 delabReg
+  `(x64_instr| $op:x64_reg_rm_op $src:x64_reg, $dst:x64_operand)
+
 /-- Delaborate a BMI2 flagless shift `Operation` constructor (`shlx`, `shrx`, `sarx`). -/
 private def delabBmi2ShiftOp (stem : String) (aw : Width) : X64DelabM (TSyntax `x64_instr) := do
   let op := mkSuffixed `x64_bmi2_shift_op stem ""
@@ -752,6 +759,12 @@ private def delabOperation (aw : Width) (w? : Option Width) : X64DelabM (TSyntax
     let src : TSyntax `x64_reg_or_mem ← `(x64_reg_or_mem| $src:x64_reg)
     let src : TSyntax `x64_operand ← `(x64_operand| $src:x64_reg_or_mem)
     `(x64_instr| $op:x64_xchg_op $src:x64_operand, $dst:x64_operand)
+  | Operation.xadd _ _ _ => delabRegRmOp "xadd" aw
+  | Operation.cmpxchg _ _ _ => delabRegRmOp "cmpxchg" aw
+  | Operation.cmpxchg16b _ _ =>
+    unless w? == some .W64 do failure
+    let dst ← withNaryArg 1 (delabMem aw)
+    `(x64_instr| cmpxchg16b $dst:x64_mem)
   | Operation.rorx _ _ _ _ =>
     let op := mkSuffixed `x64_rorx_op "rorx" ""
     let dst ← withNaryArg 1 delabReg
