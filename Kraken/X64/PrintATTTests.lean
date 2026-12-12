@@ -113,7 +113,7 @@ def corpus : List String := [
   "movq %fs:0, %rax", "movq %fs:0x28, %rax", "movl %fs:sym, %eax", "addq %fs:0, %rax",
   "movq %rax, %gs:8(%rbx,%rcx,4)", "movb $1, %fs:(%eax)", "leaq %fs:8(%rax), %rcx",
   "pushq %fs:(,%rax,8)", "call %gs:8", "call *%fs:8(%rax)", "jmp *%fs:0",
-  "movups %fs:16(%rax), %xmm0", "prefetcht0 %gs:(%rax)",
+  "movups %fs:16(%rax), %xmm0", "cmpxchg16b %fs:16", "lock cmpxchg16b %gs:(%rax)", "prefetcht0 %gs:(%rax)",
   -- a jump table: clang -O2 output for a three-case switch
   jumpTable
 ]
