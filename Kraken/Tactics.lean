@@ -436,7 +436,9 @@ partial def evalSymKStep : Grind.GrindTactic :=
     let goalT ← goal.withContext do instantiateMVars (← goal.mvarId.getType)
     let_expr gimmickId goalT' := goalT | return none
     let_expr Eventually _ trans post state := goalT' | return none
-    unless trans.isAppOfArity `step1 1 do return none
+    -- Each architecture's `step1` has a `step_at` lemma in the same namespace.
+    let .const (.str ns "step1") _ := trans.getAppFn | return none
+    unless trans.getAppNumArgs == 1 do return none
     -- A linked executable `Executable.withResolver exe R` (x64 only) steps like `exe` under `R`.
     let (exe, resolver?) :=
       let exe := trans.getArg! 0
@@ -461,8 +463,8 @@ partial def evalSymKStep : Grind.GrindTactic :=
       let hdProof ← mkExpectedTypeHint (← mkEqRefl someD) hdType
       let args := #[some p, none, some (mkNatLit k), some d, some hdProof, some post, some s]
       let stepFn ← match resolver? with
-        | none => mkAppOptM `step_at args
-        | some r => mkAppOptM `step_at_withResolver (#[some r] ++ args)
+        | none => mkAppOptM (.str ns "step_at") args
+        | some r => mkAppOptM (.str ns "step_at_withResolver") (#[some r] ++ args)
       let .forallE _ hType _ _ ← inferType stepFn | throwError "kstep: unexpected step_at type"
       let hType' ← Grind.liftSymM <| Sym.preprocessExpr hType
       let mvarNew ← mkFreshExprMVar hType'
