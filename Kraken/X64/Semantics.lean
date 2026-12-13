@@ -956,7 +956,7 @@ def MachineData.movScalar [Labels] [SymbolResolver] [AddressSize] (s : MachineDa
   | .mem a, .mem b => (RegOrMem.mem b : RegOrMem n).interp s p (fun v s => s.set (.mem a) v p next)
 
 /-- The low `n` bits of an xmm register, or `n` bits of memory: the source of a scalar operation. -/
-def AvxRegOrMem.interpScalar [Labels] [AddressSize] (src : AvxRegOrMem .W128) (n : Width)
+def AvxRegOrMem.interpScalar [Labels] [SymbolResolver] [AddressSize] (src : AvxRegOrMem .W128) (n : Width)
     (s : MachineData) (p : Std.Rco Int64) (ret : n.type → MachineData → Effects) : Effects :=
   match src with
   | .avx r => ret ((s.zmms.get r).take n.bits) s
@@ -964,7 +964,7 @@ def AvxRegOrMem.interpScalar [Labels] [AddressSize] (src : AvxRegOrMem .W128) (n
 
 /-- A legacy SSE scalar operation: the low `m` bits of `dst` become `op` of themselves and of the
 `n`-bit source; every other bit of `dst` is kept. -/
-def MachineData.sseScalar [Labels] [AddressSize] (s : MachineData) (n m : Width) (dst : AvxReg .W128)
+def MachineData.sseScalar [Labels] [SymbolResolver] [AddressSize] (s : MachineData) (n m : Width) (dst : AvxReg .W128)
     (src : AvxRegOrMem .W128) (op : m.type → n.type → m.type) (p : Std.Rco Int64)
     (next : MachineData → Effects) : Effects :=
   src.interpScalar n s p (fun b s =>

@@ -1593,11 +1593,11 @@ info: ⸨prog|
 -- `cvtsi2ss`/`cvtsi2sd` comes from the register or the suffix.
 #guard ⸨instr| addsd %xmm2, %xmm1 ⸩ = Instr.avx .W64 .W128 (.addsd (.xmm .mm1) (.avx (.xmm .mm2)))
 #guard ⸨instr| sqrtss (%rsp), %xmm0 ⸩ =
-  Instr.avx .W64 .W128 (.sqrtss (.xmm .mm0) (.mem ⟨some (.reg .rsp), none, .int64 0⟩))
+  Instr.avx .W64 .W128 (.sqrtss (.xmm .mm0) (.mem ⟨some (.reg .rsp), none, .int64 0, none⟩))
 #guard ⸨instr| ucomisd %xmm1, %xmm0 ⸩ = Instr.avx .W64 .W128 (.ucomisd (.xmm .mm0) (.avx (.xmm .mm1)))
 #guard ⸨instr| cvtsi2sd %eax, %xmm0 ⸩ = Instr.avx .W64 .W128 (.cvtsi2sd .W32 (.xmm .mm0) (.reg .eax))
 #guard ⸨instr| cvtsi2ssq (%rsp), %xmm0 ⸩ =
-  Instr.avx .W64 .W128 (.cvtsi2ss .W64 (.xmm .mm0) (.mem ⟨some (.reg .rsp), none, .int64 0⟩))
+  Instr.avx .W64 .W128 (.cvtsi2ss .W64 (.xmm .mm0) (.mem ⟨some (.reg .rsp), none, .int64 0, none⟩))
 #guard ⸨instr| cvttsd2si %xmm0, %eax ⸩ = Instr.avx .W64 .W128 (.cvttsd2si .W32 .eax (.avx (.xmm .mm0)))
 #guard ⸨instr| cvttss2siq %xmm0, %rax ⸩ = Instr.avx .W64 .W128 (.cvttss2si .W64 .rax (.avx (.xmm .mm0)))
 
