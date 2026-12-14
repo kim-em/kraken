@@ -371,6 +371,26 @@ instance : ToString PrefetchOp where
     | .pstl2keep => "pstl2keep" | .pstl2strm => "pstl2strm"
     | .pstl3keep => "pstl3keep" | .pstl3strm => "pstl3strm"
 
+/-- Pointer authentication key for instruction addresses (`APIAKey_EL1` or `APIBKey_EL1`). -/
+inductive PACKey | A | B
+  deriving Repr, BEq, DecidableEq, Hashable, Lean.ToExpr
+
+/-- Branch types a `bti` landing pad accepts: calls (`c`), jumps (`j`), or both (`jc`). -/
+inductive BTITargets | C | J | JC
+  deriving Repr, BEq, DecidableEq, Hashable, Lean.ToExpr
+
+instance : ToString BTITargets where
+  toString | .C => "c" | .J => "j" | .JC => "jc"
+
+/-- System registers readable by `mrs`. -/
+inductive SysReg
+  /-- EL0 read/write software thread ID register (the thread pointer on Linux). -/
+  | TPIDR_EL0
+  deriving Repr, BEq, DecidableEq, Hashable, Lean.ToExpr
+
+instance : ToString SysReg where
+  toString | .TPIDR_EL0 => "tpidr_el0"
+
 inductive Operation : RegWidth → Type
   -- Loads and Stores.
   | LDR {w} (dst : RegOrZr w) (src : AddrOrLit) : Operation w
@@ -485,6 +505,8 @@ inductive Operation : RegWidth → Type
   | BLR (target : RegOrZr .W64) : Operation .W64
   | BR (target : RegOrZr .W64) : Operation .W64
   | RET (target : RegOrZr .W64) : Operation .W64
+  -- Return to `x30` authenticated with `sp` as modifier (`retaa`, `retab`; FEAT_PAuth).
+  | RETA (key : PACKey) : Operation .W64
   | CBZ {w} (reg : RegOrZr w) (target : ConstExpr) : Operation w
   | CBNZ {w} (reg : RegOrZr w) (target : ConstExpr) : Operation w
   | TBZ {w} (reg : RegOrZr w) (bit : Nat) (target : ConstExpr) : Operation w
@@ -493,6 +515,19 @@ inductive Operation : RegWidth → Type
   -- Misc.
   | NOP {w} : Operation w
   | PRFM (prfop : PrefetchOp) (addr : AddrExpr) : Operation .W64
+  --
+  -- Hints: branch target identification and pointer authentication of `x30` with `sp` as modifier
+  -- (`paciasp`/`pacibsp` sign, `autiasp`/`autibsp` authenticate).
+  | BTI (targets : BTITargets) : Operation .W64
+  | PACISP (key : PACKey) : Operation .W64
+  | AUTISP (key : PACKey) : Operation .W64
+  --
+  -- System register access.
+  | MRS (dst : RegOrZr .W64) (sysreg : SysReg) : Operation .W64
+  --
+  -- Exception generation (`imm` is the 16-bit immediate, in [0, 65535]).
+  | BRK (imm : Nat) : Operation .W64
+  | UDF (imm : Nat) : Operation .W64
   deriving Repr, DecidableEq, Hashable, Lean.ToExpr
 
 structure Instr where

@@ -6,9 +6,9 @@ public import Kraken.AArch64.Stack
 # Procedures under the AArch64 calling convention (AAPCS64)
 
 TODO: SIMD/FP registers (the bottom 64 bits of `v8`–`v15`, i.e. `d8`–`d15`, are callee-saved,
-along with `FPCR` control bits), pointer authentication (PAC) / BTI, stack arguments beyond
-`x0`–`x7`, and platform-specific `x18` handling (reserved on platforms such as Windows, Darwin,
-and Android; otherwise caller-saved per AAPCS64 §6.1.1).
+along with `FPCR` control bits), pointer authentication (PAC) / BTI, and platform-specific `x18`
+handling (reserved on platforms such as Windows, Darwin, and Android; otherwise caller-saved per
+AAPCS64 §6.1.1).
 
 Reference: Procedure Call Standard for the Arm 64-bit Architecture (AAPCS64, 2026Q3),
 https://github.com/ARM-software/abi-aa/blob/2026Q3/aapcs64/aapcs64.rst
@@ -42,6 +42,18 @@ abbrev Ret (d : Nat) (R : Mem 64 → Prop) (_ra : Int64) (t s : MachineData) : P
   s.regs.SP.toBitVec = t.regs.SP.toBitVec
   ∧ SavedRegs t s
   ∧ (s.dmem =⋆ Reserve d t.regs.SP.toBitVec ⋆ R)
+
+/-- `Call` for a procedure whose caller passes the stack arguments `args` (in their memory layout,
+each padded to a multiple of 8 bytes): they start at the entry `sp`, where the next stacked argument
+address (NSAA) starts (AAPCS64, *Parameter passing rules*, stage A). -/
+abbrev CallArgs (d : Nat) (args : List UInt8) (R : Mem 64 → Prop) (ra : Int64) (t : MachineData) : Prop :=
+  Call d (Eq (args.At t.regs.SP.toBitVec) ⋆ R) ra t
+
+/-- `Ret` for `CallArgs`: the stack argument area comes back owned, as the callee need not preserve
+it. -/
+abbrev RetArgs (d : Nat) (args : List UInt8) (R : Mem 64 → Prop) (ra : Int64) (t s : MachineData) :
+    Prop :=
+  Ret d (Owned args.length t.regs.SP.toBitVec ⋆ R) ra t s
 
 /-- Convenience definition for the first integer argument. The rest are `x1`–`x7`. -/
 abbrev ArgU64 (t : MachineData) (n : BitVec 64) : Prop := t.regs.X0.toBitVec = n

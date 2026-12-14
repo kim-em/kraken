@@ -195,12 +195,22 @@ def operation {w} (op : Operation w) : String :=
   | .BLR t => s!"blr {regOrZr t}"
   | .BR t => s!"br {regOrZr t}"
   | .RET t => if t == .X30 then "ret" else s!"ret {regOrZr t}"
+  | .RETA .A => "retaa"
+  | .RETA .B => "retab"
   | .CBZ r t => two "cbz" (regOrZr r) (const t)
   | .CBNZ r t => two "cbnz" (regOrZr r) (const t)
   | .TBZ r b t => three "tbz" (regOrZr r) s!"#{b}" (const t)
   | .TBNZ r b t => three "tbnz" (regOrZr r) s!"#{b}" (const t)
   | .NOP => "nop"
   | .PRFM op a => two "prfm" (toString op) (addr a)
+  | .BTI t => s!"bti {t}"
+  | .PACISP .A => "paciasp"
+  | .PACISP .B => "pacibsp"
+  | .AUTISP .A => "autiasp"
+  | .AUTISP .B => "autibsp"
+  | .MRS d r => two "mrs" (regOrZr d) (toString r)
+  | .BRK imm => s!"brk #{imm}"
+  | .UDF imm => s!"udf #{imm}"
 
 def instr (i : Instr) : String := operation i.operation
 

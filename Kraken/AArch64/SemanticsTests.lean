@@ -78,3 +78,109 @@ private def runPrfm (ops : List (Operation .W64)) (data : MachineData) : Option 
       off := .reg { reg := ⟨.W64, .X0⟩, ext := { type := .UXTX, amount := .E3 } }
     }
   ] init == some init
+
+/-! `brk` raises a Breakpoint Instruction exception carrying its immediate, and `udf` an Undefined
+Instruction exception. -/
+
+#guard match (letI : Labels := ⟨fun _ => none⟩
+    Operation.interp (w := .W64) (.BRK 0x3e8) ⟨0, 4⟩ {} (fun st => .done ⟨st, 4⟩) (fun a st => .done ⟨st, a⟩)) with
+  | .breakpoint imm => imm == 0x3e8#16
+  | _ => false
+
+#guard match (letI : Labels := ⟨fun _ => none⟩
+    Operation.interp (w := .W64) (.UDF 0) ⟨0, 4⟩ {} (fun st => .done ⟨st, 4⟩) (fun a st => .done ⟨st, a⟩)) with
+  | .invalid_opcode => true
+  | _ => false
+
+/-! `mrs` reads `TPIDR_EL0` into a 64-bit register, and discards it when the destination is `xzr`. -/
+
+#guard match (letI : Labels := ⟨fun _ => none⟩
+    Operation.interp (w := .W64) (.MRS .X3 .TPIDR_EL0) ⟨0, 4⟩ { tpidrEL0 := 0xfedcba9876543210 }
+      (fun st => .done ⟨st, 4⟩) (fun a st => .done ⟨st, a⟩)) with
+  | .done st => st.data.regs.X3 == 0xfedcba9876543210
+  | _ => false
+
+#guard match (letI : Labels := ⟨fun _ => none⟩
+    Operation.interp (w := .W64) (.MRS .XZR .TPIDR_EL0) ⟨0, 4⟩ { tpidrEL0 := 7 }
+      (fun st => .done ⟨st, 4⟩) (fun a st => .done ⟨st, a⟩)) with
+  | .done st => st.data == { tpidrEL0 := 7 }
+  | _ => false
+
+/-! With FEAT_PAuth, `paciasp` then `autiasp` (or the key B pair) with the same `sp` give back a
+`x30` whose PAC field and bit 55 are clear. -/
+
+example [Labels] (s : MachineData) (pa : PAuth) (key : PACKey) (p : Std.Rco Int64)
+    (hpa : s.pauth = some pa) (h55 : pa.fieldMask.getLsbD 55 = false)
+    (hx30 : s.regs.X30.toBitVec &&& (pa.fieldMask ||| 1#64 <<< 55) = 0)
+    (next : MachineData → Effects) (jmp : Int64 → MachineData → Effects) :
+    Operation.interp (.PACISP key) p s (fun s' => Operation.interp (.AUTISP key) p s' next jmp) jmp =
+      next s := by
+  have hsign : pa.sign key s.regs.X30.toBitVec s.regs.SP.toBitVec =
+      some (s.regs.X30.toBitVec |||
+        (computePAC s.regs.X30.toBitVec s.regs.SP.toBitVec (pa.key key) &&& pa.fieldMask)) := by
+    simp only [PAuth.sign, hx30, beq_self_eq_true, ite_true]
+  have hauth := PAuth.auth_sign pa key hsign h55
+  simp only [Operation.interp, hpa, Reg64s.getRegOrZr, Reg64s.getRegOrSp, RegOrZr.base, RegOrSp.base,
+    Reg64s.getRegOrZr64, Reg64s.getRegOrSp64, Reg64s.getXReg, BitVec.take, BitVec.extractLsb'_eq_self,
+    hsign, MachineData.setRegOrZr, Reg64s.setRegOrZr, Reg64s.setRegOrZr64, Reg64s.setXReg,
+    UInt64.toBitVec_ofBitVec, hauth, UInt64.ofBitVec_toBitVec]
+  cases s
+  subst hpa
+  rfl
+
+/-! Without FEAT_PAuth, the hints are `nop`s. -/
+
+#guard [Operation.BTI .C, .BTI .J, .BTI .JC, .PACISP .A, .PACISP .B, .AUTISP .A, .AUTISP .B].all fun op =>
+  let s : MachineData := { regs := { X30 := 0xdeadbeef00000000, SP := 0x1000 } }
+  match (letI : Labels := ⟨fun _ => none⟩
+      Operation.interp (w := .W64) op ⟨0, 4⟩ s (fun st => .done ⟨st, 4⟩) (fun a st => .done ⟨st, a⟩)) with
+  | .done st => st.data == s && st.pc == 4
+  | _ => false
+
+/-! A failed authentication faults. -/
+
+#guard
+  let pa : PAuth := ⟨0, 0, 0x007f000000000000⟩
+  let s : MachineData := { regs := { X30 := 0x0001000000001234, SP := 0x1000 }, pauth := some pa }
+  match (letI : Labels := ⟨fun _ => none⟩
+      Operation.interp (w := .W64) (.AUTISP .A) ⟨0, 4⟩ s (fun st => .done ⟨st, 4⟩) (fun a st => .done ⟨st, a⟩)) with
+  | .pac_fail => true
+  | _ => false
+
+/-! With FEAT_PAuth, `paciasp` then `retaa` (or `pacibsp` then `retab`) with the same `sp` returns to
+`x30`, which keeps its signed value. -/
+
+example [Labels] (s : MachineData) (pa : PAuth) (key : PACKey) (p : Std.Rco Int64)
+    (hpa : s.pauth = some pa) (h55 : pa.fieldMask.getLsbD 55 = false)
+    (hx30 : s.regs.X30.toBitVec &&& (pa.fieldMask ||| 1#64 <<< 55) = 0)
+    (next : MachineData → Effects) (jmp : Int64 → MachineData → Effects) :
+    Operation.interp (.PACISP key) p s (fun s' => Operation.interp (.RETA key) p s' next jmp) jmp =
+      jmp (Int64.ofInt s.regs.X30.toBitVec.signed)
+        { s with regs := s.regs.setXReg .X30 (s.regs.X30.toBitVec |||
+          (computePAC s.regs.X30.toBitVec s.regs.SP.toBitVec (pa.key key) &&& pa.fieldMask)) } := by
+  have hsign : pa.sign key s.regs.X30.toBitVec s.regs.SP.toBitVec =
+      some (s.regs.X30.toBitVec |||
+        (computePAC s.regs.X30.toBitVec s.regs.SP.toBitVec (pa.key key) &&& pa.fieldMask)) := by
+    simp only [PAuth.sign, hx30, beq_self_eq_true, ite_true]
+  have hauth := PAuth.auth_sign pa key hsign h55
+  simp only [Operation.interp, hpa, Reg64s.getRegOrZr, Reg64s.getRegOrSp, RegOrZr.base, RegOrSp.base,
+    Reg64s.getRegOrZr64, Reg64s.getRegOrSp64, Reg64s.getXReg, BitVec.take, BitVec.extractLsb'_eq_self,
+    hsign, MachineData.setRegOrZr, Reg64s.setRegOrZr, Reg64s.setRegOrZr64, Reg64s.setXReg,
+    UInt64.toBitVec_ofBitVec, hauth]
+
+/-! Without FEAT_PAuth, `retaa` and `retab` are undefined; a failed authentication faults. -/
+
+#guard [PACKey.A, .B].all fun key =>
+  match (letI : Labels := ⟨fun _ => none⟩
+      Operation.interp (w := .W64) (.RETA key) ⟨0, 4⟩ { regs := { X30 := 0x1234 } }
+        (fun st => .done ⟨st, 4⟩) (fun a st => .done ⟨st, a⟩)) with
+  | .invalid_opcode => true
+  | _ => false
+
+#guard
+  let pa : PAuth := ⟨0, 0, 0x007f000000000000⟩
+  let s : MachineData := { regs := { X30 := 0x0001000000001234, SP := 0x1000 }, pauth := some pa }
+  match (letI : Labels := ⟨fun _ => none⟩
+      Operation.interp (w := .W64) (.RETA .B) ⟨0, 4⟩ s (fun st => .done ⟨st, 4⟩) (fun a st => .done ⟨st, a⟩)) with
+  | .pac_fail => true
+  | _ => false
