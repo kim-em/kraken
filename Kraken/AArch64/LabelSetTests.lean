@@ -44,4 +44,10 @@ example [layout : WellFormedLayout (otherProgram ++ jumpProgram)] (s : MachineDa
   exact .done _ rfl
 
 example : Program.usedLabels ⸨prog| prfm plil1keep, [x0, :lo12:sym] ⸩ = ["sym"] := rfl
+-- A symbol with a modifier is resolved by the `SymbolResolver`, not the program layout, so it is not used.
+example : Program.usedLabels ⸨prog|
+    adrp x0, :tlsdesc:tv
+    add x0, x0, :tlsdesc_lo12:tv
+    .tlsdesccall tv
+    blr x1 ⸩ = [] := rfl
 example : Program.usedLabels ⸨prog| prfm pldl1keep, [sp, #64] ⸩ = [] := rfl

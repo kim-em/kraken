@@ -57,8 +57,8 @@ syntax "#"? aarch64_int : aarch64_imm
 /-- Antiquotation of an integer immediate (`Nat` or `Int64`, as the operand requires). -/
 syntax "#" "❰" term "❱" : aarch64_imm
 
-/-- AArch64 constant expression: integer immediate, relocation modifier applied to a label
-    (`:lo12:sym`, `#:pg_hi21:sym`), or symbol. -/
+/-- AArch64 constant expression: integer immediate, relocation operator applied to a label
+    (`:lo12:sym`, `#:pg_hi21:sym`, `:got:sym`, `:tprel_lo12_nc:sym`, ...), or symbol. -/
 declare_syntax_cat aarch64_const
 syntax aarch64_imm : aarch64_const
 syntax "#"? ":" aarch64_ident ":" aarch64_label : aarch64_const
@@ -485,6 +485,9 @@ syntax withPosition(aarch64_movw_op ppSpace lineEq aarch64_reg ", " lineEq aarch
 syntax withPosition(aarch64_adr_op ppSpace lineEq aarch64_reg ", " lineEq aarch64_const) : aarch64_instr
 syntax withPosition(aarch64_b_op ppSpace lineEq aarch64_const) : aarch64_instr
 syntax withPosition(aarch64_br_op ppSpace lineEq aarch64_reg) : aarch64_instr
+/-- Call to the TLS descriptor function for a symbol: `blr` on the line after `.tlsdesccall sym`. -/
+syntax withPosition(".tlsdesccall" ppSpace lineEq aarch64_label)
+  ppDedent(ppLine) withPosition(&"blr" ppSpace lineEq aarch64_reg) : aarch64_instr
 syntax withPosition(&"ret" (ppSpace lineEq aarch64_reg)?) : aarch64_instr
 /-- Return to `x30` authenticated with key A, `sp` as modifier. -/
 syntax &"retaa" : aarch64_instr

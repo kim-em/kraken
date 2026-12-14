@@ -14,6 +14,16 @@ If an instruction leaves flags undefined, exclude them using a preamble comment:
 add x1, x1, #10
 ```
 
+### Symbols Resolved by the Linker
+
+Kraken runs the test under a fake layout, so values that the linker supplies for a relocation
+operator (`ConstExpr.sym`) are given in the test, one per preamble comment, and the test checks
+them against the linked binary:
+```assembly
+# Resolved: tprel tv = 4672
+add x0, x1, :tprel_hi12:tv, lsl #12
+```
+
 ## Running Tests
 
 Ensure you have an AArch64 cross-assembler/linker (`gcc-aarch64-linux-gnu` or `clang` + `lld`), `qemu-user` (`qemu-aarch64`), and the runner built (`lake build krakenrunner_aarch64`).

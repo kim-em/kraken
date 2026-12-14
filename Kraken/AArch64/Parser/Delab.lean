@@ -112,6 +112,33 @@ private def evalImmShift? (e : Expr) : Option ImmShift :=
   | ImmShift.S12 => some .S12
   | _            => none
 
+private def evalSymModifier? (e : Expr) : Option SymModifier :=
+  match_expr e with
+  | SymModifier.got => some .got | SymModifier.gottprel => some .gottprel
+  | SymModifier.tlsdesc => some .tlsdesc | SymModifier.tprel => some .tprel
+  | _ => none
+
+/-- The relocation operator (`pg_hi21`, `got_lo12`, ...) that spells the `ConstExpr` `e`, if any: a
+    `pg_hi21`, `lo12` or `hi12` of a label or of a `ConstExpr.sym` (see `Print.symOperator`). -/
+private def relocOperator? (e : Expr) : Option String := do
+  let #[inner] := e.getAppArgs | none
+  let .const outer _ := e.getAppFn | none
+  if inner.isAppOfArity ``ConstExpr.label 1 then
+    if outer == ``ConstExpr.pg_hi21 then return "pg_hi21"
+    if outer == ``ConstExpr.lo12 then return "lo12"
+    none
+  let_expr ConstExpr.sym mExpr _ := inner | none
+  match outer, ← evalSymModifier? mExpr with
+  | ``ConstExpr.pg_hi21, .got => some "got"
+  | ``ConstExpr.lo12, .got => some "got_lo12"
+  | ``ConstExpr.pg_hi21, .gottprel => some "gottprel"
+  | ``ConstExpr.lo12, .gottprel => some "gottprel_lo12"
+  | ``ConstExpr.pg_hi21, .tlsdesc => some "tlsdesc"
+  | ``ConstExpr.lo12, .tlsdesc => some "tlsdesc_lo12"
+  | ``ConstExpr.hi12, .tprel => some "tprel_hi12"
+  | ``ConstExpr.lo12, .tprel => some "tprel_lo12_nc"
+  | _, _ => none
+
 private def evalMovShift? (e : Expr) : Option Nat :=
   match_expr e with
   | MovShift.LSL0 _  => some 0
@@ -224,17 +251,11 @@ def delabConstExpr : DelabM (TSyntax `aarch64_const) := do
         catch _ =>
           let t ← withAppArg delab
           `(aarch64_const| ❰ $t ❱)
-      | ConstExpr.pg_hi21 inner =>
-        unless inner.isAppOfArity ``ConstExpr.label 1 do failure
-        let modId := mkIdentStx "pg_hi21"
+      | _ =>
+        let some op := relocOperator? (← getExpr) | failure
+        let modId := mkIdentStx op
         let lbl ← withAppArg (withAppArg delabLabel)
         `(aarch64_const| : $modId:aarch64_ident : $lbl:aarch64_label)
-      | ConstExpr.lo12 inner =>
-        unless inner.isAppOfArity ``ConstExpr.label 1 do failure
-        let modId := mkIdentStx "lo12"
-        let lbl ← withAppArg (withAppArg delabLabel)
-        `(aarch64_const| : $modId:aarch64_ident : $lbl:aarch64_label)
-      | _ => failure
     annotateStx stx
   catch _ =>
     let t ← delab
@@ -404,8 +425,9 @@ def delabExtOrImm : DelabM (TSyntax `aarch64_src) := do
           let c ← withAppArg (withNaryArg 0 delabConstExpr)
           `(aarch64_src| $c:aarch64_const)
         | some .S12 =>
-          let imm ← withAppArg (withNaryArg 0 delabImmConst)
-          let c ← `(aarch64_const| $imm:aarch64_imm)
+          let c ← withAppArg (withNaryArg 0 do
+            if relocOperator? (← getExpr) == some "tprel_hi12" then delabConstExpr
+            else `(aarch64_const| $(← delabImmConst):aarch64_imm))
           let mod ← mkModifier "" "" "lsl" (← mkImmInt 12)
           `(aarch64_src| $c:aarch64_const, $mod:aarch64_modifier)
         | none => failure
@@ -869,6 +891,10 @@ private def delabCondBranchOp (w? : Option RegWidth) : DelabM (TSyntax `aarch64_
   | Operation.BLR _ =>
     let rn ← withNaryArg 0 delabRegOrZr
     `(aarch64_instr| blr $rn:aarch64_reg)
+  | Operation.BLR_tlsdesc _ _ =>
+    let sym ← withNaryArg 0 delabLabel
+    let rn ← withNaryArg 1 delabRegOrZr
+    `(aarch64_instr| .tlsdesccall $sym:aarch64_label blr $rn:aarch64_reg)
   | Operation.RET rnExpr =>
     if evalRegOrZr? rnExpr == some (.W64, .reg .X30) then
       `(aarch64_instr| ret)
@@ -1114,12 +1140,11 @@ private def isConcreteConstExpr (e : Expr) : Bool :=
   match_expr e with
   | ConstExpr.int64 i => (evalInt64? i).isSome
   | ConstExpr.label lbl => if let .lit (.strVal s) := lbl then isAsmIdent s && !isRegName s else false
-  | ConstExpr.pg_hi21 inner => inner.isAppOfArity ``ConstExpr.label 1
-  | ConstExpr.lo12 inner => inner.isAppOfArity ``ConstExpr.label 1
-  | _ => false
+  | _ => (relocOperator? e).isSome
 
 /-- `⸨const| ... ⸩` for a `ConstExpr` written in `aarch64_const`. -/
-@[app_delab ConstExpr.int64, app_delab ConstExpr.label, app_delab ConstExpr.pg_hi21, app_delab ConstExpr.lo12]
+@[app_delab ConstExpr.int64, app_delab ConstExpr.label, app_delab ConstExpr.pg_hi21, app_delab ConstExpr.lo12,
+  app_delab ConstExpr.hi12]
 def delabConstExprEmbedding : Delab := do
   if ← getPPOption getPPExplicit then failure
   unless isConcreteConstExpr (← getExpr) do failure

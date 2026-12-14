@@ -699,12 +699,24 @@ def elabLabel (stx : TSyntax `aarch64_label) : TermElabM Expr := withRef stx do
   | `(aarch64_label| $id:aarch64_ident) => return toExpr (← getAsmIdent id)
   | _                                   => throwError "expected label"
 
-/-- The `ConstExpr` constructor of a relocation modifier (`pg_hi21`, `lo12`). -/
-def elabRelocation (stx : TSyntax `aarch64_ident) : TermElabM Expr := withRef stx do
+/-- The `ConstExpr` of a relocation operator applied to the label `lbl` (an `Expr` of type `Label`):
+    `:pg_hi21:` and `:lo12:` of the label, or the page (`pg_hi21`), low 12 bits (`lo12`) or bits
+    [23:12] (`hi12`) of a `SymModifier` value of the symbol. -/
+def elabRelocation (stx : TSyntax `aarch64_ident) (lbl : Expr) : TermElabM Expr := withRef stx do
+  let label := mkApp (mkConst ``ConstExpr.label) lbl
+  let sym (m : SymModifier) := mkApp2 (mkConst ``ConstExpr.sym) (toExpr m) lbl
   match (← getAsmIdent stx).toLower with
-  | "pg_hi21" => pure (mkConst ``ConstExpr.pg_hi21)
-  | "lo12"    => pure (mkConst ``ConstExpr.lo12)
-  | name      => throwError "unknown relocation modifier: {name}"
+  | "pg_hi21"        => pure (mkApp (mkConst ``ConstExpr.pg_hi21) label)
+  | "lo12"           => pure (mkApp (mkConst ``ConstExpr.lo12) label)
+  | "got"            => pure (mkApp (mkConst ``ConstExpr.pg_hi21) (sym .got))
+  | "got_lo12"       => pure (mkApp (mkConst ``ConstExpr.lo12) (sym .got))
+  | "gottprel"       => pure (mkApp (mkConst ``ConstExpr.pg_hi21) (sym .gottprel))
+  | "gottprel_lo12"  => pure (mkApp (mkConst ``ConstExpr.lo12) (sym .gottprel))
+  | "tlsdesc"        => pure (mkApp (mkConst ``ConstExpr.pg_hi21) (sym .tlsdesc))
+  | "tlsdesc_lo12"   => pure (mkApp (mkConst ``ConstExpr.lo12) (sym .tlsdesc))
+  | "tprel_hi12"     => pure (mkApp (mkConst ``ConstExpr.hi12) (sym .tprel))
+  | "tprel_lo12_nc"  => pure (mkApp (mkConst ``ConstExpr.lo12) (sym .tprel))
+  | name             => throwError "unknown relocation modifier: {name}"
 
 /-- Elaborate an `aarch64_const` into an `Expr` of type `ConstExpr`, validating integer immediates with
     `check` (symbols, relocations and antiquoted constants `❰t❱` are left to the assembler). An immediate,
@@ -717,7 +729,7 @@ def elabConst (stx : TSyntax `aarch64_const) (check : Int64 → Except String Un
   | `(aarch64_const| $i:aarch64_imm) =>
     elabImmConst i check
   | `(aarch64_const| $[#]? : $modifier:aarch64_ident : $sym:aarch64_label) =>
-    return mkApp (← elabRelocation modifier) (mkApp (mkConst ``ConstExpr.label) (← elabLabel sym))
+    elabRelocation modifier (← elabLabel sym)
   | `(aarch64_const| $id:aarch64_ident) =>
     return toExpr (ConstExpr.label (← getAsmIdent id))
   | _ => throwError "invalid constant expression"
@@ -865,12 +877,19 @@ def evalArithSrc (stx : TSyntax `aarch64_src) (sp : Bool) : TermElabM ArithSrc :
 /-- Elaborate the immediate source (`#imm{, lsl #0|12}`) of an add/subtract into an `Expr` of type
     `ExtOrImmReg`. -/
 def elabArithImm (c : TSyntax `aarch64_const) (shift? : Option Modifier) : TermElabM Expr := do
-  unless shift?.isNone || c matches `(aarch64_const| $_:aarch64_imm) do
+  -- `:tprel_hi12:` is bits [23:12] of the offset, so it is always shifted (as GNU as encodes it).
+  let hi12 ← match c with
+    | `(aarch64_const| $[#]? : $m:aarch64_ident : $_:aarch64_label) =>
+      pure ((← getAsmIdent m).toLower == "tprel_hi12")
+    | _ => pure false
+  unless hi12 || shift?.isNone || c matches `(aarch64_const| $_:aarch64_imm) do
     throwErrorAt c "relocation modifiers and labels cannot be shifted with lsl in immediate operands"
   let imm ← elabConst c checkArithmeticImmediate
   let shift ← match shift? with
     | some m => evalImmShift m
     | none   => pure .S0
+  if hi12 && shift matches .S0 then
+    throwErrorAt c ":tprel_hi12: must be shifted with lsl #12"
   return mkApp (mkConst ``ExtOrImmReg.imm) (mkApp2 (mkConst ``ImmExpr.mk) imm (toExpr shift))
 
 /-- Elaborate the extended-register source (`Rm{, extend #amount}`) of an add/subtract into an `Expr` of
@@ -1003,6 +1022,11 @@ def elabIndexedOffset (stx : TSyntax `aarch64_const) (mode : String) : TermElabM
     that are not concrete integers (symbols, relocations, antiquotations) are assumed to be scaled. -/
 def elabScaledOffset (op : MemOp) (stx : TSyntax `aarch64_const) (allowUnscaled := true) :
     AArch64ElabM (Expr × Bool) := withRef stx do
+  if let `(aarch64_const| $[#]? : $m:aarch64_ident : $_:aarch64_label) := stx then
+    -- The relocations of the GOT slot operators always scale the offset by 8 (AAELF64).
+    let name := (← getAsmIdent m).toLower
+    if name ∈ ["got_lo12", "gottprel_lo12", "tlsdesc_lo12"] && op.scale? != some 8 then
+      throwError ":{name}: requires an 8-byte access"
   let `(aarch64_const| $i:aarch64_imm) := stx | return (← elabConst stx, false)
   if i matches `(aarch64_imm| #❰ $_ ❱) then return (← elabImmConst i, false)
   let v ← evalImm64 i
@@ -1687,6 +1711,9 @@ def elabInstr (stx : TSyntax `aarch64_instr) : AArch64ElabM Expr := withRef stx 
     let mk ← elabBrOp op
     setOperandWidth (toExpr RegWidth.W64)
     mkInstr (mkApp mk (← elabRegOrZr rn))
+  | `(aarch64_instr| .tlsdesccall $sym:aarch64_label blr $rn:aarch64_reg) =>
+    setOperandWidth (toExpr RegWidth.W64)
+    mkInstr (mkApp2 (mkConst ``Operation.BLR_tlsdesc) (← elabLabel sym) (← elabRegOrZr rn))
   | `(aarch64_instr| ret $[$rn?:aarch64_reg]?) =>
     setOperandWidth (toExpr RegWidth.W64)
     let rn := (← rn?.mapM elabRegOrZr).getD (toExpr RegOrZr.X30)
