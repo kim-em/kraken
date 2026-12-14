@@ -1225,6 +1225,84 @@ info: ⸨prog|
 #guard_msgs (whitespace := lax) in
 #check ⸨prog| ldr x1, [x0, #:lo12:main] ⸩
 
+-- Test: GOT load (`:got:` and `:got_lo12:` are the page and low 12 bits of the GOT slot)
+/--
+info: ⸨prog|
+  adrp x0, :got:foo
+  ldr x0, [x0, :got_lo12:foo]⸩ : List Directive
+-/
+#guard_msgs (whitespace := lax) in
+#check ⸨prog|
+  adrp x0, :got:foo
+  ldr x0, [x0, #:got_lo12:foo] ⸩
+
+#guard ⸨instr| adrp x0, :got:foo ⸩ == ⟨.W64, .ADRP .X0 (.pg_hi21 (.sym .got "foo"))⟩
+#guard ⸨instr| ldr x0, [x0, :got_lo12:foo] ⸩ ==
+  ⟨.W64, .LDR .X0 (.addr { base := .X0, off := .imm { imm := .lo12 (.sym .got "foo"), index := none } })⟩
+
+-- Test: local-exec TLS (`:tprel_hi12:` is shifted with `lsl #12`)
+/--
+info: ⸨prog|
+  add x0, x1, :tprel_hi12:tv, lsl #12
+  add x0, x0, :tprel_lo12_nc:tv⸩ : List Directive
+-/
+#guard_msgs (whitespace := lax) in
+#check ⸨prog|
+  add x0, x1, #:tprel_hi12:tv, lsl #12
+  add x0, x0, #:tprel_lo12_nc:tv ⸩
+
+#guard ⸨instr| add x0, x1, :tprel_hi12:tv, lsl #12 ⸩ ==
+  ⟨.W64, .ADD_e .X0 .X1 (.imm { imm := .hi12 (.sym .tprel "tv"), shift := .S12 })⟩
+#guard ⸨instr| add x0, x0, :tprel_lo12_nc:tv ⸩ ==
+  ⟨.W64, .ADD_e .X0 .X0 (.imm { imm := .lo12 (.sym .tprel "tv"), shift := .S0 })⟩
+
+-- Test: initial-exec TLS
+/--
+info: ⸨prog|
+  adrp x0, :gottprel:tv
+  ldr x0, [x0, :gottprel_lo12:tv]⸩ : List Directive
+-/
+#guard_msgs (whitespace := lax) in
+#check ⸨prog|
+  adrp x0, :gottprel:tv
+  ldr x0, [x0, #:gottprel_lo12:tv] ⸩
+
+-- Test: TLS descriptor call sequence (`.tlsdesccall` marks the `blr` on the next line)
+/--
+info: ⸨prog|
+  adrp x0, :tlsdesc:tv
+  ldr x1, [x0, :tlsdesc_lo12:tv]
+  add x0, x0, :tlsdesc_lo12:tv
+  .tlsdesccall tv
+  blr x1⸩ : List Directive
+-/
+#guard_msgs (whitespace := lax) in
+#check ⸨prog|
+  adrp x0, :tlsdesc:tv
+  ldr x1, [x0, #:tlsdesc_lo12:tv]
+  add x0, x0, :tlsdesc_lo12:tv
+  .tlsdesccall tv
+  blr x1 ⸩
+
+#guard ⸨instr| .tlsdesccall tv
+  blr x1 ⸩ == ⟨.W64, .BLR_tlsdesc "tv" .X1⟩
+#guard ⸨instr| add x0, x0, :tlsdesc_lo12:tv ⸩ ==
+  ⟨.W64, .ADD_e .X0 .X0 (.imm { imm := .lo12 (.sym .tlsdesc "tv"), shift := .S0 })⟩
+
+-- Test: relocation operators applied to an antiquoted label
+/--
+info: fun lbl =>
+  ⸨prog|
+    adrp x0, :got:❰lbl❱
+    .tlsdesccall ❰lbl❱
+      blr x1⸩ : String → List Directive
+-/
+#guard_msgs in
+#check fun (lbl : String) => ⸨prog|
+  adrp x0, :got:❰lbl❱
+  .tlsdesccall ❰lbl❱
+  blr x1 ⸩
+
 -- ============================================================================
 -- 10. Control Flow Instructions (B, B.cond, BL, BLR, BR, RET, CBZ, CBNZ, TBZ, TBNZ)
 -- ============================================================================
@@ -1565,6 +1643,34 @@ local elab "elabAArch64% " s:str : term => elabAArch64 s.getString
 /-- error: relocation modifiers and labels cannot be shifted with lsl in immediate operands -/
 #guard_msgs in
 #check ⸨prog| add x1, x1, :lo12:main, lsl #0 ⸩
+
+/-- error: relocation modifiers and labels cannot be shifted with lsl in immediate operands -/
+#guard_msgs in
+#check ⸨prog| add x1, x1, :tprel_lo12_nc:tv, lsl #12 ⸩
+
+/-- error: :tprel_hi12: must be shifted with lsl #12 -/
+#guard_msgs in
+#check ⸨prog| add x1, x1, :tprel_hi12:tv ⸩
+
+/-- error: :tprel_hi12: must be shifted with lsl #12 -/
+#guard_msgs in
+#check ⸨prog| add x1, x1, :tprel_hi12:tv, lsl #0 ⸩
+
+/-- error: :got_lo12: requires an 8-byte access -/
+#guard_msgs in
+#check ⸨prog| ldr w0, [x0, :got_lo12:foo] ⸩
+
+/-- error: :gottprel_lo12: requires an 8-byte access -/
+#guard_msgs in
+#check ⸨prog| ldrsw x0, [x0, :gottprel_lo12:tv] ⸩
+
+/-- error: :tlsdesc_lo12: requires an 8-byte access -/
+#guard_msgs in
+#check ⸨prog| ldrb w1, [x0, :tlsdesc_lo12:tv] ⸩
+
+/-- error: unknown relocation modifier: tprel_lo12 -/
+#guard_msgs in
+#check ⸨prog| add x1, x1, :tprel_lo12:tv ⸩
 
 /-- error: tbz bit position 32 out of range [0, 31] for 32-bit instruction -/
 #guard_msgs in

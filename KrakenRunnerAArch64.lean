@@ -72,12 +72,32 @@ def parseInitRegs (jsonStr : String) : Except String Reg64s := do
     X28 := getVal "x28", X29 := getVal "x29", X30 := getVal "x30", SP := getVal "sp" stackLocation
   }
 
+/-- The symbol values a test supplies for the linker, one per preamble line
+    `# Resolved: <modifier> <symbol> = <value>` (e.g. `# Resolved: tprel tv = 4672`). -/
+def parseResolved (asmCode : String) : Except String (List (SymModifier × Label × Int64)) := do
+  let mut resolved := []
+  for line in asmCode.splitOn "\n" do
+    let some rest := line.dropPrefix? "# Resolved:" | continue
+    let entry? := match rest.toString.splitToList (· == ' ') |>.filter (· ≠ "") with
+      | [m, l, "=", v] => (·, l, Int64.ofInt ·) <$> parseModifier m <*> v.toInt?
+      | _ => none
+    let some entry := entry? | throw s!"invalid resolved symbol: {line}"
+    resolved := entry :: resolved
+  return resolved
+where
+  parseModifier : String → Option SymModifier
+    | "got" => some .got | "gottprel" => some .gottprel | "tlsdesc" => some .tlsdesc
+    | "tprel" => some .tprel | _ => none
+
 def runKraken (asmCode : String) (initRegs : Reg64s := initData.regs)
     : IO (Except String MachineState) := do
   try
     let stripped := Kraken.Parser.stripDirectives (_start ++ ":\n" ++ asmCode ++ "\n" ++ _end ++ ":\n")
     let prog ← Kraken.AArch64.Parser.parse stripped
-    let exe := Program.fakeLayout prog
+    let resolved ← IO.ofExcept (parseResolved asmCode)
+    let exe : Executable := { Program.fakeLayout prog with
+      resolve? | .sym m l => resolved.findSome? fun (m', l', v) => if m == m' && l == l' then some v else none
+               | _ => none }
     let some start := exe.labels.label? _start
       | return .error s!"Missing start label {_start}"
     let endPc := exe.labels.label? _end

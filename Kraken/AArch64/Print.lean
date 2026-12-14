@@ -31,11 +31,31 @@ def regOrZr {w} : RegOrZr w → String
   | .low .XZR .W32 => "wzr"
   | .low .XZR .W64 => "xzr"
 
-def constRaw : ConstExpr → String
+def symModifier : SymModifier → String
+  | .got => "got" | .gottprel => "gottprel" | .tlsdesc => "tlsdesc" | .tprel => "tprel"
+
+/-- The GNU as relocation operators: `:got:` (`pg_hi21` of `sym got`), `:got_lo12:` (`lo12` of
+`sym got`), and so on. -/
+def symOperator : ConstExpr → Option String
+  | .pg_hi21 (.sym .got l) => some s!":got:{l}"
+  | .lo12 (.sym .got l) => some s!":got_lo12:{l}"
+  | .pg_hi21 (.sym .gottprel l) => some s!":gottprel:{l}"
+  | .lo12 (.sym .gottprel l) => some s!":gottprel_lo12:{l}"
+  | .pg_hi21 (.sym .tlsdesc l) => some s!":tlsdesc:{l}"
+  | .lo12 (.sym .tlsdesc l) => some s!":tlsdesc_lo12:{l}"
+  | .hi12 (.sym .tprel l) => some s!":tprel_hi12:{l}"
+  | .lo12 (.sym .tprel l) => some s!":tprel_lo12_nc:{l}"
+  | _ => none
+
+def constRaw (e : ConstExpr) : String :=
+  if let some s := symOperator e then s else
+  match e with
   | .label l => l
+  | .sym m l => s!"{l}@{symModifier m}"
   | .int64 i => toString i
   | .pg_hi21 e => s!":pg_hi21:{constRaw e}"
   | .lo12 e => s!":lo12:{constRaw e}"
+  | .hi12 e => s!":hi12:{constRaw e}"
   | .before_current_instruction | .after_current_instruction => "."
   | .add a b => s!"({constRaw a} + {constRaw b})"
   | .sub a b => s!"({constRaw a} - {constRaw b})"
@@ -193,6 +213,7 @@ def operation {w} (op : Operation w) : String :=
   | .B_cond cc t => s!"b.{cond cc} {const t}"
   | .BL t => s!"bl {const t}"
   | .BLR t => s!"blr {regOrZr t}"
+  | .BLR_tlsdesc l t => s!".tlsdesccall {l}\nblr {regOrZr t}"
   | .BR t => s!"br {regOrZr t}"
   | .RET t => if t == .X30 then "ret" else s!"ret {regOrZr t}"
   | .RETA .A => "retaa"

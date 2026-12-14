@@ -15,13 +15,17 @@ namespace Kraken.AArch64
 open Kraken (Layout WellFormedLayout Labels label?_isSome_of_mem
   labels_append_left_subset labels_append_right_subset)
 
+/-- `Program.toExecutable` resolves no symbols. -/
+theorem resolver_toExecutable (p : Program) [Layout p] :
+    Executable.resolver p.toExecutable = instSymbolResolver := rfl
+
 def step1 (e : Executable) (s : MachineState) (post : @Post MachineState) : Prop :=
   (Executable.step e s .done).All post
 
 abbrev FragmentSpec := @Kraken.FragmentSpec _ _ _ step1
 abbrev CallSpec := @Kraken.CallSpec _ _ _ step1
 
-theorem Directives.interp_directivesAtAddress_of_zeroSizePrefix {_ : Labels}
+theorem Directives.interp_directivesAtAddress_of_zeroSizePrefix {_ : Labels} [SymbolResolver]
     {p : Program} [l : Layout p] {pc : Int64} {rest : List (Kraken.Sized Directive)}
     (h : Kraken.ZeroSizePrefix (p.toExecutable.directivesAtAddress pc) rest)
     (s : MachineData) (ret : Int64 → MachineData → Effects) :
@@ -60,7 +64,7 @@ theorem eventually_of_interp {p : Program} [l : WellFormedLayout p]
     refine .step _ post ?_ fun _ => .done _
     unfold step1 Executable.step
     dsimp only
-    rw [Directives.interp_directivesAtAddress_of_zeroSizePrefix
+    rw [resolver_toExecutable, Directives.interp_directivesAtAddress_of_zeroSizePrefix
       (Kraken.Program.directivesAtAddress_addrOf p hd (by grind only))]
     simpa [Directives.interp, hsucc, hsize] using h
 
@@ -91,6 +95,7 @@ theorem Eventually.mono_of_zeroSizePrefix {p q : Program} [Kraken.Layout p] [Kra
     by_cases hpc : Kraken.Program.ContainsAddr p s.pc
     · refine .step s mid_p ?_ ih
       dsimp only [step1, Executable.step] at hstep ⊢
+      rw [resolver_toExecutable] at hstep ⊢
       rw [Directives.interp_directivesAtAddress_of_zeroSizePrefix (hdirs s.pc hpc),
         ← Directives.interp_mono hlabels _ fun c hc l hl => ?_]
       · exact hstep
@@ -102,7 +107,7 @@ theorem Eventually.mono_of_zeroSizePrefix {p q : Program} [Kraken.Layout p] [Kra
             hpc (Kraken.Program.containsAddr_of_mem_directivesAtAddress p hc (Nat.pos_of_ne_zero hz))⟩
       dsimp only [step1, Executable.step] at hstep
       letI := p.toExecutable.labels
-      rw [Directives.interp_directivesAtAddress_of_zeroSizePrefix hall0,
+      rw [resolver_toExecutable, Directives.interp_directivesAtAddress_of_zeroSizePrefix hall0,
           Directives.interp, Kraken.Effects.All] at hstep
       exact ih ⟨s.data, s.pc⟩ hstep
 

@@ -19,6 +19,52 @@ open Kraken.AArch64
   | .done st => st.pc == 16
   | _ => false
 
+/-! `interp!` reads symbol modifiers from the `SymbolResolver` instance, and the relocation
+operators take the page, the low 12 bits, or bits [23:12] of their values. -/
+
+/-- A GOT slot for `foo` at `0x1008`, and `tv` at `0x123456` from the thread pointer. -/
+@[instance_reducible] private def linked : SymbolResolver where
+  symbol? | .got, "foo" => some 0x1008 | .tprel, "tv" => some 0x123456 | _, _ => none
+
+#guard (letI := known; letI := linked; ConstExpr.interp! (.pg_hi21 (.sym .got "foo")) ⟨0, 4⟩) == 0x1000
+#guard (letI := known; letI := linked; ConstExpr.interp! (.lo12 (.sym .got "foo")) ⟨0, 4⟩) == 0x8
+#guard (letI := known; letI := linked; ConstExpr.interp! (.hi12 (.sym .tprel "tv")) ⟨0, 4⟩) == 0x123
+#guard (letI := known; letI := linked; ConstExpr.interp! (.lo12 (.sym .tprel "tv")) ⟨0, 4⟩) == 0x456
+
+/-- Run `ops` from `data` in an executable whose linker resolves symbols as `linked` does. -/
+private def runLinked (ops : List (Operation .W64)) (data : MachineData) : Option MachineData :=
+  let prog := .label "main" :: ops.map (fun op => .instr ⟨.W64, op⟩)
+  let exe : Executable := { Program.fakeLayout prog with resolve? := fun | .sym m l => linked.symbol? m l | _ => none }
+  letI := exe.labels
+  let start := Kraken.label! "main"
+  let done (st : MachineState) := st.pc == exe.addrOf prog.length
+  ((Executable.eval exe { data, pc := start } done).map (·.data)).toOption
+
+-- `adrp x0, :got:foo; ldr x0, [x0, :got_lo12:foo]` loads the GOT slot of `foo`.
+#guard (runLinked [
+    .ADRP .X0 (.pg_hi21 (.sym .got "foo")),
+    .LDR .X0 (.addr { base := .X0, off := .imm { imm := .lo12 (.sym .got "foo"), index := none } })
+  ] { dmem := (List.replicate 8 (0 : UInt8) ++ [0x34, 0x12] ++ List.replicate 6 0).At 0x1000 }).map
+    (·.regs.X0) == some 0x1234
+
+-- `add x0, x1, :tprel_hi12:tv, lsl #12; add x0, x0, :tprel_lo12_nc:tv` adds the offset of `tv`.
+#guard (runLinked [
+    .ADD_e .X0 .X1 (.imm { imm := .hi12 (.sym .tprel "tv"), shift := .S12 }),
+    .ADD_e .X0 .X0 (.imm { imm := .lo12 (.sym .tprel "tv"), shift := .S0 })
+  ] { regs := { X1 := 0x7000_0000 } }).map (·.regs.X0) == some 0x7012_3456
+
+-- The `blr` of a TLS descriptor call is a `blr`.
+#guard match (letI := known
+    Operation.interp (w := .W64) (.BLR_tlsdesc "tv" .X1) ⟨0, 4⟩ { regs := { X1 := 0x40 } }
+      (fun st => .done ⟨st, 4⟩) (fun a st => .done ⟨st, a⟩)) with
+  | .done st => st.pc == 0x40 && st.data.regs.X30 == 4
+  | _ => false
+
+-- Proofs resolve a symbol modifier from a hypothesis about the resolver.
+example [Labels] [SymbolResolver] (h : symbol? .tprel "tv" = some 0x123456) (p : Std.Rco Int64) :
+    ConstExpr.interp! (.lo12 (.sym .tprel "tv")) p = 0x456 := by
+  simp [ConstExpr.interp!, h]
+
 private partial def accessChecks :
     Effects → Option (List (Nat × Nat) × List (Nat × Nat))
   | .done _ => some ([], [])

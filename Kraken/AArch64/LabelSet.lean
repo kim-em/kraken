@@ -6,11 +6,14 @@ public import Kraken.AArch64.Syntax
 
 namespace Kraken.AArch64
 
+/-- The labels whose value comes from the program layout (`Labels`). The symbol of a
+`ConstExpr.sym` is not among them: its value comes from the `SymbolResolver`. -/
 def ConstExpr.usedLabels : ConstExpr → List Label
   | .label l => [l]
+  | .sym _ _ => []
   | .int64 _ | .before_current_instruction | .after_current_instruction => []
   | .add a b | .sub a b => a.usedLabels ++ b.usedLabels
-  | .pg_hi21 e | .lo12 e => e.usedLabels
+  | .pg_hi21 e | .lo12 e | .hi12 e => e.usedLabels
 
 def ImmExpr.usedLabels (i : ImmExpr) : List Label := i.imm.usedLabels
 
@@ -59,7 +62,7 @@ def Operation.usedLabels {w} : Operation w → List Label
   | .LSLV _ _ _ | .LSRV _ _ _ | .ASRV _ _ _ | .RORV _ _ _
   | .CSEL _ _ _ _ | .CSINC _ _ _ _ | .CSINV _ _ _ _ | .CSNEG _ _ _ _
   | .CCMP_reg _ _ _ _ | .CCMP_imm _ _ _ _ | .CCMN_reg _ _ _ _ | .CCMN_imm _ _ _ _
-  | .BLR _ | .BR _ | .RET _ | .RETA _ | .NOP | .BTI _ | .PACISP _ | .AUTISP _ | .MRS _ _ | .BRK _ | .UDF _ => []
+  | .BLR _ | .BLR_tlsdesc _ _ | .BR _ | .RET _ | .RETA _ | .NOP | .BTI _ | .PACISP _ | .AUTISP _ | .MRS _ _ | .BRK _ | .UDF _ => []
 
 def Instr.usedLabels (i : Instr) : List Label := i.operation.usedLabels
 
