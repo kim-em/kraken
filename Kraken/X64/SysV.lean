@@ -5,9 +5,8 @@ public import Kraken.X64.Stack
 /-!
 # Procedures under the System V AMD64 calling convention
 
-TODO: vector arguments and results, and the callee-saved control bits of MXCSR and the
-x87 control word. The red zone needs no separate treatment: a leaf procedure that uses the 128
-bytes below `rsp` asks for them in its reservation (`Call d` with `d ≥ 128`).
+TODO: vector arguments and results. The red zone needs no separate treatment: a leaf procedure
+that uses the 128 bytes below `rsp` asks for them in its reservation (`Call d` with `d ≥ 128`).
 
 Reference: the System V Application Binary Interface, AMD64 Architecture Processor Supplement
 (x86-64 psABI), https://gitlab.com/x86-psABIs/x86-64-ABI
@@ -26,7 +25,13 @@ abbrev SavedRegs (t s : MachineData) : Prop :=
   ∧ s.regs.r12 = t.regs.r12 ∧ s.regs.r13 = t.regs.r13
   ∧ s.regs.r14 = t.regs.r14 ∧ s.regs.r15 = t.regs.r15
 
-/-- Conditions that hold on procedure entry directly after a call (with `d` bytes of reserved stack). -/
+/-- Conditions that hold on procedure entry directly after a call (with `d` bytes of reserved stack).
+
+Kraken has no MXCSR: its scalar and packed SSE semantics round to nearest even with all exceptions
+masked and no DAZ or FTZ, so they are exact only when the MXCSR control bits are those of `0x1F80`.
+`Call` and `Ret` assume that foreign code preserves the MXCSR control bits and the x87 control
+word, which the psABI makes callee-saved (§3.2.1). If Kraken models MXCSR, its control bits become
+a field of `MachineData` that `Ret` preserves. -/
 abbrev Call (d : Nat) (R : Mem 64 → Prop) (ra : Int64) (t : MachineData) : Prop :=
   EntryAligned t ∧ t.df = false
   ∧ (t.dmem =⋆ RetCell ra t.regs.rsp.toBitVec ⋆ (Reserve d t.regs.rsp.toBitVec ⋆ R))
