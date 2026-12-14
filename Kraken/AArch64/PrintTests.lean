@@ -66,7 +66,7 @@ def corpus : List String := [
   "ccmp x0, x1, #4, eq", "ccmp x0, #10, #2, ne", "ccmn w0, w1, #0, hs", "ccmn w0, #1, #0, lo",
   -- addressing, control flow, misc
   "adr x0, main", "adr x1, #4096", "adrp x0, main", "adrp x0, :pg_hi21:main",
-  "b main", "b #16", "b.eq loop", "b.nv exit", "bl foo", "blr x16", "br x30", "ret", "ret x19",
+  "b main", "b #16", "b.eq loop", "b.nv exit", "bl foo", "blr x16", "br x30", "ret", "ret x19", "retaa", "retab",
   "cbz x0, target", "cbnz w1, loop", "tbz x2, #5, label", "tbnz w3, #31, exit",
   "bti c", "bti j", "bti jc", "paciasp", "pacibsp", "autiasp", "autibsp",
   "mrs x0, tpidr_el0", "mrs xzr, tpidr_el0",

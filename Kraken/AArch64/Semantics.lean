@@ -949,6 +949,13 @@ set_option maxHeartbeats 1000000
   | .RET target =>
     let target_val := Int64.ofInt (s.regs.getRegOrZr target).signed
     jmp target_val s
+  | .RETA key =>
+    match s.pauth with
+    | none => .invalid_opcode
+    | some pa =>
+      match pa.auth key (s.regs.getRegOrZr .X30) (s.regs.getRegOrSp .SP) with
+      | some v => jmp (Int64.ofInt v.signed) s
+      | none => .pac_fail
   | .CBZ reg target =>
     let val := s.regs.getRegOrZr reg
     if val == 0 then

@@ -1388,6 +1388,18 @@ theorem test_bti_pac_hints :
 #guard_msgs (whitespace := lax) in
 #check ([.instr ⟨.W64, .BTI .JC⟩, .instr ⟨.W64, .PACISP .B⟩] : List Directive)
 
+-- Test: authenticated returns
+theorem test_retaa_retab :
+  ⸨prog|
+    retaa
+    retab
+  ⸩ = [Directive.instr ⟨.W64, .RETA .A⟩, .instr ⟨.W64, .RETA .B⟩] := rfl
+
+/-- info: ⸨prog|
+  retab⸩ : List Directive -/
+#guard_msgs (whitespace := lax) in
+#check ([.instr ⟨.W64, .RETA .B⟩] : List Directive)
+
 -- Test: MRS from TPIDR_EL0
 theorem test_mrs_tpidr_el0 :
   ⸨prog|
