@@ -904,6 +904,23 @@ private def delabCondBranchOp (w? : Option RegWidth) : DelabM (TSyntax `aarch64_
     let prf ← withNaryArg 0 delabPrefetchOp
     let m ← withNaryArg 1 (delabScaledAddr (some 8) (allowIndexed := false))
     `(aarch64_instr| prfm $prf:aarch64_prfop, $m:aarch64_mem)
+  | Operation.BTI tExpr =>
+    let t ← match_expr tExpr with
+      | BTITargets.C  => `(aarch64_bti_targets| c)
+      | BTITargets.J  => `(aarch64_bti_targets| j)
+      | BTITargets.JC => `(aarch64_bti_targets| jc)
+      | _ => failure
+    `(aarch64_instr| bti $t:aarch64_bti_targets)
+  | Operation.PACISP kExpr =>
+    match_expr kExpr with
+    | PACKey.A => `(aarch64_instr| paciasp)
+    | PACKey.B => `(aarch64_instr| pacibsp)
+    | _ => failure
+  | Operation.AUTISP kExpr =>
+    match_expr kExpr with
+    | PACKey.A => `(aarch64_instr| autiasp)
+    | PACKey.B => `(aarch64_instr| autibsp)
+    | _ => failure
   | Operation.MRS _ _ =>
     let rt ← withNaryArg 0 delabRegOrZr
     let r ← withNaryArg 1 delabSysReg

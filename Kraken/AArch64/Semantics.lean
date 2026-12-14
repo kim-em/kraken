@@ -11,6 +11,7 @@ public import Kraken.Mem
 meta import Kraken.Mem
 public import Lean.ToExpr
 meta import Lean.Elab.Deriving.ToExpr
+import Std.Tactic.BVDecide
 
 @[expose] public section
 
@@ -142,10 +143,76 @@ structure StatusFlags where
   v : Bool
   deriving Repr, BEq, DecidableEq, Hashable, Lean.ToExpr
 
+/--
+Pointer authentication (FEAT_PAuth) as seen from EL0, with the instruction keys enabled
+(`SCTLR_EL1.EnIA`/`EnIB` set, as Linux sets them wherever FEAT_PAuth is implemented).
+`MachineData.pauth = none` models a processor without FEAT_PAuth, on which the hint-space
+instructions (`paciasp`, `autiasp`, ...) execute as `nop`.
+
+The PAC of an address is `computePAC`, whose algorithm (QARMA or IMPLEMENTATION DEFINED) and keys
+are unknown. The model assumes `PSTATE.PACM` is clear (FEAT_PAuth_LR) and covers only what all
+versions of FEAT_PAuth (with or without FEAT_PAuth2, FEAT_FPAC and FEAT_FPACCOMBINE) agree on:
+- signing a pointer whose PAC field and bit 55 are clear inserts its PAC into the field
+  (FEAT_PAuth replaces the field, FEAT_PAuth2 XORs it; both give the same result here);
+  signing any other pointer gives an arbitrary value;
+- authentication succeeds, giving the pointer with its PAC field cleared, if bit 55 is clear and
+  the field holds the PAC of that pointer. Every other authentication faults (`Effects.pac_fail`):
+  with FEAT_FPAC it does; without it the result is a corrupted pointer, which a correct program
+  never uses.
+TODO: authentication of pointers with bit 55 set (upper address range) is not modelled.
+-/
+structure PAuth where
+  /-- `APIAKey_EL1` (`APIAKeyHi_EL1:APIAKeyLo_EL1`). -/
+  keyA : BitVec 128
+  /-- `APIBKey_EL1` (`APIBKeyHi_EL1:APIBKeyLo_EL1`). -/
+  keyB : BitVec 128
+  /-- The PAC field of an instruction address: bits 54 down to the bottom PAC bit
+  (`64 - TCR_EL1.T0SZ`), and bits 63 to 56 unless top-byte-ignore applies to instruction
+  addresses. Never bit 55. -/
+  fieldMask : BitVec 64
+  deriving Repr, BEq, DecidableEq
+
+/-- The pointer authentication code `ComputePAC(data, modifier, key)`. -/
+opaque computePAC (data modifier : BitVec 64) (key : BitVec 128) : BitVec 64
+
+@[kstep] def PAuth.key (pa : PAuth) : PACKey → BitVec 128
+  | .A => pa.keyA
+  | .B => pa.keyB
+
+/-- `AddPAC(ptr, modifier, key)` (see `PAuth`), or `none` if the result is not modelled. -/
+@[kstep] def PAuth.sign (pa : PAuth) (key : PACKey) (ptr modifier : BitVec 64) : Option (BitVec 64) :=
+  if ptr &&& (pa.fieldMask ||| 1#64 <<< 55) == 0 then
+    some (ptr ||| (computePAC ptr modifier (pa.key key) &&& pa.fieldMask))
+  else none
+
+/-- `Auth(ptr, modifier, key)` (see `PAuth`), or `none` if authentication fails. -/
+@[kstep] def PAuth.auth (pa : PAuth) (key : PACKey) (ptr modifier : BitVec 64) : Option (BitVec 64) :=
+  let orig := ptr &&& ~~~pa.fieldMask
+  if !ptr.getLsbD 55 && ptr &&& pa.fieldMask == computePAC orig modifier (pa.key key) &&& pa.fieldMask then
+    some orig
+  else none
+
+/-- Authenticating a signed pointer with the same key and modifier gives back the pointer. -/
+theorem PAuth.auth_sign (pa : PAuth) (key : PACKey) {ptr modifier v : BitVec 64}
+    (h : pa.sign key ptr modifier = some v) (h55 : pa.fieldMask.getLsbD 55 = false) :
+    pa.auth key v modifier = some ptr := by
+  simp only [sign] at h
+  split at h
+  · rename_i hp
+    simp only [beq_iff_eq] at hp
+    cases h
+    generalize hc : computePAC ptr modifier (pa.key key) = c
+    have horig : (ptr ||| (c &&& pa.fieldMask)) &&& ~~~pa.fieldMask = ptr := by bv_decide
+    have h1 : (ptr ||| (c &&& pa.fieldMask)).getLsbD 55 = false := by bv_decide
+    have h2 : (ptr ||| (c &&& pa.fieldMask)) &&& pa.fieldMask = c &&& pa.fieldMask := by bv_decide
+    simp only [auth, horig, hc, h1, h2, Bool.not_false, beq_self_eq_true, Bool.and_self, ite_true]
+  · cases h
+
 structure MachineData where -- does not include code or program position
   regs : Reg64s := {}
   status : StatusFlags := .mk false false false false
   tpidrEL0 : UInt64 := 0
+  pauth : Option PAuth := none
   dmem : DataMem := ∅
   deriving Repr, BEq, DecidableEq
 
@@ -908,6 +975,21 @@ set_option maxHeartbeats 1000000
       next s
   | .NOP => next s
   | .PRFM _ _ => next s
+  | .BTI _ => next s
+  | .PACISP key =>
+    match s.pauth with
+    | none => next s
+    | some pa =>
+      match pa.sign key (s.regs.getRegOrZr .X30) (s.regs.getRegOrSp .SP) with
+      | some v => s.setRegOrZr .X30 v next
+      | none => .undefined (fun v : BitVec 64 => s.setRegOrZr .X30 v next)
+  | .AUTISP key =>
+    match s.pauth with
+    | none => next s
+    | some pa =>
+      match pa.auth key (s.regs.getRegOrZr .X30) (s.regs.getRegOrSp .SP) with
+      | some v => s.setRegOrZr .X30 v next
+      | none => .pac_fail
   | .MRS dst .TPIDR_EL0 => s.setRegOrZr dst s.tpidrEL0.toBitVec next
   | .BRK imm => .breakpoint (.ofNat 16 imm)
   | .UDF _ => .invalid_opcode

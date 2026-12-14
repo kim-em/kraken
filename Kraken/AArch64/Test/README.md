@@ -30,6 +30,10 @@ python3 Kraken/AArch64/Test/asm_tests.py Kraken/AArch64/Test/asm/test_add.S
 ./.lake/build/bin/krakenrunner_aarch64 Kraken/AArch64/Test/asm/test_add.S
 ```
 
+Kraken's initial state has no pointer authentication (`MachineData.pauth = none`), like
+`qemu-aarch64`'s default CPU, on which `paciasp`/`autiasp` are `nop`s. `test_pac_hints.S` only
+signs and authenticates in pairs, so it also passes with FEAT_PAuth (`QEMU_CPU=max`).
+
 ## Differential Fuzzing
 
 `fuzz_aarch64.py` runs semi-random sequences of instructions under qemu, checking them

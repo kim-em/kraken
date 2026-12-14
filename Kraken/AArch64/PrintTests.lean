@@ -68,6 +68,7 @@ def corpus : List String := [
   "adr x0, main", "adr x1, #4096", "adrp x0, main", "adrp x0, :pg_hi21:main",
   "b main", "b #16", "b.eq loop", "b.nv exit", "bl foo", "blr x16", "br x30", "ret", "ret x19",
   "cbz x0, target", "cbnz w1, loop", "tbz x2, #5, label", "tbnz w3, #31, exit",
+  "bti c", "bti j", "bti jc", "paciasp", "pacibsp", "autiasp", "autibsp",
   "mrs x0, tpidr_el0", "mrs xzr, tpidr_el0",
   "nop", "brk #0", "brk #1000", "udf #65535",
   "prfm pldl1keep, [sp]", "prfm pldl2strm, [x1, #64]", "prfm plil3keep, [x0, :lo12:sym]",

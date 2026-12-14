@@ -105,3 +105,44 @@ Instruction exception. -/
       (fun st => .done ⟨st, 4⟩) (fun a st => .done ⟨st, a⟩)) with
   | .done st => st.data == { tpidrEL0 := 7 }
   | _ => false
+
+/-! With FEAT_PAuth, `paciasp` then `autiasp` (or the key B pair) with the same `sp` give back a
+`x30` whose PAC field and bit 55 are clear. -/
+
+example [Labels] (s : MachineData) (pa : PAuth) (key : PACKey) (p : Std.Rco Int64)
+    (hpa : s.pauth = some pa) (h55 : pa.fieldMask.getLsbD 55 = false)
+    (hx30 : s.regs.X30.toBitVec &&& (pa.fieldMask ||| 1#64 <<< 55) = 0)
+    (next : MachineData → Effects) (jmp : Int64 → MachineData → Effects) :
+    Operation.interp (.PACISP key) p s (fun s' => Operation.interp (.AUTISP key) p s' next jmp) jmp =
+      next s := by
+  have hsign : pa.sign key s.regs.X30.toBitVec s.regs.SP.toBitVec =
+      some (s.regs.X30.toBitVec |||
+        (computePAC s.regs.X30.toBitVec s.regs.SP.toBitVec (pa.key key) &&& pa.fieldMask)) := by
+    simp only [PAuth.sign, hx30, beq_self_eq_true, ite_true]
+  have hauth := PAuth.auth_sign pa key hsign h55
+  simp only [Operation.interp, hpa, Reg64s.getRegOrZr, Reg64s.getRegOrSp, RegOrZr.base, RegOrSp.base,
+    Reg64s.getRegOrZr64, Reg64s.getRegOrSp64, Reg64s.getXReg, BitVec.take, BitVec.extractLsb'_eq_self,
+    hsign, MachineData.setRegOrZr, Reg64s.setRegOrZr, Reg64s.setRegOrZr64, Reg64s.setXReg,
+    UInt64.toBitVec_ofBitVec, hauth, UInt64.ofBitVec_toBitVec]
+  cases s
+  subst hpa
+  rfl
+
+/-! Without FEAT_PAuth, the hints are `nop`s. -/
+
+#guard [Operation.BTI .C, .BTI .J, .BTI .JC, .PACISP .A, .PACISP .B, .AUTISP .A, .AUTISP .B].all fun op =>
+  let s : MachineData := { regs := { X30 := 0xdeadbeef00000000, SP := 0x1000 } }
+  match (letI : Labels := ⟨fun _ => none⟩
+      Operation.interp (w := .W64) op ⟨0, 4⟩ s (fun st => .done ⟨st, 4⟩) (fun a st => .done ⟨st, a⟩)) with
+  | .done st => st.data == s && st.pc == 4
+  | _ => false
+
+/-! A failed authentication faults. -/
+
+#guard
+  let pa : PAuth := ⟨0, 0, 0x007f000000000000⟩
+  let s : MachineData := { regs := { X30 := 0x0001000000001234, SP := 0x1000 }, pauth := some pa }
+  match (letI : Labels := ⟨fun _ => none⟩
+      Operation.interp (w := .W64) (.AUTISP .A) ⟨0, 4⟩ s (fun st => .done ⟨st, 4⟩) (fun a st => .done ⟨st, a⟩)) with
+  | .pac_fail => true
+  | _ => false

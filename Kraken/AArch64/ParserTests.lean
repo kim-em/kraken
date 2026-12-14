@@ -1369,6 +1369,25 @@ info: ⸨prog|
 #guard_msgs (whitespace := lax) in
 #check ⸨prog| nop ⸩
 
+-- Test: BTI landing pads and PAC hints
+theorem test_bti_pac_hints :
+  ⸨prog|
+    bti c
+    bti j
+    bti jc
+    paciasp
+    pacibsp
+    autiasp
+    autibsp
+  ⸩ = [.BTI .C, .BTI .J, .BTI .JC, .PACISP .A, .PACISP .B, .AUTISP .A, .AUTISP .B].map
+    (fun op => Directive.instr ⟨.W64, op⟩) := rfl
+
+/-- info: ⸨prog|
+  bti jc
+  pacibsp⸩ : List Directive -/
+#guard_msgs (whitespace := lax) in
+#check ([.instr ⟨.W64, .BTI .JC⟩, .instr ⟨.W64, .PACISP .B⟩] : List Directive)
+
 -- Test: MRS from TPIDR_EL0
 theorem test_mrs_tpidr_el0 :
   ⸨prog|

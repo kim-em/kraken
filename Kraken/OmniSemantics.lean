@@ -80,6 +80,7 @@ namespace Kraken
   | .halt => False
   | .unaligned_sp .. => False
   | .breakpoint .. => False
+  | .pac_fail => False
   | .nonmem_load .. => False
   | .nonmem_store .. => False
   | @Effects.undefined _ α _ cont => ∀ v : α, (cont v).All post
