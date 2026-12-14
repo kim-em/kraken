@@ -111,6 +111,10 @@ def checkIndexedOffset (mode : String) (imm : Int64) : Except String Unit :=
   -- if imm.toInt ∈ -256...=255 then .ok ()
   -- else .error s!"{mode} offset {imm.toInt} out of range [-256, 255]"
 
+/-- Validate the 16-bit unsigned immediate of an exception-generating instruction (`brk`, `udf`). -/
+def checkExceptionImmediate (instrName : String) (imm : Nat) : Except String Unit :=
+  checkRange s!"{instrName} immediate" imm (0...=UInt16.size-1)
+
 /-- Validate the 16-bit unsigned immediate of a move wide instruction. -/
 def checkMovWideImmediate (imm : Int64) : Except String Unit :=
   checkRange s!"move wide immediate" imm.toInt (0...=UInt16.size-1)
@@ -1700,6 +1704,12 @@ def elabInstr (stx : TSyntax `aarch64_instr) : AArch64ElabM Expr := withRef stx 
     let prfop ← elabPrefetchOp prf
     let addr ← elabPrfmMem m
     mkInstr (mkApp2 (mkConst ``Operation.PRFM) prfop addr)
+  | `(aarch64_instr| brk $i:aarch64_imm) =>
+    setOperandWidth (toExpr RegWidth.W64)
+    mkInstr (mkApp (mkConst ``Operation.BRK) (← elabImmNat i (checkExceptionImmediate "brk")))
+  | `(aarch64_instr| udf $i:aarch64_imm) =>
+    setOperandWidth (toExpr RegWidth.W64)
+    mkInstr (mkApp (mkConst ``Operation.UDF) (← elabImmNat i (checkExceptionImmediate "udf")))
   | _ => throwError "invalid instruction syntax"
 where
   /-- A 64-bit instruction without operands to infer widths from. -/

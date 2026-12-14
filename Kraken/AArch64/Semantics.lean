@@ -907,6 +907,8 @@ set_option maxHeartbeats 1000000
       next s
   | .NOP => next s
   | .PRFM _ _ => next s
+  | .BRK imm => .breakpoint (.ofNat 16 imm)
+  | .UDF _ => .invalid_opcode
 
 @[kstep] def Instr.interp [Labels]
   (i : Instr) (s : MachineData) (p : Std.Rco Int64)

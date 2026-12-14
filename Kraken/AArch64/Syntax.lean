@@ -493,6 +493,10 @@ inductive Operation : RegWidth → Type
   -- Misc.
   | NOP {w} : Operation w
   | PRFM (prfop : PrefetchOp) (addr : AddrExpr) : Operation .W64
+  --
+  -- Exception generation (`imm` is the 16-bit immediate, in [0, 65535]).
+  | BRK (imm : Nat) : Operation .W64
+  | UDF (imm : Nat) : Operation .W64
   deriving Repr, DecidableEq, Hashable, Lean.ToExpr
 
 structure Instr where

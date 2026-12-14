@@ -26,6 +26,7 @@ inductive Effects (Data : Type)
   | invalid_opcode
   | halt
   | unaligned_sp (sp : BitVec 64)
+  | breakpoint (imm : BitVec 16)
   | nonmem_load (dmem : DataMem) (addr : BitVec 64) (bits : Nat)
       (ret : BitVec bits → DataMem → Effects Data)
   | nonmem_store (dmem : DataMem) (addr : BitVec 64) {bits : Nat}
@@ -55,6 +56,7 @@ def Effects.run {Data : Type} (h : UInt64) : Effects Data → Except String (Mac
   | .invalid_opcode => .error "#UD: Invalid opcode"
   | .halt => .error "Processor halted"
   | .unaligned_sp sp => .error s!"SP={sp} (is not 16-byte aligned)"
+  | .breakpoint imm => .error s!"Breakpoint instruction (immediate {imm.toNat})"
   | .require_read_access _ ok | .require_write_access _ ok | .require_exec_access _ ok =>
     (ok ()).run h
   | .nonmem_load _ addr _ _ => .error s!"Load at unmapped address {repr addr}"

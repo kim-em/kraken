@@ -824,7 +824,7 @@ private def delabLogicBitOp (w? : Option RegWidth) : DelabM (TSyntax `aarch64_in
   | Operation.MOVN _ _ _ shiftExpr => delabMovw "n" w? shiftExpr
   | _ => failure
 
-/-- Delaborate a conditional, addressing, branch or `nop` `Operation` constructor. -/
+/-- Delaborate a conditional, addressing, branch or miscellaneous `Operation` constructor. -/
 private def delabCondBranchOp (w? : Option RegWidth) : DelabM (TSyntax `aarch64_instr) := do
   match_expr ← getExpr with
   -- Conditional select & compare
@@ -897,6 +897,12 @@ private def delabCondBranchOp (w? : Option RegWidth) : DelabM (TSyntax `aarch64_
     let prf ← withNaryArg 0 delabPrefetchOp
     let m ← withNaryArg 1 (delabScaledAddr (some 8) (allowIndexed := false))
     `(aarch64_instr| prfm $prf:aarch64_prfop, $m:aarch64_mem)
+  | Operation.BRK _ =>
+    let i ← withNaryArg 0 delabImmNat
+    `(aarch64_instr| brk $i:aarch64_imm)
+  | Operation.UDF _ =>
+    let i ← withNaryArg 0 delabImmNat
+    `(aarch64_instr| udf $i:aarch64_imm)
   | _ => failure
 
 /-- Delaborate an `Operation w` inside `Instr.mk w op` into an `aarch64_instr`. -/
