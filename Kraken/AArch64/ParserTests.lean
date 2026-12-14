@@ -1369,6 +1369,17 @@ info: ⸨prog|
 #guard_msgs (whitespace := lax) in
 #check ⸨prog| nop ⸩
 
+-- Test: MRS from TPIDR_EL0
+theorem test_mrs_tpidr_el0 :
+  ⸨prog|
+    mrs x0, tpidr_el0
+    mrs xzr, tpidr_el0
+  ⸩ = [Directive.instr ⟨.W64, .MRS .X0 .TPIDR_EL0⟩, .instr ⟨.W64, .MRS .XZR .TPIDR_EL0⟩] := rfl
+
+/-- error: expected w64 register, got w32 -/
+#guard_msgs in
+#check ⸨prog| mrs w0, tpidr_el0 ⸩
+
 -- Test: BRK and UDF with their 16-bit immediates
 theorem test_brk_udf :
   ⸨prog|

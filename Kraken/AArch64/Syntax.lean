@@ -371,6 +371,15 @@ instance : ToString PrefetchOp where
     | .pstl2keep => "pstl2keep" | .pstl2strm => "pstl2strm"
     | .pstl3keep => "pstl3keep" | .pstl3strm => "pstl3strm"
 
+/-- System registers readable by `mrs`. -/
+inductive SysReg
+  /-- EL0 read/write software thread ID register (the thread pointer on Linux). -/
+  | TPIDR_EL0
+  deriving Repr, BEq, DecidableEq, Hashable, Lean.ToExpr
+
+instance : ToString SysReg where
+  toString | .TPIDR_EL0 => "tpidr_el0"
+
 inductive Operation : RegWidth → Type
   -- Loads and Stores.
   | LDR {w} (dst : RegOrZr w) (src : AddrOrLit) : Operation w
@@ -493,6 +502,9 @@ inductive Operation : RegWidth → Type
   -- Misc.
   | NOP {w} : Operation w
   | PRFM (prfop : PrefetchOp) (addr : AddrExpr) : Operation .W64
+  --
+  -- System register access.
+  | MRS (dst : RegOrZr .W64) (sysreg : SysReg) : Operation .W64
   --
   -- Exception generation (`imm` is the 16-bit immediate, in [0, 65535]).
   | BRK (imm : Nat) : Operation .W64

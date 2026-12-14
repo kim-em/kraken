@@ -201,6 +201,7 @@ def operation {w} (op : Operation w) : String :=
   | .TBNZ r b t => three "tbnz" (regOrZr r) s!"#{b}" (const t)
   | .NOP => "nop"
   | .PRFM op a => two "prfm" (toString op) (addr a)
+  | .MRS d r => two "mrs" (regOrZr d) (toString r)
   | .BRK imm => s!"brk #{imm}"
   | .UDF imm => s!"udf #{imm}"
 

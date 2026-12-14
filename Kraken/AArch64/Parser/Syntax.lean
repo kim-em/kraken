@@ -175,6 +175,13 @@ declare_syntax_cat aarch64_prfop (behavior := both)
 syntax_affixed (suffixes := prf_type, prf_level, prf_policy) : aarch64_prfop
 syntax "❰" term "❱" : aarch64_prfop
 
+/-- System register operand of `mrs`. -/
+declare_syntax_cat aarch64_sysreg (behavior := both)
+/-- EL0 software thread ID register (the thread pointer). -/
+syntax &"tpidr_el0" : aarch64_sysreg
+/-- Antiquotation of a system register (`SysReg`). -/
+syntax "❰" term "❱" : aarch64_sysreg
+
 -- ============================================================================
 -- Instruction Suffix Sets & Mnemonic Categories
 -- ============================================================================
@@ -475,6 +482,8 @@ syntax withPosition(aarch64_tbz_op ppSpace lineEq aarch64_reg ", " lineEq aarch6
 syntax withPosition(aarch64_bcond_op ppSpace lineEq aarch64_const) : aarch64_instr
 syntax &"nop" : aarch64_instr
 syntax withPosition(&"prfm" ppSpace lineEq aarch64_prfop ", " lineEq aarch64_mem) : aarch64_instr
+/-- Move from system register (`Xt ← sysreg`). -/
+syntax withPosition(&"mrs" ppSpace lineEq aarch64_reg ", " lineEq aarch64_sysreg) : aarch64_instr
 /-- Breakpoint: generates a Breakpoint Instruction exception (`#imm16`). -/
 syntax withPosition(&"brk" ppSpace lineEq aarch64_imm) : aarch64_instr
 /-- Permanently undefined: generates an Undefined Instruction exception (`#imm16`). -/

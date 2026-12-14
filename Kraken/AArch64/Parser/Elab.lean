@@ -1131,6 +1131,13 @@ def elabLitAccess (op : MemOp) (rt : Expr) (stx : TSyntax `aarch64_lit) : TermEl
   unless op.literal do throwError "literal operands are only supported by ldr and ldrsw"
   return mkApp2 op.scaled rt (mkApp (mkConst ``AddrOrLit.lit) (← elabLit op stx))
 
+/-- Elaborate a system register operand into an `Expr` of type `SysReg`. -/
+def elabSysReg (stx : TSyntax `aarch64_sysreg) : TermElabM Expr := withRef stx do
+  match stx with
+  | `(aarch64_sysreg| tpidr_el0) => return toExpr SysReg.TPIDR_EL0
+  | `(aarch64_sysreg| ❰ $t ❱) => elabAntiquot t (mkConst ``SysReg)
+  | _ => throwError "invalid system register"
+
 -- ============================================================================
 -- Mnemonic Category Elaborators
 -- ============================================================================
@@ -1704,6 +1711,10 @@ def elabInstr (stx : TSyntax `aarch64_instr) : AArch64ElabM Expr := withRef stx 
     let prfop ← elabPrefetchOp prf
     let addr ← elabPrfmMem m
     mkInstr (mkApp2 (mkConst ``Operation.PRFM) prfop addr)
+  | `(aarch64_instr| mrs $rt:aarch64_reg, $r:aarch64_sysreg) =>
+    setOperandWidth (toExpr RegWidth.W64)
+    let rt ← elabRegOrZr rt
+    mkInstr (mkApp2 (mkConst ``Operation.MRS) rt (← elabSysReg r))
   | `(aarch64_instr| brk $i:aarch64_imm) =>
     setOperandWidth (toExpr RegWidth.W64)
     mkInstr (mkApp (mkConst ``Operation.BRK) (← elabImmNat i (checkExceptionImmediate "brk")))

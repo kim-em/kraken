@@ -145,6 +145,7 @@ structure StatusFlags where
 structure MachineData where -- does not include code or program position
   regs : Reg64s := {}
   status : StatusFlags := .mk false false false false
+  tpidrEL0 : UInt64 := 0
   dmem : DataMem := ∅
   deriving Repr, BEq, DecidableEq
 
@@ -907,6 +908,7 @@ set_option maxHeartbeats 1000000
       next s
   | .NOP => next s
   | .PRFM _ _ => next s
+  | .MRS dst .TPIDR_EL0 => s.setRegOrZr dst s.tpidrEL0.toBitVec next
   | .BRK imm => .breakpoint (.ofNat 16 imm)
   | .UDF _ => .invalid_opcode
 
