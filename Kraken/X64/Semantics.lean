@@ -997,6 +997,30 @@ def Width.cvttsd2si : (n : Width) → BitVec 64 → n.type
   | .W32, a => X86Float.F64.cvtt32 a
   | .W16, a | .W8, a => (X86Float.F64.cvtt32 a).setWidth _
 
+/-- A VEX scalar fused multiply-add: the low `n` bits of `dst` become `op` of themselves, of the low
+`n` bits of `src2` and of the `n`-bit `src3`; bits `n` to 127 of `dst` are kept, and every bit from 128
+up is cleared. -/
+def MachineData.vexFmaScalar [Labels] [SymbolResolver] [AddressSize] (s : MachineData) (n : Width)
+    (dst src2 : AvxReg .W128) (src3 : AvxRegOrMem .W128) (op : n.type → n.type → n.type → n.type)
+    (p : Std.Rco Int64) (next : MachineData → Effects) : Effects :=
+  src3.interpScalar n s p (fun c s =>
+    let d := s.zmms.get dst
+    next (s.setAvxReg dst (d.replaceLow (op (d.take n.bits) ((s.zmms.get src2).take n.bits) c))))
+
+/-- `x * y + z` in single precision with one rounding, with the product negated if `negProduct` and
+`z` negated if `negAddend`. The result of a NaN operand is that NaN, quieted, whatever the negations
+(Intel SDM Vol. 1, Table 14-17), so only the other operands are negated, which is exact. -/
+def fmaNeg32 (negProduct negAddend : Bool) (x y z : BitVec 32) : BitVec 32 :=
+  let neg (b : Bool) (v : BitVec 32) := if b && !X86Float.F32.isNaN v then X86Float.F32.neg v else v
+  X86Float.F32.fma (neg negProduct x) y (neg negAddend z)
+
+/-- `x * y + z` in double precision with one rounding, with the product negated if `negProduct` and
+`z` negated if `negAddend`. The result of a NaN operand is that NaN, quieted, whatever the negations
+(Intel SDM Vol. 1, Table 14-17), so only the other operands are negated, which is exact. -/
+def fmaNeg64 (negProduct negAddend : Bool) (x y z : BitVec 64) : BitVec 64 :=
+  let neg (b : Bool) (v : BitVec 64) := if b && !X86Float.F64.isNaN v then X86Float.F64.neg v else v
+  X86Float.F64.fma (neg negProduct x) y (neg negAddend z)
+
 -- AVX Operations Interpreter
 def AvxOperation.interp [Labels] [SymbolResolver] [address_size : AddressSize]
   {w} (i : AvxOperation w) (p : Std.Rco Int64) (s : MachineData)
@@ -1099,6 +1123,55 @@ match i with
   | .vmovIn _ dst src => src.interp s p (fun v s => next (s.setAvxReg dst (v.zeroExtend _)))
   | .vmovq dst src => next (s.setAvxReg dst (((s.zmms.get src).take 64).zeroExtend _))
   | .vzeroupper => next { s with zmms := s.zmms.zeroUpper }
+  -- Fused multiply-adds in the default environment, on `a`, `b` and `c` from `dst`, `src2` and `src3`
+  | .vfmadd132ss dst src2 src3 =>
+    s.vexFmaScalar .W32 dst src2 src3 (fun a b c => fmaNeg32 false false a c b) p next
+  | .vfmadd132sd dst src2 src3 =>
+    s.vexFmaScalar .W64 dst src2 src3 (fun a b c => fmaNeg64 false false a c b) p next
+  | .vfmadd213ss dst src2 src3 =>
+    s.vexFmaScalar .W32 dst src2 src3 (fun a b c => fmaNeg32 false false b a c) p next
+  | .vfmadd213sd dst src2 src3 =>
+    s.vexFmaScalar .W64 dst src2 src3 (fun a b c => fmaNeg64 false false b a c) p next
+  | .vfmadd231ss dst src2 src3 =>
+    s.vexFmaScalar .W32 dst src2 src3 (fun a b c => fmaNeg32 false false b c a) p next
+  | .vfmadd231sd dst src2 src3 =>
+    s.vexFmaScalar .W64 dst src2 src3 (fun a b c => fmaNeg64 false false b c a) p next
+  | .vfmsub132ss dst src2 src3 =>
+    s.vexFmaScalar .W32 dst src2 src3 (fun a b c => fmaNeg32 false true a c b) p next
+  | .vfmsub132sd dst src2 src3 =>
+    s.vexFmaScalar .W64 dst src2 src3 (fun a b c => fmaNeg64 false true a c b) p next
+  | .vfmsub213ss dst src2 src3 =>
+    s.vexFmaScalar .W32 dst src2 src3 (fun a b c => fmaNeg32 false true b a c) p next
+  | .vfmsub213sd dst src2 src3 =>
+    s.vexFmaScalar .W64 dst src2 src3 (fun a b c => fmaNeg64 false true b a c) p next
+  | .vfmsub231ss dst src2 src3 =>
+    s.vexFmaScalar .W32 dst src2 src3 (fun a b c => fmaNeg32 false true b c a) p next
+  | .vfmsub231sd dst src2 src3 =>
+    s.vexFmaScalar .W64 dst src2 src3 (fun a b c => fmaNeg64 false true b c a) p next
+  | .vfnmadd132ss dst src2 src3 =>
+    s.vexFmaScalar .W32 dst src2 src3 (fun a b c => fmaNeg32 true false a c b) p next
+  | .vfnmadd132sd dst src2 src3 =>
+    s.vexFmaScalar .W64 dst src2 src3 (fun a b c => fmaNeg64 true false a c b) p next
+  | .vfnmadd213ss dst src2 src3 =>
+    s.vexFmaScalar .W32 dst src2 src3 (fun a b c => fmaNeg32 true false b a c) p next
+  | .vfnmadd213sd dst src2 src3 =>
+    s.vexFmaScalar .W64 dst src2 src3 (fun a b c => fmaNeg64 true false b a c) p next
+  | .vfnmadd231ss dst src2 src3 =>
+    s.vexFmaScalar .W32 dst src2 src3 (fun a b c => fmaNeg32 true false b c a) p next
+  | .vfnmadd231sd dst src2 src3 =>
+    s.vexFmaScalar .W64 dst src2 src3 (fun a b c => fmaNeg64 true false b c a) p next
+  | .vfnmsub132ss dst src2 src3 =>
+    s.vexFmaScalar .W32 dst src2 src3 (fun a b c => fmaNeg32 true true a c b) p next
+  | .vfnmsub132sd dst src2 src3 =>
+    s.vexFmaScalar .W64 dst src2 src3 (fun a b c => fmaNeg64 true true a c b) p next
+  | .vfnmsub213ss dst src2 src3 =>
+    s.vexFmaScalar .W32 dst src2 src3 (fun a b c => fmaNeg32 true true b a c) p next
+  | .vfnmsub213sd dst src2 src3 =>
+    s.vexFmaScalar .W64 dst src2 src3 (fun a b c => fmaNeg64 true true b a c) p next
+  | .vfnmsub231ss dst src2 src3 =>
+    s.vexFmaScalar .W32 dst src2 src3 (fun a b c => fmaNeg32 true true b c a) p next
+  | .vfnmsub231sd dst src2 src3 =>
+    s.vexFmaScalar .W64 dst src2 src3 (fun a b c => fmaNeg64 true true b c a) p next
   | .sha256rnds2 dst src =>
     src.interp s p (checkAlign := true) (fun abef s =>
     dst.interp s p (fun cdgh s =>

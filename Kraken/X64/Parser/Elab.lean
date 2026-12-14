@@ -740,6 +740,36 @@ def elabSseScalarOp (stx : TSyntax `x64_sse_scalar_op) : TermElabM Name := withR
     | "comi",  "sd" => pure ``AvxOperation.comisd
     | _, _          => throwError "invalid SSE scalar mnemonic"
 
+/-- The `AvxOperation` constructor of an `x64_fma_op`. -/
+def elabFmaOp (stx : TSyntax `x64_fma_op) : TermElabM Name := withRef stx do
+  let (stem, sfx) ← splitSuffixed stx
+  match stem ++ sfx with
+  | "vfmadd132ss"  => pure ``AvxOperation.vfmadd132ss
+  | "vfmadd132sd"  => pure ``AvxOperation.vfmadd132sd
+  | "vfmadd213ss"  => pure ``AvxOperation.vfmadd213ss
+  | "vfmadd213sd"  => pure ``AvxOperation.vfmadd213sd
+  | "vfmadd231ss"  => pure ``AvxOperation.vfmadd231ss
+  | "vfmadd231sd"  => pure ``AvxOperation.vfmadd231sd
+  | "vfmsub132ss"  => pure ``AvxOperation.vfmsub132ss
+  | "vfmsub132sd"  => pure ``AvxOperation.vfmsub132sd
+  | "vfmsub213ss"  => pure ``AvxOperation.vfmsub213ss
+  | "vfmsub213sd"  => pure ``AvxOperation.vfmsub213sd
+  | "vfmsub231ss"  => pure ``AvxOperation.vfmsub231ss
+  | "vfmsub231sd"  => pure ``AvxOperation.vfmsub231sd
+  | "vfnmadd132ss" => pure ``AvxOperation.vfnmadd132ss
+  | "vfnmadd132sd" => pure ``AvxOperation.vfnmadd132sd
+  | "vfnmadd213ss" => pure ``AvxOperation.vfnmadd213ss
+  | "vfnmadd213sd" => pure ``AvxOperation.vfnmadd213sd
+  | "vfnmadd231ss" => pure ``AvxOperation.vfnmadd231ss
+  | "vfnmadd231sd" => pure ``AvxOperation.vfnmadd231sd
+  | "vfnmsub132ss" => pure ``AvxOperation.vfnmsub132ss
+  | "vfnmsub132sd" => pure ``AvxOperation.vfnmsub132sd
+  | "vfnmsub213ss" => pure ``AvxOperation.vfnmsub213ss
+  | "vfnmsub213sd" => pure ``AvxOperation.vfnmsub213sd
+  | "vfnmsub231ss" => pure ``AvxOperation.vfnmsub231ss
+  | "vfnmsub231sd" => pure ``AvxOperation.vfnmsub231sd
+  | _              => throwError "invalid FMA mnemonic"
+
 /-- The `Operation` constructor for the stem of an `x64_bmi2_shift_op`. -/
 def elabBmi2ShiftOp : String → TermElabM Expr
   | "shlx" => pure (mkConst ``Operation.shlx)
@@ -1000,6 +1030,13 @@ private partial def elabInstrCore (stx : TSyntax `x64_instr) : TermElabM Expr :=
       let (dst, n) ← withOperandWidth n? (elabReg dst)
       let mk := if stem == "cvttss2si" then ``AvxOperation.cvttss2si else ``AvxOperation.cvttsd2si
       mkAppWidth (mkConst mk) #[n, dst, src]
+  | `(x64_instr| $op:x64_fma_op $src3:x64_avx_operand, $src2:x64_avx_reg, $dst:x64_avx_reg) =>
+    mkAvxInstr (width? := some .W128) do
+      let mk ← elabFmaOp op
+      let src3 ← elabAvxRegOrMem src3
+      let src2 ← elabAvxReg src2
+      let dst ← elabAvxReg dst
+      mkAppWidth (mkConst mk) #[dst, src2, src3]
   | `(x64_instr| sha256rnds2 $src:x64_avx_operand, $dst:x64_avx_operand) =>
     mkAvxInstr do
       let mk ← mkXmmOp ``AvxOperation.sha256rnds2

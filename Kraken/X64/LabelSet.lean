@@ -71,6 +71,12 @@ def AvxOperation.usedLabels {w} : AvxOperation w → List Label
   | .divsd _ m | .sqrtss _ m | .sqrtsd _ m | .minss _ m | .minsd _ m | .maxss _ m | .maxsd _ m
   | .cvtss2sd _ m | .cvtsd2ss _ m | .ucomiss _ m | .ucomisd _ m | .comiss _ m | .comisd _ m
   | .cvttss2si _ _ m | .cvttsd2si _ _ m => m.usedLabels
+  | .vfmadd132ss _ _ m | .vfmadd132sd _ _ m | .vfmadd213ss _ _ m | .vfmadd213sd _ _ m
+  | .vfmadd231ss _ _ m | .vfmadd231sd _ _ m | .vfmsub132ss _ _ m | .vfmsub132sd _ _ m
+  | .vfmsub213ss _ _ m | .vfmsub213sd _ _ m | .vfmsub231ss _ _ m | .vfmsub231sd _ _ m
+  | .vfnmadd132ss _ _ m | .vfnmadd132sd _ _ m | .vfnmadd213ss _ _ m | .vfnmadd213sd _ _ m
+  | .vfnmadd231ss _ _ m | .vfnmadd231sd _ _ m | .vfnmsub132ss _ _ m | .vfnmsub132sd _ _ m
+  | .vfnmsub213ss _ _ m | .vfnmsub213sd _ _ m | .vfnmsub231ss _ _ m | .vfnmsub231sd _ _ m => m.usedLabels
   | .vmovIn _ _ m | .movIn _ _ m | .cvtsi2ss _ _ m | .cvtsi2sd _ _ m => m.usedLabels
   | .vmovOut _ d _ | .movOut _ d _ => d.usedLabels
   | .vmovq _ _ | .movq _ _ | .vzeroupper => []

@@ -1630,6 +1630,31 @@ info: ⸨prog|
   cvttsd2si %xmm8, %r9d
 ⸩
 
+-- FMA3 scalar fused multiply-adds take `src3, src2, dst`, with xmm registers `src2` and `dst`.
+#guard ⸨instr| vfmadd231sd %xmm2, %xmm1, %xmm0 ⸩ =
+  Instr.avx .W64 .W128 (.vfmadd231sd (.xmm .mm0) (.xmm .mm1) (.avx (.xmm .mm2)))
+#guard ⸨instr| vfnmsub132ss 4(%rsp), %xmm3, %xmm4 ⸩ =
+  Instr.avx .W64 .W128 (.vfnmsub132ss (.xmm .mm4) (.xmm .mm3) (.mem ⟨some (.reg .rsp), none, .int64 4, none⟩))
+
+/-- error: type error: w128 != w256 -/
+#guard_msgs in
+#check ⸨prog| vfmadd213ss %xmm0, %ymm1, %xmm2 ⸩
+
+/--
+info: ⸨prog|
+  vfmadd132ss %xmm0, %xmm1, %xmm2
+  vfmsub213sd 8(%rsp), %xmm3, %xmm4
+  vfnmadd231ss (%rax), %xmm5, %xmm6
+  vfnmsub132sd %xmm7, %xmm8, %xmm9⸩ : List _root_.Directive
+-/
+#guard_msgs in
+#check ⸨prog|
+  vfmadd132ss %xmm0, %xmm1, %xmm2
+  vfmsub213sd 8(%rsp), %xmm3, %xmm4
+  vfnmadd231ss (%rax), %xmm5, %xmm6
+  vfnmsub132sd %xmm7, %xmm8, %xmm9
+⸩
+
 end sse_and_vex
 
 section prefetch_instructions

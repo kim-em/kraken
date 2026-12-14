@@ -390,6 +390,34 @@ inductive AvxOperation (w : AvxWidth)
   | vmovOut (n : Width) (_ : Dst n) (src : AvxReg w)
   | vmovq (_ : AvxReg w) (src : AvxReg w)
   | vzeroupper
+  -- FMA3 scalar fused multiply-adds on the low 32 (`ss`) or 64 (`sd`) bits, with one rounding:
+  -- `132` is `dst * src3 ± src2`, `213` is `src2 * dst ± src3` and `231` is `src2 * src3 ± dst`;
+  -- `fmsub` subtracts, `fnmadd` negates the product and `fnmsub` does both. They keep bits 32 or
+  -- 64 to 127 of `dst` and clear every bit from 128 up.
+  | vfmadd132ss (_ : AvxReg .W128) (src2 : AvxReg .W128) (src3 : AvxRegOrMem .W128)
+  | vfmadd132sd (_ : AvxReg .W128) (src2 : AvxReg .W128) (src3 : AvxRegOrMem .W128)
+  | vfmadd213ss (_ : AvxReg .W128) (src2 : AvxReg .W128) (src3 : AvxRegOrMem .W128)
+  | vfmadd213sd (_ : AvxReg .W128) (src2 : AvxReg .W128) (src3 : AvxRegOrMem .W128)
+  | vfmadd231ss (_ : AvxReg .W128) (src2 : AvxReg .W128) (src3 : AvxRegOrMem .W128)
+  | vfmadd231sd (_ : AvxReg .W128) (src2 : AvxReg .W128) (src3 : AvxRegOrMem .W128)
+  | vfmsub132ss (_ : AvxReg .W128) (src2 : AvxReg .W128) (src3 : AvxRegOrMem .W128)
+  | vfmsub132sd (_ : AvxReg .W128) (src2 : AvxReg .W128) (src3 : AvxRegOrMem .W128)
+  | vfmsub213ss (_ : AvxReg .W128) (src2 : AvxReg .W128) (src3 : AvxRegOrMem .W128)
+  | vfmsub213sd (_ : AvxReg .W128) (src2 : AvxReg .W128) (src3 : AvxRegOrMem .W128)
+  | vfmsub231ss (_ : AvxReg .W128) (src2 : AvxReg .W128) (src3 : AvxRegOrMem .W128)
+  | vfmsub231sd (_ : AvxReg .W128) (src2 : AvxReg .W128) (src3 : AvxRegOrMem .W128)
+  | vfnmadd132ss (_ : AvxReg .W128) (src2 : AvxReg .W128) (src3 : AvxRegOrMem .W128)
+  | vfnmadd132sd (_ : AvxReg .W128) (src2 : AvxReg .W128) (src3 : AvxRegOrMem .W128)
+  | vfnmadd213ss (_ : AvxReg .W128) (src2 : AvxReg .W128) (src3 : AvxRegOrMem .W128)
+  | vfnmadd213sd (_ : AvxReg .W128) (src2 : AvxReg .W128) (src3 : AvxRegOrMem .W128)
+  | vfnmadd231ss (_ : AvxReg .W128) (src2 : AvxReg .W128) (src3 : AvxRegOrMem .W128)
+  | vfnmadd231sd (_ : AvxReg .W128) (src2 : AvxReg .W128) (src3 : AvxRegOrMem .W128)
+  | vfnmsub132ss (_ : AvxReg .W128) (src2 : AvxReg .W128) (src3 : AvxRegOrMem .W128)
+  | vfnmsub132sd (_ : AvxReg .W128) (src2 : AvxReg .W128) (src3 : AvxRegOrMem .W128)
+  | vfnmsub213ss (_ : AvxReg .W128) (src2 : AvxReg .W128) (src3 : AvxRegOrMem .W128)
+  | vfnmsub213sd (_ : AvxReg .W128) (src2 : AvxReg .W128) (src3 : AvxRegOrMem .W128)
+  | vfnmsub231ss (_ : AvxReg .W128) (src2 : AvxReg .W128) (src3 : AvxRegOrMem .W128)
+  | vfnmsub231sd (_ : AvxReg .W128) (src2 : AvxReg .W128) (src3 : AvxRegOrMem .W128)
   -- SHA extensions
   | sha256rnds2 (_ : AvxDst .W128) (src : AvxRegOrMem .W128)  -- reads xmm0 implicitly
   | sha256msg1 (_ : AvxDst .W128) (src : AvxRegOrMem .W128)

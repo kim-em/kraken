@@ -1087,6 +1087,45 @@ private def delabCvtts2si (stem : String) (aw : Width) (w? : Option AvxWidth) :
   let src ← withNaryArg 3 (delabAvxRegOrMem aw)
   `(x64_instr| $op:x64_cvtts2si_op $src:x64_avx_operand, $dst:x64_reg)
 
+/-- Delaborate the operands of an FMA3 scalar fused multiply-add. -/
+private def delabFmaOp (stem sfx : String) (aw : Width) (w? : Option AvxWidth) :
+    X64DelabM (TSyntax `x64_instr) := do
+  unless w? == some .W128 do failure
+  let op := mkSuffixed `x64_fma_op stem sfx
+  let dst ← withNaryArg 1 delabAvxReg
+  let src2 ← withNaryArg 2 delabAvxReg
+  let src3 ← withNaryArg 3 (delabAvxRegOrMem aw)
+  `(x64_instr| $op:x64_fma_op $src3:x64_avx_operand, $src2:x64_avx_reg, $dst:x64_avx_reg)
+
+/-- Delaborate an FMA3 `AvxOperation w` inside `Instr.avx aw w op` into an `x64_instr`. -/
+private def delabFmaOperation (aw : Width) (w? : Option AvxWidth) : X64DelabM (TSyntax `x64_instr) := do
+  match_expr ← getExpr with
+  | AvxOperation.vfmadd132ss  _ _ _ _ => delabFmaOp "vfmadd"  "132ss" aw w?
+  | AvxOperation.vfmadd132sd  _ _ _ _ => delabFmaOp "vfmadd"  "132sd" aw w?
+  | AvxOperation.vfmadd213ss  _ _ _ _ => delabFmaOp "vfmadd"  "213ss" aw w?
+  | AvxOperation.vfmadd213sd  _ _ _ _ => delabFmaOp "vfmadd"  "213sd" aw w?
+  | AvxOperation.vfmadd231ss  _ _ _ _ => delabFmaOp "vfmadd"  "231ss" aw w?
+  | AvxOperation.vfmadd231sd  _ _ _ _ => delabFmaOp "vfmadd"  "231sd" aw w?
+  | AvxOperation.vfmsub132ss  _ _ _ _ => delabFmaOp "vfmsub"  "132ss" aw w?
+  | AvxOperation.vfmsub132sd  _ _ _ _ => delabFmaOp "vfmsub"  "132sd" aw w?
+  | AvxOperation.vfmsub213ss  _ _ _ _ => delabFmaOp "vfmsub"  "213ss" aw w?
+  | AvxOperation.vfmsub213sd  _ _ _ _ => delabFmaOp "vfmsub"  "213sd" aw w?
+  | AvxOperation.vfmsub231ss  _ _ _ _ => delabFmaOp "vfmsub"  "231ss" aw w?
+  | AvxOperation.vfmsub231sd  _ _ _ _ => delabFmaOp "vfmsub"  "231sd" aw w?
+  | AvxOperation.vfnmadd132ss _ _ _ _ => delabFmaOp "vfnmadd" "132ss" aw w?
+  | AvxOperation.vfnmadd132sd _ _ _ _ => delabFmaOp "vfnmadd" "132sd" aw w?
+  | AvxOperation.vfnmadd213ss _ _ _ _ => delabFmaOp "vfnmadd" "213ss" aw w?
+  | AvxOperation.vfnmadd213sd _ _ _ _ => delabFmaOp "vfnmadd" "213sd" aw w?
+  | AvxOperation.vfnmadd231ss _ _ _ _ => delabFmaOp "vfnmadd" "231ss" aw w?
+  | AvxOperation.vfnmadd231sd _ _ _ _ => delabFmaOp "vfnmadd" "231sd" aw w?
+  | AvxOperation.vfnmsub132ss _ _ _ _ => delabFmaOp "vfnmsub" "132ss" aw w?
+  | AvxOperation.vfnmsub132sd _ _ _ _ => delabFmaOp "vfnmsub" "132sd" aw w?
+  | AvxOperation.vfnmsub213ss _ _ _ _ => delabFmaOp "vfnmsub" "213ss" aw w?
+  | AvxOperation.vfnmsub213sd _ _ _ _ => delabFmaOp "vfnmsub" "213sd" aw w?
+  | AvxOperation.vfnmsub231ss _ _ _ _ => delabFmaOp "vfnmsub" "231ss" aw w?
+  | AvxOperation.vfnmsub231sd _ _ _ _ => delabFmaOp "vfnmsub" "231sd" aw w?
+  | _ => failure
+
 /-- Delaborate an `AvxOperation w` inside `Instr.avx aw w op` into an `x64_instr`. -/
 private def delabAvxOperation (aw : Width) (w? : Option AvxWidth) : X64DelabM (TSyntax `x64_instr) := do
   match_expr ← getExpr with
@@ -1183,7 +1222,7 @@ private def delabAvxOperation (aw : Width) (w? : Option AvxWidth) : X64DelabM (T
   | AvxOperation.vzeroupper _ =>
     unless w? == some .W128 do failure
     `(x64_instr| vzeroupper)
-  | _ => failure
+  | _ => delabFmaOperation aw w?
 
 /-- Delaborate an `Instr` into an `x64_instr`. Fails for open or non-canonical instructions so the enclosing
     `delabDirective` falls back to `❰t❱`. -/

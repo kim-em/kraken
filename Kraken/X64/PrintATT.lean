@@ -172,6 +172,8 @@ def operation {w} (aw : Width) (op : Operation w) : String :=
 def avxOperation {w} (aw : Width) (op : AvxOperation w) : String :=
   let two (mn : String) {w} (d x : AvxRegOrMem w) := s!"{mn} {avxRm aw x}, {avxRm aw d}"
   let scalar (mn : String) (d : AvxReg .W128) (x : AvxRegOrMem .W128) := s!"{mn} {avxRm aw x}, {avxReg d}"
+  let fma (mn : String) (d a : AvxReg .W128) (x : AvxRegOrMem .W128) :=
+    s!"{mn} {avxRm aw x}, {avxReg a}, {avxReg d}"
   -- A memory source does not determine the width of the integer.
   let intSuffix {n} : RegOrMem n → String | .reg _ => "" | .mem _ => suffix n
   match op with
@@ -236,6 +238,30 @@ def avxOperation {w} (aw : Width) (op : AvxOperation w) : String :=
   | .vmovOut n d x => s!"{vmovName n} {avxReg x}, {rm aw d}"
   | .vmovq d x => s!"vmovq {avxReg x}, {avxReg d}"
   | .vzeroupper => "vzeroupper"
+  | .vfmadd132ss d a x => fma "vfmadd132ss" d a x
+  | .vfmadd132sd d a x => fma "vfmadd132sd" d a x
+  | .vfmadd213ss d a x => fma "vfmadd213ss" d a x
+  | .vfmadd213sd d a x => fma "vfmadd213sd" d a x
+  | .vfmadd231ss d a x => fma "vfmadd231ss" d a x
+  | .vfmadd231sd d a x => fma "vfmadd231sd" d a x
+  | .vfmsub132ss d a x => fma "vfmsub132ss" d a x
+  | .vfmsub132sd d a x => fma "vfmsub132sd" d a x
+  | .vfmsub213ss d a x => fma "vfmsub213ss" d a x
+  | .vfmsub213sd d a x => fma "vfmsub213sd" d a x
+  | .vfmsub231ss d a x => fma "vfmsub231ss" d a x
+  | .vfmsub231sd d a x => fma "vfmsub231sd" d a x
+  | .vfnmadd132ss d a x => fma "vfnmadd132ss" d a x
+  | .vfnmadd132sd d a x => fma "vfnmadd132sd" d a x
+  | .vfnmadd213ss d a x => fma "vfnmadd213ss" d a x
+  | .vfnmadd213sd d a x => fma "vfnmadd213sd" d a x
+  | .vfnmadd231ss d a x => fma "vfnmadd231ss" d a x
+  | .vfnmadd231sd d a x => fma "vfnmadd231sd" d a x
+  | .vfnmsub132ss d a x => fma "vfnmsub132ss" d a x
+  | .vfnmsub132sd d a x => fma "vfnmsub132sd" d a x
+  | .vfnmsub213ss d a x => fma "vfnmsub213ss" d a x
+  | .vfnmsub213sd d a x => fma "vfnmsub213sd" d a x
+  | .vfnmsub231ss d a x => fma "vfnmsub231ss" d a x
+  | .vfnmsub231sd d a x => fma "vfnmsub231sd" d a x
   | .sha256rnds2 d x => s!"sha256rnds2 %xmm0, {avxRm aw x}, {avxRm aw d}"
   | .sha256msg1 d x => two "sha256msg1" d x
   | .sha256msg2 d x => two "sha256msg2" d x

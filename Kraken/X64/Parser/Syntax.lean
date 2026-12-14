@@ -255,6 +255,11 @@ declare_affixes sse_ss_sd
   | /-- Scalar single-precision floating-point (the low 32 bits). -/       "ss"
   | /-- Scalar double-precision floating-point (the low 64 bits). -/       "sd"
 
+declare_affixes fma_order
+  | /-- Fused multiply-add of `dst * src3` and `src2`. -/                   "132"
+  | /-- Fused multiply-add of `src2 * dst` and `src3`. -/                   "213"
+  | /-- Fused multiply-add of `src2 * src3` and `dst`. -/                   "231"
+
 declare_affixes avx_dqa
   | /-- Default aligned packed integer move. -/                           ""
   | /-- 32-bit doubleword elements. -/                                    "32"
@@ -452,6 +457,17 @@ syntax_affixed (suffixes := lq) "cvttss2si" : x64_cvtts2si_op
 /-- Convert a double-precision value to a signed integer, truncating. -/
 syntax_affixed (suffixes := lq) "cvttsd2si" : x64_cvtts2si_op
 
+/-- FMA3 scalar fused multiply-add mnemonics (`src3, src2, dst`, with xmm registers `src2` and `dst`). -/
+declare_syntax_cat x64_fma_op (behavior := both)
+/-- Fused multiply-add, with one rounding. -/
+syntax_affixed (suffixes := fma_order, sse_ss_sd) "vfmadd" : x64_fma_op
+/-- Fused multiply-subtract (the product minus the addend), with one rounding. -/
+syntax_affixed (suffixes := fma_order, sse_ss_sd) "vfmsub" : x64_fma_op
+/-- Fused negated multiply-add (the addend minus the product), with one rounding. -/
+syntax_affixed (suffixes := fma_order, sse_ss_sd) "vfnmadd" : x64_fma_op
+/-- Fused negated multiply-subtract (minus the product, minus the addend), with one rounding. -/
+syntax_affixed (suffixes := fma_order, sse_ss_sd) "vfnmsub" : x64_fma_op
+
 /-- SSE/AVX vector instruction mnemonics taking an 8-bit immediate (`$imm, src, dst`). -/
 declare_syntax_cat x64_avx_imm_op (behavior := both)
 /-- Shuffle packed doublewords (SSE2). -/
@@ -644,6 +660,7 @@ syntax withPosition(&"sha256rnds2" ppSpace lineEq x64_avx_operand ", " lineEq x6
 syntax withPosition(x64_sse_scalar_op ppSpace lineEq x64_avx_operand ", " lineEq x64_avx_reg) : x64_instr
 syntax withPosition(x64_cvtsi2s_op ppSpace lineEq x64_operand ", " lineEq x64_avx_reg) : x64_instr
 syntax withPosition(x64_cvtts2si_op ppSpace lineEq x64_avx_operand ", " lineEq x64_reg) : x64_instr
+syntax withPosition(x64_fma_op ppSpace lineEq x64_avx_operand ", " lineEq x64_avx_reg ", " lineEq x64_avx_reg) : x64_instr
 syntax withPosition(&"sha256rnds2" ppSpace lineEq x64_avx_reg ", "  x64_avx_operand ", " lineEq x64_avx_operand) : x64_instr
 syntax withPosition(x64_avx3_op ppSpace lineEq x64_avx_operand ", " lineEq x64_avx_operand ", " lineEq x64_avx_operand) : x64_instr
 syntax withPosition(x64_avx_imm_op ppSpace lineEq x64_imm ", " lineEq x64_avx_operand ", " lineEq x64_avx_operand) : x64_instr
