@@ -30,6 +30,6 @@ root = "Att2Intel"
 supportInterpreter = true
 
 [[require]]
-name = "x86float"
-git = "https://github.com/kim-em/lean-x86-float"
-rev = "6e4f0bc525ceb0993ae1547918fce7fba4172388"
+name = "hardwarefloat"
+git = "https://github.com/kim-em/lean-hardware-float"
+rev = "c4fd9b38ce90205e0c155661a3ebf4f35169ee9c"
