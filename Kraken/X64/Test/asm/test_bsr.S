@@ -23,13 +23,15 @@ movq $0xAABBCCDDEEFF0000, %rdi
 movw $0x0240, %ax
 bsrw %ax, %di                    # rdi low 16 = 9
 
-# ----- Zero source leaves destination unmodified (even upper 32 bits on bsrl) and sets ZF=1 -----
+# ----- Zero source leaves destination unmodified and sets ZF=1 -----
+# At 32 bits some older processors clear the upper half, which Kraken leaves open: r10 starts with
+# it clear.
 movq $0, %rax
 movq $0x1122334455667788, %r9
-movq $0x99AABBCCDDEEFF11, %r10
+movl $0xDDEEFF11, %r10d
 movq $0x123456789ABCDEF0, %r11
 bsrq %rax, %r9                   # r9 unmodified, ZF = 1
-bsrl %eax, %r10d                 # r10 unmodified (including upper 32 bits), ZF = 1
+bsrl %eax, %r10d                 # r10 unmodified, ZF = 1
 bsrw %ax, %r11w                  # r11 unmodified, ZF = 1
 
 # ----- Memory operand -----

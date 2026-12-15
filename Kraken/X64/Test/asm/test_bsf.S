@@ -19,9 +19,11 @@ movabsq $0xAABBCCDDEEFF0000, %rdi
 movw $0x0240, %ax
 bsfw %ax, %di
 
+# A zero source leaves the destination unchanged, except that at 32 bits some older processors
+# clear its upper half, which Kraken leaves open: the 32-bit destinations start with it clear.
 movq $0, %rax
 movabsq $0x1122334455667788, %r9
-movabsq $0x99AABBCCDDEEFF11, %r10
+movl $0xDDEEFF11, %r10d
 movabsq $0x123456789ABCDEF0, %r11
 bsfq %rax, %r9
 setz %r13b
@@ -38,7 +40,7 @@ popq %rax
 
 movq $0, %rax
 pushq %rax
-movabsq $0xCAFEBABE12345678, %r14
+movl $0x12345678, %r14d
 bsfl (%rsp), %r14d
 setz %r15b
 popq %rax
