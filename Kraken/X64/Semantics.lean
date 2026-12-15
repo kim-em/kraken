@@ -170,7 +170,7 @@ def RegZmms.set512 (regs : RegZmms) (r : RegMm) (v : AvxWidth.W512.type) : RegZm
   | .mm28 => { regs with zmm28 := v } | .mm29 => { regs with zmm29 := v }
   | .mm30 => { regs with zmm30 := v } | .mm31 => { regs with zmm31 := v }
 
-def RegZmms.get (s : RegZmms) {w} (r : AvxReg w) : w.type :=
+@[kstep] def RegZmms.get (s : RegZmms) {w} (r : AvxReg w) : w.type :=
   (s.get512 r.base).take w.bits
 
 def RegZmms.set (s : RegZmms) {w} (r : AvxReg w) (v : w.type) : RegZmms := match r with
@@ -183,7 +183,7 @@ def RegZmms.zeroUpper (s : RegZmms) : RegZmms :=
   [RegMm.mm0, .mm1, .mm2, .mm3, .mm4, .mm5, .mm6, .mm7, .mm8, .mm9, .mm10, .mm11, .mm12, .mm13,
     .mm14, .mm15].foldl (fun s r => s.set512 r (((s.get512 r).take 128).zeroExtend 512)) s
 
-def RegZmms.setLegacy (s : RegZmms) {w} (r : AvxReg w) (v : w.type) : RegZmms := match r with
+@[kstep] def RegZmms.setLegacy (s : RegZmms) {w} (r : AvxReg w) (v : w.type) : RegZmms := match r with
   | .zmm r => s.set512 r v  -- impossible
   | .ymm r => s.set512 r ((s.get512 r).replaceLow v)  -- impossible
   | .xmm r => s.set512 r ((s.get512 r).replaceLow v)
@@ -325,7 +325,7 @@ match o with
   | .reg r => ret (s.regs.get r) s
   | .mem a => s.load ((a.interp s.regs p).zeroExtend _) w ret
 
-def AvxRegOrMem.interp {w} [Labels] [AddressSize]
+@[kstep] def AvxRegOrMem.interp {w} [Labels] [AddressSize]
   (o : AvxRegOrMem w) (s : MachineData) (p : Std.Rco Int64)
   (ret : w.type → MachineData → Effects) (checkAlign : Bool := false) :=
 match o with
@@ -339,7 +339,7 @@ def MachineData.setReg (s : MachineData) {w} (r : Reg w) (v : w.type) : MachineD
 def MachineData.setAvxReg (s : MachineData) {w : AvxWidth} (r : AvxReg w) (v : w.type) : MachineData :=
   { s with zmms := s.zmms.set r v }
 
-def MachineData.setAvxLegacyReg (s : MachineData) {w : AvxWidth} (r : AvxReg w) (v : w.type) : MachineData :=
+@[kstep] def MachineData.setAvxLegacyReg (s : MachineData) {w : AvxWidth} (r : AvxReg w) (v : w.type) : MachineData :=
   { s with zmms := s.zmms.setLegacy r v }
 
 @[kstep]
@@ -353,7 +353,7 @@ match d with
   | .avx r => ret (s.setAvxReg r v)
   | .mem a => s.storeAvx ((a.interp s.regs p).zeroExtend _) v ret checkAlign
 
-def MachineData.setAvxLegacy {w} [Labels] [AddressSize] (s : MachineData) (d : AvxDst w) (v : w.type) (p : Std.Rco Int64) (ret : MachineData → Effects) (checkAlign : Bool := false) : Effects :=
+@[kstep] def MachineData.setAvxLegacy {w} [Labels] [AddressSize] (s : MachineData) (d : AvxDst w) (v : w.type) (p : Std.Rco Int64) (ret : MachineData → Effects) (checkAlign : Bool := false) : Effects :=
 match d with
   | .avx r => ret (s.setAvxLegacyReg r v)
   | .mem a => s.storeAvx ((a.interp s.regs p).zeroExtend _) v ret checkAlign
@@ -848,7 +848,7 @@ def MachineData.movScalar [Labels] [AddressSize] (s : MachineData) (n : Width) (
   | .mem a, .mem b => (RegOrMem.mem b : RegOrMem n).interp s p (fun v s => s.set (.mem a) v p next)
 
 /-- The low `n` bits of an xmm register, or `n` bits of memory: the source of a scalar operation. -/
-def AvxRegOrMem.interpScalar [Labels] [AddressSize] (src : AvxRegOrMem .W128) (n : Width)
+@[kstep] def AvxRegOrMem.interpScalar [Labels] [AddressSize] (src : AvxRegOrMem .W128) (n : Width)
     (s : MachineData) (p : Std.Rco Int64) (ret : n.type → MachineData → Effects) : Effects :=
   match src with
   | .avx r => ret ((s.zmms.get r).take n.bits) s
@@ -856,7 +856,7 @@ def AvxRegOrMem.interpScalar [Labels] [AddressSize] (src : AvxRegOrMem .W128) (n
 
 /-- A legacy SSE scalar operation: the low `m` bits of `dst` become `op` of themselves and of the
 `n`-bit source; every other bit of `dst` is kept. -/
-def MachineData.sseScalar [Labels] [AddressSize] (s : MachineData) (n m : Width) (dst : AvxReg .W128)
+@[kstep] def MachineData.sseScalar [Labels] [AddressSize] (s : MachineData) (n m : Width) (dst : AvxReg .W128)
     (src : AvxRegOrMem .W128) (op : m.type → n.type → m.type) (p : Std.Rco Int64)
     (next : MachineData → Effects) : Effects :=
   src.interpScalar n s p (fun b s =>
@@ -894,7 +894,7 @@ def Width.cvttsd2si : (n : Width) → BitVec 64 → n.type
   | .W16, a | .W8, a => (X86Float.F64.cvtt32 a).setWidth _
 
 -- AVX Operations Interpreter
-def AvxOperation.interp [Labels] [address_size : AddressSize]
+@[kstep] def AvxOperation.interp [Labels] [address_size : AddressSize]
   {w} (i : AvxOperation w) (p : Std.Rco Int64) (s : MachineData)
   (next : MachineData → Effects) : Effects :=
 match i with
