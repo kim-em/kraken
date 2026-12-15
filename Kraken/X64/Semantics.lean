@@ -431,6 +431,19 @@ def MachineData.repString [address_size : AddressSize]
       next (if clear then (Reg64.rcx :: rs).foldl (fun s r => s.stepString r 0) s else s)
   else repeatString step count s next
 
+/-- The destination of `bsf` and `bsr`: the bit index `v` if the source is nonzero. For a zero
+source both manuals leave the destination unchanged, but at 32 bits some older processors clear
+its upper half (Intel SDM, BSF and BSR, footnote 1), so there the upper half is either kept or
+cleared. -/
+@[kstep] def MachineData.bitScan (s : MachineData) {w} (dst : Reg w) (zero : Bool) (v : w.type)
+    (next : MachineData → Effects) : Effects :=
+  if zero then
+    match (generalizing := false) (motive := Width → Effects) w with
+    | .W32 =>
+      undefined fun clear : Bool => if clear then next (s.setReg dst (s.regs.get dst)) else next s
+    | _ => next s
+  else next (s.setReg dst v)
+
 set_option maxHeartbeats 1000000
 @[kstep] def Operation.interp [Labels] [address_size : AddressSize]
   {w} (i : Operation w) (p : Std.Rco Int64) (s : MachineData)
@@ -755,14 +768,13 @@ set_option maxHeartbeats 1000000
     src.interp s p (fun a s =>
     undefined (fun (status : StatusFlags) =>
     let zf := a == 0
-    let s := if zf then s else s.setReg dst a.ctz
-    next { s with status := { status with zf } }))
+    s.bitScan dst zf a.ctz (fun s => next { s with status := { status with zf } })))
   | .bsr dst src =>
     src.interp s p (fun a s =>
     undefined (fun (status : StatusFlags) =>
     let zf := a == 0
-    let s := if zf then s else s.setReg dst (BitVec.ofNat w.bits (w.bits - 1) - a.clz)
-    next { s with status := { status with zf } }))
+    s.bitScan dst zf (BitVec.ofNat w.bits (w.bits - 1) - a.clz)
+      (fun s => next { s with status := { status with zf } })))
   | .popcnt dst src =>
     src.interp s p (fun a s =>
     let v := a.cpop
