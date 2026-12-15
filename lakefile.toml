@@ -30,8 +30,9 @@ root = "Att2Intel"
 supportInterpreter = true
 
 # kim-em/lean-hardware-float (formerly lean-x86-float) at a commit before its Lake package was
-# renamed from `x86float` to `hardwarefloat`, so it is still required as `x86float`.
+# renamed from `x86float` to `hardwarefloat`, so it is still required as `x86float`. The commit is
+# `6e4f0bc` with its toolchain bumped to v4.37.0 (branch `x86float-v4.37.0`).
 [[require]]
 name = "x86float"
 git = "https://github.com/kim-em/lean-hardware-float"
-rev = "6e4f0bc525ceb0993ae1547918fce7fba4172388"
+rev = "3fe1b4d66a09d1aa000561f93d3159daa9de801e"
