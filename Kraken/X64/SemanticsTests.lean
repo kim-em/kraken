@@ -84,6 +84,39 @@ private def busy : MachineData :=
   accessChecks (Operation.interp (w := .W64) (.prefetch h ⟨none, none, .int64 0⟩) ⟨0, 1⟩ busy
     (fun s => .done ⟨s, 1⟩) (fun _ _ => .unimplemented "jump")) == some ([], []))
 
+/-! `bsf` and `bsr` with a zero source keep the destination; at 32 bits its upper half is either
+kept or cleared. With a nonzero source they write the bit index. -/
+
+/-- `op` run with the nondeterministic choices taken from `h`. -/
+private def runOpWith {w} (h : UInt64) (op : Operation w) (s : MachineData) : Option MachineData :=
+  let : Labels := ⟨fun _ => none⟩
+  let : AddressSize := ⟨.W64⟩
+  (op.interp ⟨0, 1⟩ s (fun s => .done ⟨s, 1⟩) (fun _ _ => .unimplemented "jump")).run h
+    |>.toOption.map (·.data)
+
+private def scanDst : MachineData := { s with regs := { rax := 0, rcx := 0x1122334455667788 } }
+
+#guard [0, 1].all fun h =>
+  [Operation.bsf (.low .rcx .W64) (.reg (.low .rax .W64)),
+   .bsr (.low .rcx .W64) (.reg (.low .rax .W64))].all fun op =>
+    (runOpWith h op scanDst).map (·.regs.rcx) == some 0x1122334455667788
+#guard [0, 1].all fun h =>
+  [Operation.bsf (.low .rcx .W16) (.reg (.low .rax .W16)),
+   .bsr (.low .rcx .W16) (.reg (.low .rax .W16))].all fun op =>
+    (runOpWith h op scanDst).map (·.regs.rcx) == some 0x1122334455667788
+#guard [Operation.bsf (.low .rcx .W32) (.reg (.low .rax .W32)),
+   .bsr (.low .rcx .W32) (.reg (.low .rax .W32))].all fun op =>
+    ([0, 1].map fun h => (runOpWith h op scanDst).map (·.regs.rcx)) ==
+      [some 0x1122334455667788, some 0x55667788]
+#guard (runOpWith 0 (Operation.bsf (.low .rcx .W32) (.reg (.low .rax .W32)))
+    { scanDst with regs := { scanDst.regs with rax := 0x50 } }).map (·.regs.rcx) == some 4
+#guard (runOpWith 0 (Operation.bsr (.low .rcx .W32) (.reg (.low .rax .W32)))
+    { scanDst with regs := { scanDst.regs with rax := 0x50 } }).map (·.regs.rcx) == some 6
+#guard [0, 1].all fun h =>
+  [Operation.bsf (.low .rcx .W32) (.reg (.low .rax .W32)),
+   .bsr (.low .rcx .W32) (.reg (.low .rax .W32))].all fun op =>
+    (runOpWith h op scanDst).map (·.status.zf) == some true
+
 /-! `interp!` and `jcc` resolve labels through the `Labels` instance. -/
 
 @[instance_reducible] private def known : Labels := ⟨fun l => if l == "known" then some 16 else none⟩
