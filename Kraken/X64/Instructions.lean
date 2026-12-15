@@ -57,6 +57,8 @@ def AvxOperation.accessesMemory {w : AvxWidth} : AvxOperation w → Bool
   | .movups d s | .vmovups d s | .movaps d s | .vmovaps d s | .movapd d s | .vmovdqa d s
   | .subps d s | .addps d s | .movdqu d s | .movdqa d s | .paddd d s | .pshufb d s
   | .vmovdqu d s | .vmovdqu32 d s | .vmovdqa32 d s
+  | .andps d s | .andpd d s | .andnps d s | .andnpd d s | .orps d s | .orpd d s | .xorps d s
+  | .xorpd d s | .pand d s | .pandn d s | .por d s | .pxor d s
   | .pshufd d s _ | .palignr d s _ | .pblendw d s _ | .vprord d s _ | .vpsrld d s _ =>
     d.isMem || s.isMem
   | .movss d s | .movsd d s | .sha256rnds2 d s | .sha256msg1 d s | .sha256msg2 d s =>
