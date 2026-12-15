@@ -100,12 +100,15 @@ elab_rules : tactic
 
       let step1Id := mkIdent `step1
       let withResolverId := mkIdent `Kraken.Executable.withResolver
+      let a64WithResolverId := mkIdent `Kraken.AArch64.Executable.withResolver
 
-      -- The executable may be linked against a symbol resolver (x64 only).
+      -- The executable may be linked against a symbol resolver.
       evalTactic (← `(tactic|
         (let ss := $s
          first
            | change (Eventually ($step1Id:ident ($withResolverId:ident (Kraken.Layout.apply $p _) _)) _
+               ⟨ss, (Kraken.Layout.apply $p _).startAddr⟩)
+           | change (Eventually ($step1Id:ident ($a64WithResolverId:ident (Kraken.Layout.apply $p _) _)) _
                ⟨ss, (Kraken.Layout.apply $p _).startAddr⟩)
            | change (Eventually ($step1Id:ident (Kraken.Layout.apply $p _)) _
                ⟨ss, (Kraken.Layout.apply $p _).startAddr⟩)
@@ -439,10 +442,11 @@ partial def evalSymKStep : Grind.GrindTactic :=
     -- Each architecture's `step1` has a `step_at` lemma in the same namespace.
     let .const (.str ns "step1") _ := trans.getAppFn | return none
     unless trans.getAppNumArgs == 1 do return none
-    -- A linked executable `Executable.withResolver exe R` (x64 only) steps like `exe` under `R`.
+    -- A linked executable `Executable.withResolver exe R` steps like `exe` under `R`.
     let (exe, resolver?) :=
       let exe := trans.getArg! 0
-      if exe.isAppOfArity `Kraken.Executable.withResolver 2 then
+      if exe.isAppOfArity `Kraken.Executable.withResolver 2 ||
+          exe.isAppOfArity `Kraken.AArch64.Executable.withResolver 2 then
         (exe.getArg! 0, some (exe.getArg! 1))
       else (exe, none)
     let_expr Kraken.Layout.apply _ _ p _ := exe | return none

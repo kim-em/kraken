@@ -1080,6 +1080,27 @@ def Executable.directivesFromLabel (e : Executable) (l : Label) : List (Kraken.S
 def Executable.resolver (e : Executable) : SymbolResolver :=
   { symbol? m l := e.resolve? (.sym m l) }
 
+/-- `e` with the symbol values of `R`. `Program.toExecutable` resolves no symbols. -/
+def Executable.withResolver (e : Executable) (R : SymbolResolver) : Executable :=
+  { e with resolve? | .sym m l => R.symbol? m l | _ => none }
+
+@[simp] theorem Executable.resolver_withResolver (e : Executable) (R : SymbolResolver) :
+    (Executable.withResolver e R).resolver = R := rfl
+
+@[simp] theorem Executable.withAddresses_withResolver (e : Executable) (R : SymbolResolver) :
+    (Executable.withResolver e R).withAddresses = e.withAddresses := by
+  simp only [Kraken.Executable.withAddresses_eq_mapIdx]
+  rfl
+
+@[simp] theorem Executable.labels_withResolver (e : Executable) (R : SymbolResolver) :
+    (Executable.withResolver e R).labels = e.labels := by
+  simp only [Kraken.Executable.labels, withAddresses_withResolver]
+
+@[simp] theorem Executable.directivesAtAddress_withResolver (e : Executable) (R : SymbolResolver)
+    (a : Int64) :
+    (Executable.withResolver e R).directivesAtAddress a = e.directivesAtAddress a := by
+  simp only [Kraken.Executable.directivesAtAddress, withAddresses_withResolver]
+
 def Executable.step (e : Executable) (s : MachineState) (ret : MachineState → Effects) : Effects :=
   let := e.labels
   let := e.resolver
