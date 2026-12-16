@@ -14,7 +14,7 @@ meta import Kraken.X64.Syntax
 public import Kraken.X64.SIMD
 public import Lean.ToExpr
 public import X86Float.API
-meta import Lean.Elab.Deriving.ToExpr
+meta import Lean.Elab.Deriving.Meta.ToExpr
 
 @[expose] public section
 

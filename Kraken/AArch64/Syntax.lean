@@ -3,7 +3,7 @@ module
 import Kraken.Attribute
 public import Kraken.Layout
 public import Lean.ToExpr
-meta import Lean.Elab.Deriving.ToExpr
+meta import Lean.Elab.Deriving.Meta.ToExpr
 
 @[expose] public section
 
