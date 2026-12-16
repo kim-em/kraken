@@ -1031,6 +1031,12 @@ private def delabAvxOperation (aw : Width) (w? : Option AvxWidth) : X64DelabM (T
   | AvxOperation.pandn       _ _ _ => delabAvxBinOp (← `(x64_avx_op| pandn))       aw
   | AvxOperation.por         _ _ _ => delabAvxBinOp (← `(x64_avx_op| por))         aw
   | AvxOperation.pxor        _ _ _ => delabAvxBinOp (← `(x64_avx_op| pxor))        aw
+  | AvxOperation.pcmpeqb     _ _ _ => delabAvxBinOp (← `(x64_avx_op| pcmpeqb))     aw
+  | AvxOperation.pmovmskb _ _ _ _ =>
+    unless w? == some .W128 do failure
+    let dst ← withNaryArg 2 delabReg
+    let src ← withNaryArg 3 delabAvxReg
+    `(x64_instr| pmovmskb $src:x64_avx_reg, $dst:x64_reg)
   | AvxOperation.movScalar _ fwExpr _ _ =>
     unless w? == some .W128 do failure
     let op := mkSuffixed `x64_sse_mov_op "mov" (← delabScalarSuffix fwExpr)

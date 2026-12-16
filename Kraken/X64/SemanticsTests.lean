@@ -141,6 +141,15 @@ private def scanDst : MachineData := { s with regs := { rax := 0, rcx := 0x11223
   (0x00000000_00000000#64, 0x11111111_11111111#64, 0x22222222_22222222#64, 0x33333333_33333333#64)
 #guard Lanes.toBitVec (laneW := .W128) (simdW := .W256) (1#128, 2#128) == (2#256 <<< 128 ||| 1#256)
 
+/-! `cmpeqBytes` compares byte by byte, and `byteMask` takes the top bit of each byte, from the
+lowest byte up. -/
+
+#guard BitVec.cmpeqBytes 0x0f0e0d0c_0b0a0908_07060504_03020100#128
+    0x0fffffff_ffffff08_87ff00ff_03ffff00#128 ==
+  0xff000000_000000ff_00000000_ff0000ff#128
+#guard BitVec.byteMask 0x00ff00ff_7f807f80_80017f00_ff8081fe#128 == 0x558f#16
+#guard BitVec.byteMask (0#128) == 0#16
+
 /-! A vector has no lanes as wide as itself. -/
 
 /--
