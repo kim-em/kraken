@@ -366,6 +366,8 @@ syntax &"movsd" : x64_avx_op
 syntax &"paddd" : x64_avx_op
 /-- Packed shuffle bytes (SSSE3). -/
 syntax &"pshufb" : x64_avx_op
+/-- Compare packed bytes for equality (SSE2). -/
+syntax &"pcmpeqb" : x64_avx_op
 /-- Perform an intermediate calculation for the next four SHA-256 message dwords. -/
 syntax &"sha256msg1" : x64_avx_op
 /-- Perform a final calculation for the next four SHA-256 message dwords. -/
@@ -564,6 +566,9 @@ syntax withPosition(&"sha256rnds2" ppSpace lineEq x64_avx_operand ", " lineEq x6
 syntax withPosition(x64_sse_scalar_op ppSpace lineEq x64_avx_operand ", " lineEq x64_avx_reg) : x64_instr
 syntax withPosition(x64_cvtsi2s_op ppSpace lineEq x64_operand ", " lineEq x64_avx_reg) : x64_instr
 syntax withPosition(x64_cvtts2si_op ppSpace lineEq x64_avx_operand ", " lineEq x64_reg) : x64_instr
+/-- Move the most significant bit of each byte of an xmm register to a general-purpose register
+(SSE2). -/
+syntax withPosition(&"pmovmskb" ppSpace lineEq x64_avx_reg ", " lineEq x64_reg) : x64_instr
 syntax withPosition(&"sha256rnds2" ppSpace lineEq x64_avx_reg ", "  x64_avx_operand ", " lineEq x64_avx_operand) : x64_instr
 syntax withPosition(x64_avx3_op ppSpace lineEq x64_avx_operand ", " lineEq x64_avx_operand ", " lineEq x64_avx_operand) : x64_instr
 syntax withPosition(x64_avx_imm_op ppSpace lineEq x64_imm ", " lineEq x64_avx_operand ", " lineEq x64_avx_operand) : x64_instr

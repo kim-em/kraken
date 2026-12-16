@@ -79,6 +79,7 @@ def corpus : List String := [
   "vmovdqa %ymm3, %ymm4", "vmovdqu (%rsp), %zmm6",
   "addps (%rax), %xmm5", "subps %xmm6, %xmm7",
   "movdqu (%rsp), %xmm0", "movdqa %xmm1, 16(%rsp)", "paddd (%rax), %xmm2", "pshufb %xmm3, %xmm4",
+  "pcmpeqb %xmm0, %xmm1", "pcmpeqb 16(%rsp), %xmm2", "pmovmskb %xmm3, %eax", "pmovmskb %xmm4, %r10",
   "pshufd $0x1b, %xmm5, %xmm6", "palignr $8, (%rsp), %xmm7", "pblendw $0xf0, %xmm8, %xmm9",
   "vmovdqu (%rsp), %xmm0", "vmovdqu %ymm1, 32(%rsp)", "vmovdqu %ymm2, %ymm3",
   "vmovd %eax, %xmm4", "vmovd 4(%rsp), %xmm5", "vmovd %xmm6, %r9d", "vmovd %xmm7, (%rsp)",
