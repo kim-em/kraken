@@ -55,7 +55,7 @@ def Operation.accessesMemory {w : Width} : Operation w → Bool
 /-- The operation has a memory operand. (No vector operation accesses memory implicitly.) -/
 def AvxOperation.accessesMemory {w : AvxWidth} : AvxOperation w → Bool
   | .movups d s | .vmovups d s | .movaps d s | .vmovaps d s | .movapd d s | .vmovdqa d s
-  | .subps d s | .addps d s | .movdqu d s | .movdqa d s | .paddd d s | .pshufb d s
+  | .subps d s | .addps d s | .movdqu d s | .movdqa d s | .paddd d s | .pshufb d s | .pcmpeqb d s
   | .vmovdqu d s | .vmovdqu32 d s | .vmovdqa32 d s
   | .pshufd d s _ | .palignr d s _ | .pblendw d s _ | .vprord d s _ | .vpsrld d s _ =>
     d.isMem || s.isMem
@@ -70,7 +70,7 @@ def AvxOperation.accessesMemory {w : AvxWidth} : AvxOperation w → Bool
   | .divsd _ s | .sqrtss _ s | .sqrtsd _ s | .minss _ s | .minsd _ s | .maxss _ s | .maxsd _ s
   | .cvtss2sd _ s | .cvtsd2ss _ s | .ucomiss _ s | .ucomisd _ s | .comiss _ s | .comisd _ s
   | .cvttss2si _ _ s | .cvttsd2si _ _ s => s.isMem
-  | .movq _ _ | .vmovq _ _ | .vzeroupper => false
+  | .movq _ _ | .vmovq _ _ | .pmovmskb _ _ _ | .vzeroupper => false
 
 namespace Instr
 
