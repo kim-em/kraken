@@ -8,7 +8,7 @@ meta import Kraken.Effects
 public import Kraken.Mem
 meta import Kraken.Mem
 public import Lean.ToExpr
-meta import Lean.Elab.Deriving.ToExpr
+meta import Lean.Elab.Deriving.Meta.ToExpr
 
 @[expose] public section
 
