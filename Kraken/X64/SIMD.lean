@@ -133,6 +133,14 @@ def BitVec.shuffleBytes {w : Nat} (a m : BitVec w) : BitVec w :=
     let index := m.lane 8 i
     if index.msb then 0#8 else a.lane 8 (16 * (i / 16) + index.toNat % 16)
 
+/-- Each byte all ones where the bytes of `a` and `b` are equal, and zero elsewhere. -/
+def BitVec.cmpeqBytes {w : Nat} (a b : BitVec w) : BitVec w :=
+  BitVec.ofLanes w 8 fun i => if a.lane 8 i = b.lane 8 i then BitVec.allOnes 8 else 0#8
+
+/-- Bit `i` is the most significant bit of byte `i` of `a`. -/
+def BitVec.byteMask {w : Nat} (a : BitVec w) : BitVec (w / 8) :=
+  BitVec.ofLanes (w / 8) 1 fun i => BitVec.ofBool (a.lane 8 i).msb
+
 /-- Dwords of `a` picked by `imm`, within each 16-byte block: dword `i` takes bits `2i` and `2i + 1`. -/
 def BitVec.shuffleDwords {w : Nat} (a : BitVec w) (imm : BitVec 8) : BitVec w :=
   BitVec.ofLanes w 32 fun i => a.lane 32 (4 * (i / 4) + (imm.toNat >>> (2 * (i % 4))) % 4)

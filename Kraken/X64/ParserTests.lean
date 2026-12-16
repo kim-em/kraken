@@ -1014,6 +1014,9 @@ movdqu (%rsp), %xmm0
 movdqa %xmm1, 16(%rsp)
 paddd (%rax), %xmm2
 pshufb %xmm3, %xmm4
+pcmpeqb (%rax), %xmm5
+pmovmskb %xmm5, %ecx
+pmovmskb %xmm6, %r9
 ⸩,
     ⸨prog|
 pshufd $0x1b, %xmm5, %xmm6
@@ -1089,6 +1092,10 @@ info: ⸨prog|
 -/
 #guard_msgs in
 #check ([.instr (.avx .W64 .W256 (.sha256msg1 (.avx (.xmm .mm1)) (.avx (.xmm .mm2))))] : Program)
+
+/-- error: pmovmskb writes a 32- or 64-bit register -/
+#guard_msgs in
+#check ⸨prog| pmovmskb %xmm0, %ax ⸩
 
 /-- error: type error: w256 != w512 -/
 #guard_msgs in

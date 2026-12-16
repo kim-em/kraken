@@ -612,6 +612,7 @@ def elabAvxOp (stx : TSyntax `x64_avx_op) : X64ElabM Expr := withRef stx do
   | `(x64_avx_op| movsd)       => mkXmmOp ``AvxOperation.movsd
   | `(x64_avx_op| paddd)       => pure (mkConst ``AvxOperation.paddd)
   | `(x64_avx_op| pshufb)      => pure (mkConst ``AvxOperation.pshufb)
+  | `(x64_avx_op| pcmpeqb)     => pure (mkConst ``AvxOperation.pcmpeqb)
   | `(x64_avx_op| sha256msg1)  => mkXmmOp ``AvxOperation.sha256msg1
   | `(x64_avx_op| sha256msg2)  => mkXmmOp ``AvxOperation.sha256msg2
   | _ =>
@@ -875,6 +876,13 @@ def elabInstr (stx : TSyntax `x64_instr) : TermElabM Expr := withRef stx do
       let (dst, n) ← withOperandWidth n? (elabReg dst)
       let mk := if stem == "cvttss2si" then ``AvxOperation.cvttss2si else ``AvxOperation.cvttsd2si
       mkAppWidth (mkConst mk) #[n, dst, src]
+  | `(x64_instr| pmovmskb $src:x64_avx_reg, $dstStx:x64_reg) =>
+    mkAvxInstr (width? := some .W128) do
+      let src ← elabAvxReg src
+      let (dst, n) ← withOperandWidth none (elabReg dstStx)
+      unless evalWidth? n == some .W32 || evalWidth? n == some .W64 do
+        throwErrorAt dstStx "pmovmskb writes a 32- or 64-bit register"
+      mkAppWidth (mkConst ``AvxOperation.pmovmskb) #[n, dst, src]
   | `(x64_instr| sha256rnds2 $src:x64_avx_operand, $dst:x64_avx_operand) =>
     mkAvxInstr do
       let mk ← mkXmmOp ``AvxOperation.sha256rnds2

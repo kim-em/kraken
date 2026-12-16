@@ -943,6 +943,13 @@ match i with
     src.interp s p (checkAlign := true) (fun m s =>
     dst.interp s p (fun a s =>
       s.setAvxLegacy dst (a.shuffleBytes m) p next))
+  -- Bytes compare equal or not; no flags.
+  | .pcmpeqb dst src =>
+    src.interp s p (checkAlign := true) (fun b s =>
+    dst.interp s p (fun a s =>
+      s.setAvxLegacy dst (a.cmpeqBytes b) p next))
+  -- The mask is zero-extended into the whole register, at 32 bits as at 64.
+  | .pmovmskb n dst src => next (s.setReg dst ((s.zmms.get src).byteMask.setWidth n.bits))
   | .pshufd dst src imm =>
     src.interp s p (checkAlign := true) (fun a s =>
       s.setAvxLegacy dst (a.shuffleDwords ((imm.interp! p).toBitVec.take 8)) p next)

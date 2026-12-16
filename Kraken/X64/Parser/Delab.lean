@@ -949,6 +949,12 @@ private def delabAvxOperation (aw : Width) (w? : Option AvxWidth) : X64DelabM (T
   | AvxOperation.movdqa      _ _ _ => delabAvxBinOp (← `(x64_avx_op| movdqa))      aw
   | AvxOperation.paddd       _ _ _ => delabAvxBinOp (← `(x64_avx_op| paddd))       aw
   | AvxOperation.pshufb      _ _ _ => delabAvxBinOp (← `(x64_avx_op| pshufb))      aw
+  | AvxOperation.pcmpeqb     _ _ _ => delabAvxBinOp (← `(x64_avx_op| pcmpeqb))     aw
+  | AvxOperation.pmovmskb _ _ _ _ =>
+    unless w? == some .W128 do failure
+    let dst ← withNaryArg 2 delabReg
+    let src ← withNaryArg 3 delabAvxReg
+    `(x64_instr| pmovmskb $src:x64_avx_reg, $dst:x64_reg)
   | AvxOperation.movss       _ _ _ =>
     unless w? == some .W128 do failure
     delabAvxBinOp (← `(x64_avx_op| movss)) aw

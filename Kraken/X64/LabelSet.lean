@@ -53,7 +53,7 @@ def Operation.usedLabels {w} : Operation w → List Label
 
 def AvxOperation.usedLabels {w} : AvxOperation w → List Label
   | .movups d m | .vmovups d m | .movaps d m | .vmovaps d m | .vmovdqa d m | .subps d m | .addps d m | .movdqu d m
-  | .movdqa d m | .paddd d m | .pshufb d m | .vmovdqu d m | .sha256rnds2 d m | .sha256msg1 d m
+  | .movdqa d m | .paddd d m | .pshufb d m | .pcmpeqb d m | .vmovdqu d m | .sha256rnds2 d m | .sha256msg1 d m
   | .sha256msg2 d m | .vmovdqu32 d m | .vmovdqa32 d m | .movapd d m | .movss d m | .movsd d m =>
     d.usedLabels ++ m.usedLabels
   | .pshufd d m i | .palignr d m i | .pblendw d m i | .vprord d m i | .vpsrld d m i =>
@@ -68,7 +68,7 @@ def AvxOperation.usedLabels {w} : AvxOperation w → List Label
   | .cvttss2si _ _ m | .cvttsd2si _ _ m => m.usedLabels
   | .vmovIn _ _ m | .movIn _ _ m | .cvtsi2ss _ _ m | .cvtsi2sd _ _ m => m.usedLabels
   | .vmovOut _ d _ | .movOut _ d _ => d.usedLabels
-  | .vmovq _ _ | .movq _ _ | .vzeroupper => []
+  | .vmovq _ _ | .movq _ _ | .pmovmskb _ _ _ | .vzeroupper => []
 
 def Instr.usedLabels : Instr → List Label
   | .regular _ _ op => op.usedLabels
