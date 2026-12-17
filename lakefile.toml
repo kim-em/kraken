@@ -32,4 +32,4 @@ supportInterpreter = true
 [[require]]
 name = "hardwarefloat"
 git = "https://github.com/kim-em/lean-hardware-float"
-rev = "e6127d1711bcf0aa3670c49ac69412977098314d"
+rev = "v4.38.0-rc1"
