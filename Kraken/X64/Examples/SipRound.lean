@@ -91,7 +91,7 @@ theorem sipRound2_correct [WellFormedLayout sipRound2] :
 theorem sipRound4_correct [WellFormedLayout sipRound4] :
     FragmentSpec sipRound4 (fun _ => True) fun s s' =>
       stateOf s' = Nat.repeat sipRoundSpec 4 (stateOf s) :=
-  FragmentSpec.append sipRound2_correct sipRound2_correct (hpost := by grind [Nat.repeat])
+  FragmentSpec.append sipRound2_correct sipRound2_correct (hpost := by simp_all [Nat.repeat, Nat.iterate])
 
 private theorem sipXorIn_correct [WellFormedLayout sipXorIn] (m : BitVec 64) :
     FragmentSpec sipXorIn (fun s => s.regs.rsi.toBitVec = m) fun s s' =>
