@@ -956,29 +956,29 @@ def StatusFlags.ofRflags (r : BitVec 64) : StatusFlags :=
 
 /-- `cvtsi2ss` of an `n`-bit signed integer; a narrower one is sign-extended to 32 bits. -/
 def Width.cvtsi2ss : (n : Width) → n.type → BitVec 32
-  | .W64, v => X86Float.F32.ofInt64 v
-  | .W32, v => X86Float.F32.ofInt32 v
-  | .W16, v | .W8, v => X86Float.F32.ofInt32 (v.signExtend 32)
+  | .W64, v => (X86Float.F32.ofInt64 (.ofBitVec v)).toBits
+  | .W32, v => (X86Float.F32.ofInt32 (.ofBitVec v)).toBits
+  | .W16, v | .W8, v => (X86Float.F32.ofInt32 (.ofBitVec (v.signExtend 32))).toBits
 
 /-- `cvtsi2sd` of an `n`-bit signed integer; a narrower one is sign-extended to 32 bits. -/
 def Width.cvtsi2sd : (n : Width) → n.type → BitVec 64
-  | .W64, v => X86Float.F64.ofInt64 v
-  | .W32, v => X86Float.F64.ofInt32 v
-  | .W16, v | .W8, v => X86Float.F64.ofInt32 (v.signExtend 32)
+  | .W64, v => (X86Float.F64.ofInt64 (.ofBitVec v)).toBits
+  | .W32, v => (X86Float.F64.ofInt32 (.ofBitVec v)).toBits
+  | .W16, v | .W8, v => (X86Float.F64.ofInt32 (.ofBitVec (v.signExtend 32))).toBits
 
 /-- `cvttss2si` into an `n`-bit register; a narrower one gets the low `n` bits of the 32-bit
 result. -/
 def Width.cvttss2si : (n : Width) → BitVec 32 → n.type
-  | .W64, a => X86Float.F32.cvtt64 a
-  | .W32, a => X86Float.F32.cvtt32 a
-  | .W16, a | .W8, a => (X86Float.F32.cvtt32 a).setWidth _
+  | .W64, a => (X86Float.F32.cvtt64 (.ofBits a)).toBitVec
+  | .W32, a => (X86Float.F32.cvtt32 (.ofBits a)).toBitVec
+  | .W16, a | .W8, a => (X86Float.F32.cvtt32 (.ofBits a)).toBitVec.setWidth _
 
 /-- `cvttsd2si` into an `n`-bit register; a narrower one gets the low `n` bits of the 32-bit
 result. -/
 def Width.cvttsd2si : (n : Width) → BitVec 64 → n.type
-  | .W64, a => X86Float.F64.cvtt64 a
-  | .W32, a => X86Float.F64.cvtt32 a
-  | .W16, a | .W8, a => (X86Float.F64.cvtt32 a).setWidth _
+  | .W64, a => (X86Float.F64.cvtt64 (.ofBits a)).toBitVec
+  | .W32, a => (X86Float.F64.cvtt32 (.ofBits a)).toBitVec
+  | .W16, a | .W8, a => (X86Float.F64.cvtt32 (.ofBits a)).toBitVec.setWidth _
 
 /-- A VEX scalar fused multiply-add: the low `n` bits of `dst` become `op` of themselves, of the low
 `n` bits of `src2` and of the `n`-bit `src3`; bits `n` to 127 of `dst` are kept, and every bit from 128
@@ -994,15 +994,15 @@ def MachineData.vexFmaScalar [Labels] [SymbolResolver] [AddressSize] (s : Machin
 `z` negated if `negAddend`. The result of a NaN operand is that NaN, quieted, whatever the negations
 (Intel SDM Vol. 1, Table 14-17), so only the other operands are negated, which is exact. -/
 def fmaNeg32 (negProduct negAddend : Bool) (x y z : BitVec 32) : BitVec 32 :=
-  let neg (b : Bool) (v : BitVec 32) := if b && !X86Float.F32.isNaN v then X86Float.F32.neg v else v
-  X86Float.F32.fma (neg negProduct x) y (neg negAddend z)
+  let neg (b : Bool) (v : IEEEFloat.F32) := if b && !v.isNaN then v.neg else v
+  (X86Float.F32.fma (neg negProduct (.ofBits x)) (.ofBits y) (neg negAddend (.ofBits z))).toBits
 
 /-- `x * y + z` in double precision with one rounding, with the product negated if `negProduct` and
 `z` negated if `negAddend`. The result of a NaN operand is that NaN, quieted, whatever the negations
 (Intel SDM Vol. 1, Table 14-17), so only the other operands are negated, which is exact. -/
 def fmaNeg64 (negProduct negAddend : Bool) (x y z : BitVec 64) : BitVec 64 :=
-  let neg (b : Bool) (v : BitVec 64) := if b && !X86Float.F64.isNaN v then X86Float.F64.neg v else v
-  X86Float.F64.fma (neg negProduct x) y (neg negAddend z)
+  let neg (b : Bool) (v : IEEEFloat.F64) := if b && !v.isNaN then v.neg else v
+  (X86Float.F64.fma (neg negProduct (.ofBits x)) (.ofBits y) (neg negAddend (.ofBits z))).toBits
 
 -- AVX Operations Interpreter
 def AvxOperation.interp [Labels] [SymbolResolver] [address_size : AddressSize]
@@ -1024,11 +1024,11 @@ match i with
   | .subps dst src =>
     src.interp s p (checkAlign := true) (fun a s =>
     dst.interp s p (fun b s =>
-      s.setAvxLegacy dst (BitVec.packedBinOp .W32 X86Float.F32.sub b a) p next))
+      s.setAvxLegacy dst (BitVec.packedBinOp .W32 (fun x y => (X86Float.F32.sub (.ofBits x) (.ofBits y)).toBits) b a) p next))
   | .addps dst src =>
     src.interp s p (checkAlign := true) (fun a s =>
     dst.interp s p (fun b s =>
-      s.setAvxLegacy dst (BitVec.packedBinOp .W32 X86Float.F32.add b a) p next))
+      s.setAvxLegacy dst (BitVec.packedBinOp .W32 (fun x y => (X86Float.F32.add (.ofBits x) (.ofBits y)).toBits) b a) p next))
   | .andps dst src | .andpd dst src | .pand dst src =>
     src.interp s p (checkAlign := true) (fun a s =>
     dst.interp s p (fun b s =>
@@ -1075,27 +1075,27 @@ match i with
   | .movss dst src => s.movScalar .W32 dst src p next
   | .movsd dst src => s.movScalar .W64 dst src p next
   -- Scalar floating point, in the default environment (round to nearest even, exceptions masked)
-  | .addss dst src => s.sseScalar .W32 .W32 dst src X86Float.F32.add p next
-  | .addsd dst src => s.sseScalar .W64 .W64 dst src X86Float.F64.add p next
-  | .subss dst src => s.sseScalar .W32 .W32 dst src X86Float.F32.sub p next
-  | .subsd dst src => s.sseScalar .W64 .W64 dst src X86Float.F64.sub p next
-  | .mulss dst src => s.sseScalar .W32 .W32 dst src X86Float.F32.mul p next
-  | .mulsd dst src => s.sseScalar .W64 .W64 dst src X86Float.F64.mul p next
-  | .divss dst src => s.sseScalar .W32 .W32 dst src X86Float.F32.div p next
-  | .divsd dst src => s.sseScalar .W64 .W64 dst src X86Float.F64.div p next
-  | .sqrtss dst src => s.sseScalar .W32 .W32 dst src (fun _ b => X86Float.F32.sqrt b) p next
-  | .sqrtsd dst src => s.sseScalar .W64 .W64 dst src (fun _ b => X86Float.F64.sqrt b) p next
-  | .minss dst src => s.sseScalar .W32 .W32 dst src X86Float.F32.min p next
-  | .minsd dst src => s.sseScalar .W64 .W64 dst src X86Float.F64.min p next
-  | .maxss dst src => s.sseScalar .W32 .W32 dst src X86Float.F32.max p next
-  | .maxsd dst src => s.sseScalar .W64 .W64 dst src X86Float.F64.max p next
-  | .cvtss2sd dst src => s.sseScalar .W32 .W64 dst src (fun _ b => X86Float.F32.toF64 b) p next
-  | .cvtsd2ss dst src => s.sseScalar .W64 .W32 dst src (fun _ b => X86Float.F64.toF32 b) p next
+  | .addss dst src => s.sseScalar .W32 .W32 dst src (fun a b => (X86Float.F32.add (.ofBits a) (.ofBits b)).toBits) p next
+  | .addsd dst src => s.sseScalar .W64 .W64 dst src (fun a b => (X86Float.F64.add (.ofBits a) (.ofBits b)).toBits) p next
+  | .subss dst src => s.sseScalar .W32 .W32 dst src (fun a b => (X86Float.F32.sub (.ofBits a) (.ofBits b)).toBits) p next
+  | .subsd dst src => s.sseScalar .W64 .W64 dst src (fun a b => (X86Float.F64.sub (.ofBits a) (.ofBits b)).toBits) p next
+  | .mulss dst src => s.sseScalar .W32 .W32 dst src (fun a b => (X86Float.F32.mul (.ofBits a) (.ofBits b)).toBits) p next
+  | .mulsd dst src => s.sseScalar .W64 .W64 dst src (fun a b => (X86Float.F64.mul (.ofBits a) (.ofBits b)).toBits) p next
+  | .divss dst src => s.sseScalar .W32 .W32 dst src (fun a b => (X86Float.F32.div (.ofBits a) (.ofBits b)).toBits) p next
+  | .divsd dst src => s.sseScalar .W64 .W64 dst src (fun a b => (X86Float.F64.div (.ofBits a) (.ofBits b)).toBits) p next
+  | .sqrtss dst src => s.sseScalar .W32 .W32 dst src (fun _ b => (X86Float.F32.sqrt (.ofBits b)).toBits) p next
+  | .sqrtsd dst src => s.sseScalar .W64 .W64 dst src (fun _ b => (X86Float.F64.sqrt (.ofBits b)).toBits) p next
+  | .minss dst src => s.sseScalar .W32 .W32 dst src (fun a b => (X86Float.F32.min (.ofBits a) (.ofBits b)).toBits) p next
+  | .minsd dst src => s.sseScalar .W64 .W64 dst src (fun a b => (X86Float.F64.min (.ofBits a) (.ofBits b)).toBits) p next
+  | .maxss dst src => s.sseScalar .W32 .W32 dst src (fun a b => (X86Float.F32.max (.ofBits a) (.ofBits b)).toBits) p next
+  | .maxsd dst src => s.sseScalar .W64 .W64 dst src (fun a b => (X86Float.F64.max (.ofBits a) (.ofBits b)).toBits) p next
+  | .cvtss2sd dst src => s.sseScalar .W32 .W64 dst src (fun _ b => (X86Float.F32.toF64 (.ofBits b)).toBits) p next
+  | .cvtsd2ss dst src => s.sseScalar .W64 .W32 dst src (fun _ b => (X86Float.F64.toF32 (.ofBits b)).toBits) p next
   -- `ucomis*` and `comis*` differ only in which NaNs raise invalid.
   | .ucomiss a b | .comiss a b => b.interpScalar .W32 s p (fun b s =>
-    next { s with status := .ofRflags (X86Float.F32.cmpRflags ((s.zmms.get a).take 32) b) })
+    next { s with status := .ofRflags (X86Float.F32.cmpRflags (.ofBits ((s.zmms.get a).take 32)) (.ofBits b)).toBitVec })
   | .ucomisd a b | .comisd a b => b.interpScalar .W64 s p (fun b s =>
-    next { s with status := .ofRflags (X86Float.F64.cmpRflags ((s.zmms.get a).take 64) b) })
+    next { s with status := .ofRflags (X86Float.F64.cmpRflags (.ofBits ((s.zmms.get a).take 64)) (.ofBits b)).toBitVec })
   | .cvtsi2ss n dst src => src.interp s p (fun v s =>
     next (s.setAvxLegacyReg dst ((s.zmms.get dst).replaceLow (n.cvtsi2ss v))))
   | .cvtsi2sd n dst src => src.interp s p (fun v s =>
