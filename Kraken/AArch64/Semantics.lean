@@ -417,15 +417,30 @@ open Kraken (Labels label!)
       ok ()
   | _ => ok ()
 
--- `eval` does not check `sp`'s alignment, so `checkSPAlignment` comes first.
+/-- An access of `bytes` bytes at `addr` that must be naturally aligned raises an Alignment fault
+(`alignment_fault`) when `addr` is not a multiple of `bytes`. Without FEAT_LSE2, load-acquire and
+store-release accesses must be, whatever `SCTLR_ELx.A` is (Arm ARM B2.8.2). Kraken models a processor
+without FEAT_LSE2. -/
+@[kstep] def checkAlignment (addr : BitVec 64) (bytes : Nat) (ok : Unit → Effects) : Effects :=
+  if addr % BitVec.ofNat 64 bytes != 0#64 then
+    .alignment_fault addr bytes
+  else
+    ok ()
+
+-- `eval` does not check `sp`'s alignment, so `checkSPAlignment` comes first, then the alignment of the
+-- access itself.
 @[kstep] def BaseAddrExpr.interpLoad {w : MemWidth} (mem : BaseAddrExpr) (s : MachineData) (ret : w.type → MachineData → Effects) :=
   mem.checkSPAlignment s (fun _unit =>
-    s.load (mem.eval s) w ret)
+    let addr := mem.eval s
+    checkAlignment addr w.bytes (fun _unit =>
+      s.load addr w ret))
 
 @[kstep] def BaseAddrExpr.interpStore {w : MemWidth} (mem : BaseAddrExpr) (s : MachineData)
     (val : w.type) (next : MachineData → Effects) : Effects :=
   mem.checkSPAlignment s (fun _unit =>
-    s.store (mem.eval s) (w := w) val next)
+    let addr := mem.eval s
+    checkAlignment addr w.bytes (fun _unit =>
+      s.store addr (w := w) val next))
 
 @[kstep] def Literal.interpLoad [Labels] {w : MemWidth} (expr : Literal) (s : MachineData) (p : Std.Rco Int64) (ret : w.type → MachineData → Effects) : Effects :=
   match expr with

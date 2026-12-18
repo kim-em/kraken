@@ -14,6 +14,20 @@ If an instruction leaves flags undefined, exclude them using a preamble comment:
 add x1, x1, #10
 ```
 
+### Expected Faults
+
+A test can instead expect to end in a fault, on QEMU and in Kraken alike, with `# Expected fault:
+alignment` (QEMU raises `SIGBUS`, and Kraken an Alignment fault). `# QEMU CPU: <cpu>` runs a test on
+a given QEMU CPU model: the alignment tests use `cortex-a76`, which implements FEAT_LRCPC but not
+FEAT_LSE2, as Kraken models. The `#` lines at the top of a test, up to its first instruction, form its preamble; other `#` lines
+there are plain comments:
+```assembly
+# QEMU CPU: cortex-a76
+# Expected fault: alignment
+sub x1, sp, #15
+ldar x0, [x1]
+```
+
 ## Running Tests
 
 Ensure you have an AArch64 cross-assembler/linker (`gcc-aarch64-linux-gnu` or `clang` + `lld`), `qemu-user` (`qemu-aarch64`), and the runner built (`lake build krakenrunner_aarch64`).

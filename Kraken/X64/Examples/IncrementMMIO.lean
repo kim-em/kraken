@@ -96,6 +96,8 @@ def handleEffects (ds : IncrementerState) (es : Effects)
   | .unimplemented msg => .error msg
   | .gp_unaligned addr w => .error s!"#GP: Memory op at {repr addr} did not have mandatory alignment of {w}"
   | .unaligned_sp sp => .error s!"SP={sp} (is not 16-byte aligned)"
+  | .alignment_fault addr bytes =>
+    .error s!"Data Abort: Alignment fault on a {bytes}-byte access at {repr addr}"
   | .breakpoint imm => .error s!"Breakpoint instruction (immediate {imm.toNat})"
   | .pac_fail => .error "Pointer authentication failure"
   | .divide_error => .error "#DE: Divide error"
