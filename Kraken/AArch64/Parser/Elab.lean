@@ -1131,6 +1131,24 @@ def elabLitAccess (op : MemOp) (rt : Expr) (stx : TSyntax `aarch64_lit) : TermEl
   unless op.literal do throwError "literal operands are only supported by ldr and ldrsw"
   return mkApp2 op.scaled rt (mkApp (mkConst ``AddrOrLit.lit) (← elabLit op stx))
 
+/-- Elaborate a barrier option into an `Expr` of type `BarrierOp`. -/
+def elabBarrierOp (stx : TSyntax `aarch64_barrier_op) : TermElabM Expr := withRef stx do
+  match stx with
+  | `(aarch64_barrier_op| oshld) => return toExpr BarrierOp.OSHLD
+  | `(aarch64_barrier_op| oshst) => return toExpr BarrierOp.OSHST
+  | `(aarch64_barrier_op| osh)   => return toExpr BarrierOp.OSH
+  | `(aarch64_barrier_op| nshld) => return toExpr BarrierOp.NSHLD
+  | `(aarch64_barrier_op| nshst) => return toExpr BarrierOp.NSHST
+  | `(aarch64_barrier_op| nsh)   => return toExpr BarrierOp.NSH
+  | `(aarch64_barrier_op| ishld) => return toExpr BarrierOp.ISHLD
+  | `(aarch64_barrier_op| ishst) => return toExpr BarrierOp.ISHST
+  | `(aarch64_barrier_op| ish)   => return toExpr BarrierOp.ISH
+  | `(aarch64_barrier_op| ld)    => return toExpr BarrierOp.LD
+  | `(aarch64_barrier_op| st)    => return toExpr BarrierOp.ST
+  | `(aarch64_barrier_op| sy)    => return toExpr BarrierOp.SY
+  | `(aarch64_barrier_op| ❰ $t ❱) => elabAntiquot t (mkConst ``BarrierOp)
+  | _ => throwError "invalid barrier option"
+
 /-- Elaborate a system register operand into an `Expr` of type `SysReg`. -/
 def elabSysReg (stx : TSyntax `aarch64_sysreg) : TermElabM Expr := withRef stx do
   match stx with
@@ -1713,6 +1731,9 @@ def elabInstr (stx : TSyntax `aarch64_instr) : AArch64ElabM Expr := withRef stx 
     let prfop ← elabPrefetchOp prf
     let addr ← elabPrfmMem m
     mkInstr (mkApp2 (mkConst ``Operation.PRFM) prfop addr)
+  | `(aarch64_instr| dmb $opt:aarch64_barrier_op) =>
+    setOperandWidth (toExpr RegWidth.W64)
+    mkInstr (mkApp (mkConst ``Operation.DMB) (← elabBarrierOp opt))
   | `(aarch64_instr| bti $t:aarch64_bti_targets) =>
     mkClosedInstr (.BTI (← match t with
       | `(aarch64_bti_targets| c)  => pure .C

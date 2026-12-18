@@ -1369,6 +1369,31 @@ info: ⸨prog|
 #guard_msgs (whitespace := lax) in
 #check ⸨prog| nop ⸩
 
+-- Test: DMB with each barrier option
+theorem test_dmb :
+  ⸨prog|
+    dmb oshld
+    dmb oshst
+    dmb osh
+    dmb nshld
+    dmb nshst
+    dmb nsh
+    dmb ishld
+    dmb ishst
+    dmb ish
+    dmb ld
+    dmb st
+    dmb sy
+  ⸩ = [BarrierOp.OSHLD, .OSHST, .OSH, .NSHLD, .NSHST, .NSH, .ISHLD, .ISHST, .ISH, .LD, .ST, .SY].map
+    (fun opt => Directive.instr ⟨.W64, .DMB opt⟩) := rfl
+
+/-- info: fun opt =>
+  ⸨prog|
+    dmb ishld
+    dmb ❰opt❱⸩ : BarrierOp → List Directive -/
+#guard_msgs (whitespace := lax) in
+#check fun opt => ([.instr ⟨.W64, .DMB .ISHLD⟩, .instr ⟨.W64, .DMB opt⟩] : List Directive)
+
 -- Test: BTI landing pads and PAC hints
 theorem test_bti_pac_hints :
   ⸨prog|

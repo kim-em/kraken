@@ -261,6 +261,24 @@ def delabSysReg : DelabM (TSyntax `aarch64_sysreg) := do
     let t ← delab
     annotateStx (← `(aarch64_sysreg| ❰ $t ❱))
 
+def delabBarrierOp : DelabM (TSyntax `aarch64_barrier_op) := do
+  match_expr ← getExpr with
+  | BarrierOp.OSHLD => annotateStx (← `(aarch64_barrier_op| oshld))
+  | BarrierOp.OSHST => annotateStx (← `(aarch64_barrier_op| oshst))
+  | BarrierOp.OSH   => annotateStx (← `(aarch64_barrier_op| osh))
+  | BarrierOp.NSHLD => annotateStx (← `(aarch64_barrier_op| nshld))
+  | BarrierOp.NSHST => annotateStx (← `(aarch64_barrier_op| nshst))
+  | BarrierOp.NSH   => annotateStx (← `(aarch64_barrier_op| nsh))
+  | BarrierOp.ISHLD => annotateStx (← `(aarch64_barrier_op| ishld))
+  | BarrierOp.ISHST => annotateStx (← `(aarch64_barrier_op| ishst))
+  | BarrierOp.ISH   => annotateStx (← `(aarch64_barrier_op| ish))
+  | BarrierOp.LD    => annotateStx (← `(aarch64_barrier_op| ld))
+  | BarrierOp.ST    => annotateStx (← `(aarch64_barrier_op| st))
+  | BarrierOp.SY    => annotateStx (← `(aarch64_barrier_op| sy))
+  | _ =>
+    let t ← delab
+    annotateStx (← `(aarch64_barrier_op| ❰ $t ❱))
+
 def delabPrefetchOp : DelabM (TSyntax `aarch64_prfop) := do
   if let some op := evalPrefetchOp? (← getExpr) then
     annotateStx (mkSuffixed `aarch64_prfop "" (toString op))
@@ -909,6 +927,9 @@ private def delabCondBranchOp (w? : Option RegWidth) : DelabM (TSyntax `aarch64_
     let prf ← withNaryArg 0 delabPrefetchOp
     let m ← withNaryArg 1 (delabScaledAddr (some 8) (allowIndexed := false))
     `(aarch64_instr| prfm $prf:aarch64_prfop, $m:aarch64_mem)
+  | Operation.DMB _ =>
+    let opt ← withNaryArg 0 delabBarrierOp
+    `(aarch64_instr| dmb $opt:aarch64_barrier_op)
   | Operation.BTI tExpr =>
     let t ← match_expr tExpr with
       | BTITargets.C  => `(aarch64_bti_targets| c)

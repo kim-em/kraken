@@ -982,6 +982,7 @@ set_option maxHeartbeats 1000000
       next s
   | .NOP => next s
   | .PRFM _ _ => next s
+  | .DMB _ => next s
   | .BTI _ => next s
   | .PACISP key =>
     match s.pauth with

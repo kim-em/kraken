@@ -120,6 +120,7 @@ instance : Gen ExtRegExpr := ⟨gen_ctors% ExtRegExpr⟩
 instance : Gen MemExtRegExpr := ⟨gen_ctors% MemExtRegExpr⟩
 instance : Gen CondCode := ⟨gen_ctors% CondCode⟩
 instance : Gen PrefetchOp := ⟨gen_ctors% PrefetchOp⟩
+instance : Gen BarrierOp := ⟨gen_ctors% BarrierOp⟩
 instance : Gen SysReg := ⟨gen_ctors% SysReg⟩
 instance : Gen PACKey := ⟨gen_ctors% PACKey⟩
 instance : Gen BTITargets := ⟨gen_ctors% BTITargets⟩

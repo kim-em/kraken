@@ -391,6 +391,20 @@ inductive SysReg
 instance : ToString SysReg where
   toString | .TPIDR_EL0 => "tpidr_el0"
 
+/-- Option of a `dmb` barrier: the accesses it orders (`ld`: loads before the barrier against loads and
+stores after it, `st`: stores against stores, `sy`: all accesses). The options naming a shareability
+domain (outer shareable `osh`, non-shareable `nsh`, inner shareable `ish`) are deprecated, and behave as
+the option with the same access types. -/
+inductive BarrierOp | OSHLD | OSHST | OSH | NSHLD | NSHST | NSH | ISHLD | ISHST | ISH | LD | ST | SY
+  deriving Repr, BEq, DecidableEq, Hashable, Lean.ToExpr
+
+instance : ToString BarrierOp where
+  toString
+    | .OSHLD => "oshld" | .OSHST => "oshst" | .OSH => "osh"
+    | .NSHLD => "nshld" | .NSHST => "nshst" | .NSH => "nsh"
+    | .ISHLD => "ishld" | .ISHST => "ishst" | .ISH => "ish"
+    | .LD => "ld" | .ST => "st" | .SY => "sy"
+
 inductive Operation : RegWidth → Type
   -- Loads and Stores.
   | LDR {w} (dst : RegOrZr w) (src : AddrOrLit) : Operation w
@@ -515,6 +529,8 @@ inductive Operation : RegWidth → Type
   -- Misc.
   | NOP {w} : Operation w
   | PRFM (prfop : PrefetchOp) (addr : AddrExpr) : Operation .W64
+  -- Data memory barrier (a no-op in Kraken's sequential model).
+  | DMB (opt : BarrierOp) : Operation .W64
   --
   -- Hints: branch target identification and pointer authentication of `x30` with `sp` as modifier
   -- (`paciasp`/`pacibsp` sign, `autiasp`/`autibsp` authenticate).

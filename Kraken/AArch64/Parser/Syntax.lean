@@ -184,6 +184,23 @@ syntax &"j" : aarch64_bti_targets
 /-- Calls and jumps. -/
 syntax &"jc" : aarch64_bti_targets
 
+/-- Barrier option of `dmb`. -/
+declare_syntax_cat aarch64_barrier_op (behavior := both)
+syntax &"oshld" : aarch64_barrier_op
+syntax &"oshst" : aarch64_barrier_op
+syntax &"osh" : aarch64_barrier_op
+syntax &"nshld" : aarch64_barrier_op
+syntax &"nshst" : aarch64_barrier_op
+syntax &"nsh" : aarch64_barrier_op
+syntax &"ishld" : aarch64_barrier_op
+syntax &"ishst" : aarch64_barrier_op
+syntax &"ish" : aarch64_barrier_op
+syntax &"ld" : aarch64_barrier_op
+syntax &"st" : aarch64_barrier_op
+syntax &"sy" : aarch64_barrier_op
+/-- Antiquotation of a barrier option (`BarrierOp`). -/
+syntax "❰" term "❱" : aarch64_barrier_op
+
 /-- System register operand of `mrs`. -/
 declare_syntax_cat aarch64_sysreg (behavior := both)
 /-- EL0 software thread ID register (the thread pointer). -/
@@ -495,6 +512,8 @@ syntax withPosition(aarch64_tbz_op ppSpace lineEq aarch64_reg ", " lineEq aarch6
 syntax withPosition(aarch64_bcond_op ppSpace lineEq aarch64_const) : aarch64_instr
 syntax &"nop" : aarch64_instr
 syntax withPosition(&"prfm" ppSpace lineEq aarch64_prfop ", " lineEq aarch64_mem) : aarch64_instr
+/-- Data memory barrier. -/
+syntax withPosition(&"dmb" ppSpace lineEq aarch64_barrier_op) : aarch64_instr
 /-- Branch target identification landing pad (a `nop` where BTI is not enforced). -/
 syntax withPosition(&"bti" ppSpace lineEq aarch64_bti_targets) : aarch64_instr
 /-- Sign `x30` with key A, `sp` as modifier. -/

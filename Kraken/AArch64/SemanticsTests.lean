@@ -79,6 +79,19 @@ private def runPrfm (ops : List (Operation .W64)) (data : MachineData) : Option 
     }
   ] init == some init
 
+/-! `dmb` changes nothing in the sequential model. -/
+
+#guard
+  let s : MachineData := {
+    regs := { X0 := 0x1234, SP := 0x1008 },
+    status := { n := true, z := false, c := true, v := false },
+    dmem := (List.replicate 8 7).At 0x1000 }
+  [BarrierOp.OSHLD, .OSHST, .OSH, .NSHLD, .NSHST, .NSH, .ISHLD, .ISHST, .ISH, .LD, .ST, .SY].all fun opt =>
+    match (letI : Labels := ⟨fun _ => none⟩
+        Operation.interp (w := .W64) (.DMB opt) ⟨0, 4⟩ s (fun st => .done ⟨st, 4⟩) (fun a st => .done ⟨st, a⟩)) with
+    | .done st => st.data == s && st.pc == 4
+    | _ => false
+
 /-! `brk` raises a Breakpoint Instruction exception carrying its immediate, and `udf` an Undefined
 Instruction exception. -/
 
