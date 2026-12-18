@@ -329,6 +329,11 @@ structure UnscaledAddrExpr where
   imm : ConstExpr -- Literal `imm` must be a 9-bit signed unscaled integer in [-256, 255].
   deriving Repr, BEq, DecidableEq, Hashable, Lean.ToExpr
 
+/-- Address of the ordered accesses: the base register alone (`[Xn|SP]`, or `[Xn|SP, #0]`). -/
+structure BaseAddrExpr where
+  base : RegOrSp .W64
+  deriving Repr, BEq, DecidableEq, Hashable, Lean.ToExpr
+
 inductive AddrOrLit | addr (_ : AddrExpr) | lit (_ : Literal)
   deriving Repr, BEq, DecidableEq, Hashable, Lean.ToExpr
 instance : Coe AddrExpr AddrOrLit where coe := .addr
@@ -428,6 +433,14 @@ inductive Operation : RegWidth → Type
   | LDRSW (dst : RegOrZr .W64) (src : AddrOrLit) : Operation .W64
   | LDURSW (dst : RegOrZr .W64) (src : UnscaledAddrExpr) : Operation .W64
   | LDPSW (dst1 : RegOrZr .W64) (dst2 : RegOrZr .W64) (src : AddrExpr) : Operation .W64
+  --
+  -- Load-acquire and store-release (ordinary accesses in Kraken's sequential model).
+  | LDAR {w} (dst : RegOrZr w) (src : BaseAddrExpr) : Operation w
+  | LDARB (dst : RegOrZr .W32) (src : BaseAddrExpr) : Operation .W32
+  | LDARH (dst : RegOrZr .W32) (src : BaseAddrExpr) : Operation .W32
+  | STLR {w} (src : RegOrZr w) (dst : BaseAddrExpr) : Operation w
+  | STLRB (src : RegOrZr .W32) (dst : BaseAddrExpr) : Operation .W32
+  | STLRH (src : RegOrZr .W32) (dst : BaseAddrExpr) : Operation .W32
   --
   -- Arithmetic (instructions have an extended (_e) and shifted reg (_s) form).
   | ADD_e {w} (dst : RegOrSp w) (src1 : RegOrSp w) (src2 : ExtOrImmReg) : Operation w

@@ -79,6 +79,50 @@ private def runPrfm (ops : List (Operation .W64)) (data : MachineData) : Option 
     }
   ] init == some init
 
+/-! Load-acquire and store-release are plain accesses at `[Xn|SP]`. Loads zero-extend into the whole
+`Xt` (a `Wt` destination clears bits 63:32), and the byte and halfword stores store the low bits of `Wt`.
+`sp` must be 16-aligned when it is the base. -/
+
+private def runOp {w} (op : Operation w) (s : MachineData) : Effects :=
+  letI : Labels := ⟨fun _ => none⟩
+  Operation.interp op ⟨0, 4⟩ s (fun st => .done ⟨st, 4⟩) (fun a st => .done ⟨st, a⟩)
+
+private def ordered : MachineData := {
+  regs := { X0 := 0xffffffffffffffff, X1 := 0x1000, X2 := 0x0102030405060708, SP := 0x1000 },
+  dmem := [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x00].At 0x1000 }
+
+private def loaded (e : Effects) : Option UInt64 :=
+  (e.run 0).toOption.map (·.data.regs.X0)
+
+#guard loaded (runOp (.LDAR .X0 ⟨.X1⟩) ordered) == some 0x8877665544332211
+#guard loaded (runOp (.LDAR .W0 ⟨.SP⟩) ordered) == some 0x44332211
+#guard loaded (runOp (.LDARB .W0 ⟨.X1⟩) ordered) == some 0x11
+#guard loaded (runOp (.LDARH .W0 ⟨.SP⟩) ordered) == some 0x2211
+
+private def stored (e : Effects) : Option (List UInt8) :=
+  (e.run 0).toOption.bind (Mem.loadBytes ·.data.dmem 0x1000 16)
+
+#guard stored (runOp (.STLR .X2 ⟨.X1⟩) ordered) == some
+  [0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x00]
+#guard stored (runOp (.STLR .W2 ⟨.SP⟩) ordered) == some
+  [0x08, 0x07, 0x06, 0x05, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x00]
+#guard stored (runOp (.STLRB .W2 ⟨.X1⟩) ordered) == some
+  [0x08, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x00]
+#guard stored (runOp (.STLRH .WZR ⟨.SP⟩) ordered) == some
+  [0x00, 0x00, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x00]
+
+/-! Each access requires read or write permission for exactly its bytes. -/
+
+#guard accessChecks (runOp (.LDAR .X0 ⟨.X1⟩) ordered) == some ([(0x1000, 0x1008)], [])
+#guard accessChecks (runOp (.LDARH .W0 ⟨.X1⟩) ordered) == some ([(0x1000, 0x1002)], [])
+#guard accessChecks (runOp (.STLR .W2 ⟨.X1⟩) ordered) == some ([], [(0x1000, 0x1004)])
+#guard accessChecks (runOp (.STLRB .W2 ⟨.X1⟩) ordered) == some ([], [(0x1000, 0x1001)])
+
+#guard [runOp (.LDAR .X0 ⟨.SP⟩) { ordered with regs.SP := 0x1008 },
+    runOp (.STLRB .W2 ⟨.SP⟩) { ordered with regs.SP := 0x1001 }].all fun
+  | .unaligned_sp sp => sp == 0x1008#64 || sp == 0x1001#64
+  | _ => false
+
 /-! `dmb` changes nothing in the sequential model. -/
 
 #guard

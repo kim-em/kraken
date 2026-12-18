@@ -1067,6 +1067,19 @@ def elabUnscaledMem (stx : TSyntax `aarch64_mem) : AArch64ElabM Expr := withRef 
     elabAntiquot t (mkConst ``UnscaledAddrExpr)
   | _ => throwError "invalid unscaled address operand"
 
+/-- Elaborate the memory operand of an ordered access (`[Xn|SP]`, `[Xn|SP, #0]`, or `❰t❱`) into an `Expr`
+    of type `BaseAddrExpr`. -/
+def elabBaseMem (stx : TSyntax `aarch64_mem) : AArch64ElabM Expr := withRef stx do
+  match stx with
+  | `(aarch64_mem| [$b:aarch64_reg $[, $off?:aarch64_const]?]) =>
+    if let some off := off? then
+      let `(aarch64_const| $i:aarch64_imm) := off | throwErrorAt off "expected #0 offset"
+      unless (← evalImm64 i) == 0 do throwErrorAt off "expected #0 offset"
+    return mkApp (mkConst ``BaseAddrExpr.mk) (← elabBaseReg b)
+  | `(aarch64_mem| ❰ $t ❱) =>
+    elabAntiquot t (mkConst ``BaseAddrExpr)
+  | _ => throwError "expected base register address [Xn|SP]"
+
 def elabPrfmMem (stx : TSyntax `aarch64_mem) : AArch64ElabM Expr := withRef stx do
   let op : MemOp := { scaled := mkConst ``Operation.PRFM, unscaled := mkConst ``Operation.PRFM,
                       width? := some .W64, scale? := some 8 }
@@ -1168,6 +1181,17 @@ def elabPairOp (stx : TSyntax `aarch64_pair_op) : AArch64ElabM (Expr × Option R
   | `(aarch64_pair_op| ldpsw) => requireWidth .W64; return (mkConst ``Operation.LDPSW, some .W32, true)
   | `(aarch64_pair_op| stp)   => return (← mkAppWidth (mkConst ``Operation.STP), ← evalOperandWidth?, false)
   | _ => throwError "invalid register-pair mnemonic"
+
+/-- The `Operation` constructor of an `aarch64_ordered_op`, applied to the operand width when it takes one. -/
+def elabOrderedOp (stx : TSyntax `aarch64_ordered_op) : AArch64ElabM Expr := withRef stx do
+  match ← splitSuffixed stx with
+  | ("ldar", "")  => mkAppWidth (mkConst ``Operation.LDAR)
+  | ("ldar", "b") => requireWidth .W32; return mkConst ``Operation.LDARB
+  | ("ldar", "h") => requireWidth .W32; return mkConst ``Operation.LDARH
+  | ("stlr", "")  => mkAppWidth (mkConst ``Operation.STLR)
+  | ("stlr", "b") => requireWidth .W32; return mkConst ``Operation.STLRB
+  | ("stlr", "h") => requireWidth .W32; return mkConst ``Operation.STLRH
+  | _ => throwError "invalid load-acquire/store-release mnemonic"
 
 /-- The `Operation` constructor of an `aarch64_arith_op` in the extended-register/immediate (`ext`) or
     shifted-register form, and whether its destination register 31 is `sp` rather than `xzr`. -/
@@ -1558,6 +1582,10 @@ def elabInstr (stx : TSyntax `aarch64_instr) : AArch64ElabM Expr := withRef stx 
     let (mk, accessW?, isLoad) ← elabPairOp op
     if isLoad then withRef stx <| checkLdpRegisters rt1 rt2
     mkInstr (mkApp3 mk rt1 rt2 (← elabPairMem m accessW? rt1 rt2))
+  | `(aarch64_instr| $op:aarch64_ordered_op $rt:aarch64_reg, $m:aarch64_mem) =>
+    let rt ← elabRegOrZr rt
+    let mk ← elabOrderedOp op
+    mkInstr (mkApp2 mk rt (← elabBaseMem m))
   | `(aarch64_instr| $op:aarch64_arith_op $rd:aarch64_reg, $rn:aarch64_reg, $src:aarch64_src) =>
     let src ← evalArithSrc src (isSpSyntax rd || isSpSyntax rn)
     let (mk, rdSp) ← elabArithOp op src.isExt

@@ -404,6 +404,29 @@ open Kraken (Labels label!)
     let addr := mem.eval s p
     s.store addr (w := w) val next)
 
+@[kstep] def BaseAddrExpr.eval (mem : BaseAddrExpr) (s : MachineData) : BitVec 64 :=
+  s.regs.getRegOrSp mem.base
+
+-- AArch64 mandates 16-byte alignment when accessing memory through SP.
+@[kstep] def BaseAddrExpr.checkSPAlignment (mem : BaseAddrExpr) (s : MachineData) (ok : Unit → Effects) : Effects :=
+  match mem.base with
+  | .SP =>
+    if s.regs.getRegOrSp .SP % 16#64 != 0#64 then
+      .unaligned_sp (s.regs.getRegOrSp .SP)
+    else
+      ok ()
+  | _ => ok ()
+
+-- `eval` does not check `sp`'s alignment, so `checkSPAlignment` comes first.
+@[kstep] def BaseAddrExpr.interpLoad {w : MemWidth} (mem : BaseAddrExpr) (s : MachineData) (ret : w.type → MachineData → Effects) :=
+  mem.checkSPAlignment s (fun _unit =>
+    s.load (mem.eval s) w ret)
+
+@[kstep] def BaseAddrExpr.interpStore {w : MemWidth} (mem : BaseAddrExpr) (s : MachineData)
+    (val : w.type) (next : MachineData → Effects) : Effects :=
+  mem.checkSPAlignment s (fun _unit =>
+    s.store (mem.eval s) (w := w) val next)
+
 @[kstep] def Literal.interpLoad [Labels] {w : MemWidth} (expr : Literal) (s : MachineData) (p : Std.Rco Int64) (ret : w.type → MachineData → Effects) : Effects :=
   match expr with
   | .addr addr_expr => -- Load from address.
@@ -591,6 +614,19 @@ set_option maxHeartbeats 1000000
         s''.load (addr + MemWidth.W32.bytesv) .W32 (fun val2 s''' =>
           s'''.setRegOrZr dst1 (val1.signExtend RegWidth.W64.bits) (fun s'''' =>
             s''''.setRegOrZr dst2 (val2.signExtend RegWidth.W64.bits) next))))
+  | .LDAR dst src =>
+    src.interpLoad (w := w) s (fun val s' => s'.setRegOrZr dst val next)
+  | .LDARB dst src =>
+    src.interpLoad (w := .W8) s (fun val s' =>
+      s'.setRegOrZr dst (val.zeroExtend RegWidth.W32.bits) next)
+  | .LDARH dst src =>
+    src.interpLoad (w := .W16) s (fun val s' =>
+      s'.setRegOrZr dst (val.zeroExtend RegWidth.W32.bits) next)
+  | .STLR src dst => dst.interpStore (w := w) s (s.regs.getRegOrZr src) next
+  | .STLRB src dst =>
+    dst.interpStore (w := .W8) s ((s.regs.getRegOrZr src).take MemWidth.W8.bits) next
+  | .STLRH src dst =>
+    dst.interpStore (w := .W16) s ((s.regs.getRegOrZr src).take MemWidth.W16.bits) next
   | .ADD_e dst src1 src2 =>
     let val1 := s.regs.getRegOrSp src1
     let val2 := src2.interp s.regs p

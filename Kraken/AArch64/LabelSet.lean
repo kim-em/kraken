@@ -47,6 +47,7 @@ def Operation.usedLabels {w} : Operation w → List Label
   | .MOVZ _ imm _ | .MOVK _ imm _ | .MOVN _ imm _ => imm.usedLabels
   | .ADR _ t | .ADRP _ t | .B t | .B_cond _ t | .BL t
   | .CBZ _ t | .CBNZ _ t | .TBZ _ _ t | .TBNZ _ _ t => t.usedLabels
+  | .LDAR _ _ | .LDARB _ _ | .LDARH _ _ | .STLR _ _ | .STLRB _ _ | .STLRH _ _
   | .ADD_s _ _ _ | .ADDS_s _ _ _ | .SUB_s _ _ _ | .SUBS_s _ _ _
   | .ADC _ _ _ | .ADCS _ _ _ | .SBC _ _ _ | .SBCS _ _ _
   | .SDIV _ _ _ | .UDIV _ _ _

@@ -107,7 +107,8 @@ syntax "[" aarch64_reg ", " aarch64_const "]" "!" : aarch64_mem
 syntax withPosition("[" aarch64_reg "]" ", " lineEq aarch64_const) : aarch64_mem
 /-- Register offset with optional extend (`[Xn, Xm]`, `[Xn, Xm, lsl #3]`, `[Xn, Wm, uxtw #2]`). -/
 syntax "[" aarch64_reg ", " aarch64_reg (", " aarch64_modifier)? "]" : aarch64_mem
-/-- Antiquotation of a memory operand (`AddrExpr`, or `UnscaledAddrExpr` for `ldur`/`stur`). -/
+/-- Antiquotation of a memory operand (`AddrExpr`, `UnscaledAddrExpr` for `ldur`/`stur`, or `BaseAddrExpr`
+    for the ordered accesses). -/
 syntax "❰" term "❱" : aarch64_mem
 
 /-- PC-relative load source: literal pool constant (`=expr`) or label. -/
@@ -229,6 +230,11 @@ declare_affixes st_size
   | /-- Low byte. -/              "b"
   | /-- Low halfword. -/          "h"
 
+declare_affixes ord_size
+  | /-- Register-sized access. -/                     ""
+  | /-- Byte, zero-extended by loads. -/              "b"
+  | /-- Halfword, zero-extended by loads. -/          "h"
+
 declare_affixes zero_test
   | /-- Taken when the tested value is zero. -/     "z"
   | /-- Taken when the tested value is non-zero. -/ "nz"
@@ -272,6 +278,13 @@ syntax &"ldp" : aarch64_pair_op
 syntax &"ldpsw" : aarch64_pair_op
 /-- Store pair of registers. -/
 syntax &"stp" : aarch64_pair_op
+
+/-- Load-acquire and store-release mnemonics taking `(Rt, [Xn|SP])`. -/
+declare_syntax_cat aarch64_ordered_op (behavior := both)
+/-- Load-acquire register. -/
+syntax_affixed (suffixes := ord_size) "ldar" : aarch64_ordered_op
+/-- Store-release register. -/
+syntax_affixed (suffixes := ord_size) "stlr" : aarch64_ordered_op
 
 /-- Add/subtract mnemonics taking `(Rd, Rn, flexible source)`. -/
 declare_syntax_cat aarch64_arith_op (behavior := both)
@@ -479,6 +492,7 @@ syntax withPosition(aarch64_ldur_op ppSpace lineEq aarch64_reg ", " lineEq aarch
 syntax withPosition(aarch64_str_op ppSpace lineEq aarch64_reg ", " lineEq aarch64_mem) : aarch64_instr
 syntax withPosition(aarch64_stur_op ppSpace lineEq aarch64_reg ", " lineEq aarch64_mem) : aarch64_instr
 syntax withPosition(aarch64_pair_op ppSpace lineEq aarch64_reg ", " lineEq aarch64_reg ", " lineEq aarch64_mem) : aarch64_instr
+syntax withPosition(aarch64_ordered_op ppSpace lineEq aarch64_reg ", " lineEq aarch64_mem) : aarch64_instr
 syntax withPosition(aarch64_arith_op ppSpace lineEq aarch64_reg ", " lineEq aarch64_reg ", " lineEq aarch64_src) : aarch64_instr
 syntax withPosition(aarch64_cmp_op ppSpace lineEq aarch64_reg ", " lineEq aarch64_src) : aarch64_instr
 syntax withPosition(aarch64_unary_op ppSpace lineEq aarch64_reg ", " lineEq aarch64_src) : aarch64_instr

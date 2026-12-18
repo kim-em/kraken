@@ -140,6 +140,7 @@ instance : Gen AddrExpr := ⟨oneOf #[gen_ctors% AddrExpr, do
   return { base := .SP, off := .imm { imm := .int64 (.ofInt off), index := ← gen } }]⟩
 instance : Gen UnscaledAddrExpr := ⟨oneOf #[gen_ctors% UnscaledAddrExpr,
   return { base := .SP, imm := .int64 (.ofInt ((← nextNat 512) - 256)) }]⟩
+instance : Gen BaseAddrExpr := ⟨oneOf #[gen_ctors% BaseAddrExpr, return { base := .SP }]⟩
 instance : Gen LitAddrExpr := ⟨gen_ctors% LitAddrExpr⟩
 instance : Gen LitPoolExpr := ⟨gen_ctors% LitPoolExpr⟩
 instance : Gen Kraken.AArch64.Literal := ⟨gen_ctors% Kraken.AArch64.Literal⟩

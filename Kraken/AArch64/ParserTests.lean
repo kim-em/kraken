@@ -250,6 +250,41 @@ info: ⸨prog|
 #guard_msgs (whitespace := lax) in
 #check ⸨prog| ldpsw x0, x1, [sp, #8] ⸩
 
+-- Test: load-acquire and store-release at every width, with `[Xn|SP]` or `[Xn|SP, #0]`
+theorem test_ldar_stlr :
+  ⸨prog|
+    ldar x0, [x1]
+    ldar w2, [sp, #0]
+    ldarb w3, [x4]
+    ldarh wzr, [sp]
+    stlr xzr, [x5, #0]
+    stlr w6, [sp]
+    stlrb w7, [x8]
+    stlrh w9, [x30]
+  ⸩ = [.instr ⟨.W64, .LDAR .X0 ⟨.X1⟩⟩, .instr ⟨.W32, .LDAR .W2 ⟨.SP⟩⟩,
+       .instr ⟨.W32, .LDARB .W3 ⟨.X4⟩⟩, .instr ⟨.W32, .LDARH .WZR ⟨.SP⟩⟩,
+       .instr ⟨.W64, .STLR .XZR ⟨.X5⟩⟩, .instr ⟨.W32, .STLR .W6 ⟨.SP⟩⟩,
+       .instr ⟨.W32, .STLRB .W7 ⟨.X8⟩⟩, .instr ⟨.W32, .STLRH .W9 ⟨.X30⟩⟩] := rfl
+
+/-- info: fun a =>
+  ⸨prog|
+    ldarh w0, [sp]
+    stlr x1, ❰a❱⸩ : BaseAddrExpr → List Directive -/
+#guard_msgs (whitespace := lax) in
+#check fun a => ([.instr ⟨.W32, .LDARH .W0 ⟨.SP⟩⟩, .instr ⟨.W64, .STLR .X1 a⟩] : List Directive)
+
+/-- error: expected #0 offset -/
+#guard_msgs in
+#check ⸨prog| ldar x0, [x1, #8] ⸩
+
+/-- error: expected base register address [Xn|SP] -/
+#guard_msgs in
+#check ⸨prog| stlr x0, [x1], #8 ⸩
+
+/-- error: requires 32-bit registers (got 64-bit) -/
+#guard_msgs in
+#check ⸨prog| ldarb x0, [x1] ⸩
+
 -- ============================================================================
 -- 2. Arithmetic Instructions (ADD, ADDS, SUB, SUBS, CMP, CMN, NEG, NEGS)
 -- ============================================================================
