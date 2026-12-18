@@ -79,7 +79,7 @@ private def runPrfm (ops : List (Operation .W64)) (data : MachineData) : Option 
     }
   ] init == some init
 
-/-! Load-acquire and store-release are plain accesses at `[Xn|SP]`. Loads zero-extend into the whole
+/-! Load-acquire, load-acquire RCpc and store-release are plain accesses at `[Xn|SP]`. Loads zero-extend into the whole
 `Xt` (a `Wt` destination clears bits 63:32), and the byte and halfword stores store the low bits of `Wt`.
 `sp` must be 16-aligned when it is the base. -/
 
@@ -98,6 +98,10 @@ private def loaded (e : Effects) : Option UInt64 :=
 #guard loaded (runOp (.LDAR .W0 ⟨.SP⟩) ordered) == some 0x44332211
 #guard loaded (runOp (.LDARB .W0 ⟨.X1⟩) ordered) == some 0x11
 #guard loaded (runOp (.LDARH .W0 ⟨.SP⟩) ordered) == some 0x2211
+#guard loaded (runOp (.LDAPR .X0 ⟨.SP⟩) ordered) == some 0x8877665544332211
+#guard loaded (runOp (.LDAPR .W0 ⟨.X1⟩) ordered) == some 0x44332211
+#guard loaded (runOp (.LDAPRB .W0 ⟨.SP⟩) ordered) == some 0x11
+#guard loaded (runOp (.LDAPRH .W0 ⟨.X1⟩) ordered) == some 0x2211
 
 private def stored (e : Effects) : Option (List UInt8) :=
   (e.run 0).toOption.bind (Mem.loadBytes ·.data.dmem 0x1000 16)
@@ -115,12 +119,14 @@ private def stored (e : Effects) : Option (List UInt8) :=
 
 #guard accessChecks (runOp (.LDAR .X0 ⟨.X1⟩) ordered) == some ([(0x1000, 0x1008)], [])
 #guard accessChecks (runOp (.LDARH .W0 ⟨.X1⟩) ordered) == some ([(0x1000, 0x1002)], [])
+#guard accessChecks (runOp (.LDAPRB .W0 ⟨.X1⟩) ordered) == some ([(0x1000, 0x1001)], [])
 #guard accessChecks (runOp (.STLR .W2 ⟨.X1⟩) ordered) == some ([], [(0x1000, 0x1004)])
 #guard accessChecks (runOp (.STLRB .W2 ⟨.X1⟩) ordered) == some ([], [(0x1000, 0x1001)])
 
 #guard [runOp (.LDAR .X0 ⟨.SP⟩) { ordered with regs.SP := 0x1008 },
+    runOp (.LDAPRH .W0 ⟨.SP⟩) { ordered with regs.SP := 0x1004 },
     runOp (.STLRB .W2 ⟨.SP⟩) { ordered with regs.SP := 0x1001 }].all fun
-  | .unaligned_sp sp => sp == 0x1008#64 || sp == 0x1001#64
+  | .unaligned_sp sp => sp == 0x1008#64 || sp == 0x1004#64 || sp == 0x1001#64
   | _ => false
 
 /-! `dmb` changes nothing in the sequential model. -/

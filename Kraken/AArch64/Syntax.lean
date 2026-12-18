@@ -434,10 +434,14 @@ inductive Operation : RegWidth → Type
   | LDURSW (dst : RegOrZr .W64) (src : UnscaledAddrExpr) : Operation .W64
   | LDPSW (dst1 : RegOrZr .W64) (dst2 : RegOrZr .W64) (src : AddrExpr) : Operation .W64
   --
-  -- Load-acquire and store-release (ordinary accesses in Kraken's sequential model).
+  -- Load-acquire, load-acquire RCpc (FEAT_LRCPC) and store-release (ordinary accesses in Kraken's
+  -- sequential model).
   | LDAR {w} (dst : RegOrZr w) (src : BaseAddrExpr) : Operation w
   | LDARB (dst : RegOrZr .W32) (src : BaseAddrExpr) : Operation .W32
   | LDARH (dst : RegOrZr .W32) (src : BaseAddrExpr) : Operation .W32
+  | LDAPR {w} (dst : RegOrZr w) (src : BaseAddrExpr) : Operation w
+  | LDAPRB (dst : RegOrZr .W32) (src : BaseAddrExpr) : Operation .W32
+  | LDAPRH (dst : RegOrZr .W32) (src : BaseAddrExpr) : Operation .W32
   | STLR {w} (src : RegOrZr w) (dst : BaseAddrExpr) : Operation w
   | STLRB (src : RegOrZr .W32) (dst : BaseAddrExpr) : Operation .W32
   | STLRH (src : RegOrZr .W32) (dst : BaseAddrExpr) : Operation .W32

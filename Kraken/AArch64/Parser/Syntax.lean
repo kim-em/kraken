@@ -283,6 +283,8 @@ syntax &"stp" : aarch64_pair_op
 declare_syntax_cat aarch64_ordered_op (behavior := both)
 /-- Load-acquire register. -/
 syntax_affixed (suffixes := ord_size) "ldar" : aarch64_ordered_op
+/-- Load-acquire RCpc register (FEAT_LRCPC). -/
+syntax_affixed (suffixes := ord_size) "ldapr" : aarch64_ordered_op
 /-- Store-release register. -/
 syntax_affixed (suffixes := ord_size) "stlr" : aarch64_ordered_op
 

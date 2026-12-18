@@ -30,6 +30,9 @@ python3 Kraken/AArch64/Test/asm_tests.py Kraken/AArch64/Test/asm/test_add.S
 ./.lake/build/bin/krakenrunner_aarch64 Kraken/AArch64/Test/asm/test_add.S
 ```
 
+The tests and the fuzzer assemble with `-march=armv8-a+rcpc`, for `ldapr` (FEAT_LRCPC), which
+`qemu-aarch64`'s default CPU implements.
+
 Kraken's initial state has no pointer authentication (`MachineData.pauth = none`), like
 `qemu-aarch64`'s default CPU, on which `paciasp`/`autiasp` are `nop`s. `test_pac_hints.S` only
 signs and authenticates in pairs, so it also passes with FEAT_PAuth (`QEMU_CPU=max`).

@@ -150,14 +150,16 @@ instance : Gen Instr := ⟨gen_ctors% Operation⟩
 
 def runAssembler (path : System.FilePath) : IO IO.Process.Output := do
   let searchPath := ((← IO.getEnv "PATH").getD "").splitOn ":"
+  -- As `asm_tests.py`'s `MARCH`.
+  let march := "-march=armv8-a+rcpc"
   for (cmd, args) in #[
-    ("aarch64-linux-gnu-as", #[]),
-    ("aarch64-none-elf-as", #[]),
-    ("clang", #["--target=aarch64-linux-gnu", "-c", "-x", "assembler", "-ferror-limit=0"]),
-    ("clang-19", #["--target=aarch64-linux-gnu", "-c", "-x", "assembler", "-ferror-limit=0"]),
-    ("clang-18", #["--target=aarch64-linux-gnu", "-c", "-x", "assembler", "-ferror-limit=0"]),
-    ("clang-17", #["--target=aarch64-linux-gnu", "-c", "-x", "assembler", "-ferror-limit=0"]),
-    ("clang-16", #["--target=aarch64-linux-gnu", "-c", "-x", "assembler", "-ferror-limit=0"])
+    ("aarch64-linux-gnu-as", #[march]),
+    ("aarch64-none-elf-as", #[march]),
+    ("clang", #["--target=aarch64-linux-gnu", march, "-c", "-x", "assembler", "-ferror-limit=0"]),
+    ("clang-19", #["--target=aarch64-linux-gnu", march, "-c", "-x", "assembler", "-ferror-limit=0"]),
+    ("clang-18", #["--target=aarch64-linux-gnu", march, "-c", "-x", "assembler", "-ferror-limit=0"]),
+    ("clang-17", #["--target=aarch64-linux-gnu", march, "-c", "-x", "assembler", "-ferror-limit=0"]),
+    ("clang-16", #["--target=aarch64-linux-gnu", march, "-c", "-x", "assembler", "-ferror-limit=0"])
   ] do
     if ← searchPath.anyM fun dir => (System.FilePath.mk dir / cmd).pathExists then
       return ← IO.Process.output { cmd, args := args ++ #["-o", "/dev/null", path.toString] }

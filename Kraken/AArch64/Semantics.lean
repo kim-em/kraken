@@ -614,12 +614,12 @@ set_option maxHeartbeats 1000000
         s''.load (addr + MemWidth.W32.bytesv) .W32 (fun val2 s''' =>
           s'''.setRegOrZr dst1 (val1.signExtend RegWidth.W64.bits) (fun s'''' =>
             s''''.setRegOrZr dst2 (val2.signExtend RegWidth.W64.bits) next))))
-  | .LDAR dst src =>
+  | .LDAR dst src | .LDAPR dst src =>
     src.interpLoad (w := w) s (fun val s' => s'.setRegOrZr dst val next)
-  | .LDARB dst src =>
+  | .LDARB dst src | .LDAPRB dst src =>
     src.interpLoad (w := .W8) s (fun val s' =>
       s'.setRegOrZr dst (val.zeroExtend RegWidth.W32.bits) next)
-  | .LDARH dst src =>
+  | .LDARH dst src | .LDAPRH dst src =>
     src.interpLoad (w := .W16) s (fun val s' =>
       s'.setRegOrZr dst (val.zeroExtend RegWidth.W32.bits) next)
   | .STLR src dst => dst.interpStore (w := w) s (s.regs.getRegOrZr src) next

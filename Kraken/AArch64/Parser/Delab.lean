@@ -785,6 +785,9 @@ private def delabLoadStoreOp (w? : Option RegWidth) : DelabM (TSyntax `aarch64_i
   | Operation.LDAR _ _ _   => delabOrdered "ldar" "" 1 2
   | Operation.LDARB _ _    => delabOrdered "ldar" "b" 0 1
   | Operation.LDARH _ _    => delabOrdered "ldar" "h" 0 1
+  | Operation.LDAPR _ _ _  => delabOrdered "ldapr" "" 1 2
+  | Operation.LDAPRB _ _   => delabOrdered "ldapr" "b" 0 1
+  | Operation.LDAPRH _ _   => delabOrdered "ldapr" "h" 0 1
   | Operation.STLR _ _ _   => delabOrdered "stlr" "" 1 2
   | Operation.STLRB _ _    => delabOrdered "stlr" "b" 0 1
   | Operation.STLRH _ _    => delabOrdered "stlr" "h" 0 1

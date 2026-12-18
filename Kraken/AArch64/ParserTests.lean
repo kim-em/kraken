@@ -250,6 +250,21 @@ info: ⸨prog|
 #guard_msgs (whitespace := lax) in
 #check ⸨prog| ldpsw x0, x1, [sp, #8] ⸩
 
+-- Test: load-acquire RCpc at every width
+theorem test_ldapr :
+  ⸨prog|
+    ldapr x0, [x1]
+    ldapr w2, [sp, #0]
+    ldaprb w3, [x4]
+    ldaprh wzr, [sp]
+  ⸩ = [.instr ⟨.W64, .LDAPR .X0 ⟨.X1⟩⟩, .instr ⟨.W32, .LDAPR .W2 ⟨.SP⟩⟩,
+       .instr ⟨.W32, .LDAPRB .W3 ⟨.X4⟩⟩, .instr ⟨.W32, .LDAPRH .WZR ⟨.SP⟩⟩] := rfl
+
+/-- info: ⸨prog|
+  ldaprb w0, [x1]⸩ : List Directive -/
+#guard_msgs (whitespace := lax) in
+#check ([.instr ⟨.W32, .LDAPRB .W0 ⟨.X1⟩⟩] : List Directive)
+
 -- Test: load-acquire and store-release at every width, with `[Xn|SP]` or `[Xn|SP, #0]`
 theorem test_ldar_stlr :
   ⸨prog|
