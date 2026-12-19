@@ -15,7 +15,7 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 BIN_DIR = Path(__file__).resolve().parent.parent.parent.parent / ".lake/build/bin"
 KRAKEN_RUNNER_AARCH64 = BIN_DIR / "krakenrunner_aarch64"
@@ -258,6 +258,25 @@ def get_linker() -> Optional[List[str]]:
 # ordinary comment, and does not change the binary.
 ENCODING = re.compile(r"[ \t]*(\.inst[ \t]+0x[0-9a-f]+)[ \t]*")
 
+def other_section_lines(lines: List[str], data: dict) -> Set[int]:
+    """The lines of each `.pushsection` ... `.popsection` block of `lines` that holds no instruction, the
+    two directives included: such a block puts data and labels in another section (as the TLS tests put
+    their variables in `.tbss`), so it neither moves the test's instructions nor adds bytes to its code.
+    Kraken drops its directives and sees its labels, which take no space. A block that holds an
+    instruction, or that is not closed, is not one."""
+    starts = {start for start, _, _ in data["instructions"]}
+    allowed: Set[int] = set()
+    opened: Optional[int] = None
+    for n, line in enumerate(lines, 1):
+        word = line.strip().split(None, 1)[0] if line.strip() else ""
+        if word == ".pushsection" and opened is None:
+            opened = n
+        elif word == ".popsection" and opened is not None:
+            if not any(opened <= k <= n for k in starts):
+                allowed.update(range(opened, n + 1))
+            opened = None
+    return allowed
+
 def hardware_source(asm_path: Path) -> Tuple[Optional[str], Optional[str]]:
     """The test `asm_path` as QEMU runs it, or why it cannot be the program Kraken runs. Kraken says where its
     directives and instructions are (`krakenrunner_aarch64 --lines`). A directive, which Kraken drops, could
@@ -272,9 +291,10 @@ def hardware_source(asm_path: Path) -> Tuple[Optional[str], Optional[str]]:
         return None, f"Kraken Error:\n{(e.stderr or b'').decode(errors='replace').strip()}"
     data = json.loads(res.stdout)
     lines = asm_path.read_text().split("\n")
-    if data["directives"]:
+    directives = [n for n in data["directives"] if n not in other_section_lines(lines, data)]
+    if directives:
         return None, ("Kraken drops these directives, so the binary would not be the program Kraken runs:\n" +
-                      "\n".join(f"{n}: {lines[n - 1]}" for n in data["directives"]))
+                      "\n".join(f"{n}: {lines[n - 1]}" for n in directives))
     bare = []
     for n, line in enumerate(lines, 1):
         code, opened, comment = line.partition("//")
