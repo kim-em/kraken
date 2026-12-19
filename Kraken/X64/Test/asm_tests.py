@@ -126,6 +126,14 @@ def save_state(out: str) -> str:
     ]
     return "\n    " + "\n    ".join(insns) + "\n"
 
+def batch_case(seq: str, out: str, case: int) -> str:
+    """Case number `case` of a batch binary: `seq` from Kraken's initial state, saving the final
+    state at `out`."""
+    return reset_state() + seq + save_state(out)
+
+# The case the fuzzer runs first and last in each batch, to check the harness.
+BATCH_SENTINEL = "nop"
+
 def get_boilerplate(instruction_text: str) -> str:
   return f"""
 .bss
