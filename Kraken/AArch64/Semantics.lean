@@ -956,18 +956,20 @@ set_option maxHeartbeats 1000000
     src.interpLoadExclusive s 2 false (fun addr s' =>
       s'.load addr .W16 (fun val s'' => s''.setRegOrZr dst (val.zeroExtend RegWidth.W32.bits) next))
   | .LDXP dst1 dst2 src | .LDAXP dst1 dst2 src =>
-    -- One access of the pair, the first register's half at the lower address (B2.2.1 makes a pair of
-    -- 32-bit quantities single-copy atomic).
-    let load (k : w.pair.type → MachineData → Effects) :=
-      src.interpLoadExclusive s w.pair.bytes true (fun addr s' => s'.load addr w.pair k)
+    -- One reservation and one alignment check of the whole pair, the first register's half at the lower
+    -- address. Without FEAT_LSE2, `Mem` (J1.2.3.115) makes an aligned access of a pair of 64-bit
+    -- quantities (`ispair = elsize == 64`, C6.2.265 and C6.2.196) two single-copy atomic reads, the
+    -- lower address first, and one of a pair of 32-bit quantities a single read.
+    let load (k : w.type → w.type → MachineData → Effects) :=
+      src.interpLoadExclusive s w.pair.bytes true fun addr s' =>
+        if w = .W64 then s'.load addr w fun v1 s'' => s''.load (addr + w.bytesv) w fun v2 => k v1 v2
+        else s'.load addr w.pair fun v => k (v.extractLsb' 0 w.bits) (v.extractLsb' w.bits w.bits)
     if dst1.same dst2 then
       -- CONSTRAINED UNPREDICTABLE (C6.2.265 decode): after the load, the register UNKNOWN
       -- (`X{datasize}(t) = ARBITRARY`).
-      s.overlap next (load fun _ s'' => match dst1 with
+      s.overlap next (load fun _ _ s'' => match dst1 with
         | .low r _ => .undefined fun v : BitVec 64 => s''.setRegOrZr (.low r .W64) v next)
-    else load fun val s'' =>
-      s''.setRegOrZr dst1 (val.extractLsb' 0 w.bits) (fun s''' =>
-        s'''.setRegOrZr dst2 (val.extractLsb' w.bits w.bits) next)
+    else load fun val1 val2 s'' => s''.setRegOrZr dst1 val1 (·.setRegOrZr dst2 val2 next)
   | .STXR st src dst | .STLXR st src dst =>
     let val := s.regs.getRegOrZr src
     dst.interpStoreExclusiveOverlaps s st (st.same src) w.bytes false val next
@@ -980,7 +982,8 @@ set_option maxHeartbeats 1000000
   | .STXP st src1 src2 dst | .STLXP st src1 src2 dst =>
     let val1 := s.regs.getRegOrZr src1
     let val2 := s.regs.getRegOrZr src2
-    -- One access of the pair, single-copy atomic when it stores (B2.2.1).
+    -- One access of the pair (`ispair = FALSE`, C6.2.449 and C6.2.409), single-copy atomic when it
+    -- stores.
     dst.interpStoreExclusiveOverlaps s st (st.same src1 || st.same src2) w.pair.bytes true (val2 ++ val1) next
   | .ADD_e dst src1 src2 =>
     let val1 := s.regs.getRegOrSp src1

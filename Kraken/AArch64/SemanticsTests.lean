@@ -301,8 +301,9 @@ private def bytesAt (s : MachineData) (addr : BitVec 64) (n : Nat) : List UInt8 
 
 private def unknowns (n : Nat) : List Event := List.replicate n .unknown
 
-/-! A load-exclusive is a plain load that also marks the monitor with its access. A pair is one access,
-the first register's half at the lower address. -/
+/-! A load-exclusive is a plain load that also marks the monitor with its access. A pair of words is one
+read, a pair of doublewords two, the lower address first; either is one reservation, the first register's
+half at the lower address. -/
 
 #guard match paths 0 (runOp (.LDXR .X0 ⟨.X1⟩) exclusive) with
   | [([.read 0x1000 0x1008], .ok s)] =>
@@ -318,10 +319,19 @@ the first register's half at the lower address. -/
   | _ => false
 #guard match paths 0 (runOp (.LDAXP .X2 .X3 ⟨.X1⟩)
     { exclusive with dmem := ((List.range 16).map (·.toUInt8)).At 0x1000 }) with
-  | [([.read 0x1000 0x1010], .ok s)] =>
+  | [([.read 0x1000 0x1008, .read 0x1008 0x1010], .ok s)] =>
     s.regs.X2 == 0x0706050403020100 && s.regs.X3 == 0x0f0e0d0c0b0a0908 &&
     s.excl == .exclusiveAccess ⟨0x1000, 16, true, true⟩
   | _ => false
+
+-- Outside memory, a pair of doublewords is two 64-bit device reads, and a pair of words one 64-bit read.
+private def deviceReads : Nat → Effects → List (BitVec 64 × Nat)
+  | n + 1, .require_read_access _ ok => deviceReads n (ok ())
+  | n + 1, .nonmem_load dmem addr bits ret => (addr, bits) :: deviceReads n (ret 0 dmem)
+  | _, _ => []
+
+#guard deviceReads 8 (runOp (.LDXP .X2 .X3 ⟨.X1⟩) { exclusive with dmem := ∅ }) == [(0x1000, 64), (0x1008, 64)]
+#guard deviceReads 8 (runOp (.LDAXP .W2 .W3 ⟨.X1⟩) { exclusive with dmem := ∅ }) == [(0x1000, 64)]
 
 /-! A misaligned load-exclusive raises an Alignment fault, after `sp`'s own check. The alignment of a pair
 is that of its whole access. -/
@@ -523,16 +533,6 @@ accessed and the monitor still marked. -/
     a == "Data Abort on a 8-byte access at 0x00000000dead0004#64"
   | _ => false
 
-/-! With the monitor UNKNOWN, it is Open (so the store-exclusive fails), or still marked by its
-load-exclusive, against which the store-exclusive is classified again: here an exact match, and another
-size. -/
-
-#guard match paths 0 (runOp (.STXR .W0 .X2 ⟨.X1⟩) { exclusive with excl := .unknown ⟨0x1000, 8, false, true⟩ }) with
-  | [([.choice true, .label true, .write 0x1000 0x1008], .ok s1),
-     ([.choice true, .label false, .choice true], .ok sf),
-     ([.choice true, .label false, .choice false, .write 0x1000 0x1008], .ok s0),
-     ([.choice false, .choice true], .ok s0'), ([.choice false, .choice false, .write 0x1000 0x1008], .ok s0'')] =>
-    s1.regs.X0 == 0 && bytesAt s1 0x1000 8 == List.replicate 8 0x11 && s1.excl == .openAccess &&
 -- A device store of a mismatch that spans memory and a device leaves the bytes in memory UNKNOWN: after
 -- `ldxr w` at 0x1000, an `stxr x` there whose upper half is outside memory, with every choice resolved by
 -- hash 0 (it checks its access, does not abort, and passes) and the device leaving memory unchanged.
@@ -548,6 +548,16 @@ private partial def afterDeviceStore : Effects → Effects
     es == unknowns 5 && (List.range 4).all fun i => s.unknownMem.contains (0x1000 + BitVec.ofNat 64 i)
   | _ => false
 
+/-! With the monitor UNKNOWN, it is Open (so the store-exclusive fails), or still marked by its
+load-exclusive, against which the store-exclusive is classified again: here an exact match, and another
+size. -/
+
+#guard match paths 0 (runOp (.STXR .W0 .X2 ⟨.X1⟩) { exclusive with excl := .unknown ⟨0x1000, 8, false, true⟩ }) with
+  | [([.choice true, .label true, .write 0x1000 0x1008], .ok s1),
+     ([.choice true, .label false, .choice true], .ok sf),
+     ([.choice true, .label false, .choice false, .write 0x1000 0x1008], .ok s0),
+     ([.choice false, .choice true], .ok s0'), ([.choice false, .choice false, .write 0x1000 0x1008], .ok s0'')] =>
+    s1.regs.X0 == 0 && bytesAt s1 0x1000 8 == List.replicate 8 0x11 && s1.excl == .openAccess &&
     s0.regs.X0 == 1 && s0.dmem == exclusive.dmem && sf == s0 && s0' == s0 && s0'' == s0
   | _ => false
 
@@ -728,7 +738,7 @@ UNKNOWN address. -/
 
 #guard match paths 0 (runOp (.LDXP .X0 .X0 ⟨.X1⟩) exclusive) with
   | [([.choice true], .error e), ([.choice false, .choice true], .ok sn),
-     ([.choice false, .choice false, .read 0x1000 0x1010, .unknown], .ok s)] =>
+     ([.choice false, .choice false, .read 0x1000 0x1008, .read 0x1008 0x1010, .unknown], .ok s)] =>
     e.startsWith "#UD" && sn == exclusive &&
     s.regs.X0 == 0 && s.excl == .exclusiveAccess ⟨0x1000, 16, true, true⟩
   | _ => false
