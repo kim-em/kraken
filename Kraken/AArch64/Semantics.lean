@@ -448,7 +448,12 @@ open Kraken (Labels label!)
       | none => s
     (addr, s')
 
--- AArch64 mandates 16-byte alignment when accessing memory through SP.
+/-- The check of `sp`'s alignment for an access with `sp` as its base (`CheckSPAlignment`, J1.2.3.113): an
+SP alignment fault (`unaligned_sp`) unless `sp` is a multiple of 16. Arm makes the check at EL0 only with
+`SCTLR_EL1.SA0` set. Kraken models the platform's configuration, arm64 Linux's, which sets it
+(`SCTLR_EL1_SA0` in the kernel's `INIT_SCTLR_EL1_MMU_ON`). QEMU's user mode does not make the check, and
+no test depends on that difference: none accesses memory through a misaligned `sp`, and the fuzzer keeps
+no instruction that faults in Kraken. -/
 @[kstep] def AddrExpr.checkSPAlignment (mem : AddrExpr) (s : MachineData) (ok : Unit → Effects) : Effects :=
   match mem.base with
   | .SP =>
@@ -474,7 +479,7 @@ open Kraken (Labels label!)
   let off := Int64.toInt (mem.imm.interp! p)
   BitVec.ofInt 64 (base + off)
 
--- AArch64 mandates 16-byte alignment when accessing memory through SP.
+/-- The check of `sp`'s alignment, as `AddrExpr.checkSPAlignment`. -/
 @[kstep] def UnscaledAddrExpr.checkSPAlignment (mem : UnscaledAddrExpr) (s : MachineData) (ok : Unit → Effects) : Effects :=
   match mem.base with
   | .SP =>
@@ -498,7 +503,7 @@ open Kraken (Labels label!)
 @[kstep] def BaseAddrExpr.eval (mem : BaseAddrExpr) (s : MachineData) : BitVec 64 :=
   s.regs.getRegOrSp mem.base
 
--- AArch64 mandates 16-byte alignment when accessing memory through SP.
+/-- The check of `sp`'s alignment, as `AddrExpr.checkSPAlignment`. -/
 @[kstep] def BaseAddrExpr.checkSPAlignment (mem : BaseAddrExpr) (s : MachineData) (ok : Unit → Effects) : Effects :=
   match mem.base with
   | .SP =>
