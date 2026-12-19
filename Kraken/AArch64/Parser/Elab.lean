@@ -1823,6 +1823,9 @@ def elabInstr (stx : TSyntax `aarch64_instr) : AArch64ElabM Expr := withRef stx 
     mkClosedInstr .NOP
   | `(aarch64_instr| clrex) =>
     mkClosedInstr .CLREX
+  | `(aarch64_instr| clrex $i:aarch64_imm) =>
+    discard <| elabImmNat i (checkRange "clrex immediate" · (0...=15))
+    mkClosedInstr .CLREX
   | `(aarch64_instr| prfm $prf:aarch64_prfop, $m:aarch64_mem) =>
     setOperandWidth (toExpr RegWidth.W64)
     let prfop ← elabPrefetchOp prf

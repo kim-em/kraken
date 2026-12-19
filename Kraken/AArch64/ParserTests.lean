@@ -388,6 +388,14 @@ theorem test_exclusives :
 #guard_msgs in
 #check ⸨prog| ldxr x0, [x1, #8] ⸩
 
+-- `clrex #imm` ignores its immediate (`CRm`).
+example : ⸨prog| clrex #0
+                 clrex #15 ⸩ = [.instr ⟨.W64, .CLREX⟩, .instr ⟨.W64, .CLREX⟩] := rfl
+
+/-- error: clrex immediate 16 out of range [0, 15] -/
+#guard_msgs in
+#check ⸨prog| clrex #16 ⸩
+
 -- ============================================================================
 -- 2. Arithmetic Instructions (ADD, ADDS, SUB, SUBS, CMP, CMN, NEG, NEGS)
 -- ============================================================================

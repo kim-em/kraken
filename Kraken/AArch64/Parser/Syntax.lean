@@ -560,6 +560,8 @@ syntax withPosition(&"prfm" ppSpace lineEq aarch64_prfop ", " lineEq aarch64_mem
 syntax withPosition(&"dmb" ppSpace lineEq aarch64_barrier_op) : aarch64_instr
 /-- Clear the local exclusive monitor. -/
 syntax &"clrex" : aarch64_instr
+-- `CRm`, which `clrex` ignores (C6.2.89).
+syntax withPosition(&"clrex" ppSpace lineEq aarch64_imm) : aarch64_instr
 /-- Branch target identification landing pad (a `nop` where BTI is not enforced). -/
 syntax withPosition(&"bti" ppSpace lineEq aarch64_bti_targets) : aarch64_instr
 /-- Sign `x30` with key A, `sp` as modifier. -/
