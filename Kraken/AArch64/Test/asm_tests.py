@@ -245,6 +245,11 @@ def get_linker() -> Optional[List[str]]:
         return [elan_lld]
     return None
 
+# A line `<instruction> // .inst 0x<encoding>` is assembled as `.inst 0x<encoding>` for QEMU, and read
+# by Kraken as `<instruction>`: for a CONSTRAINED UNPREDICTABLE form that GNU as assembles (with a warning)
+# but Clang rejects.
+HARDWARE_ENCODING = re.compile(r"^.*//\s*(\.inst\s+0x[0-9a-f]+)\s*$", re.MULTILINE)
+
 def compile_test_binary(asm_path: Path, tmp_dir: Path) -> Tuple[Optional[Path], Optional[str]]:
     as_cmd = get_assembler()
     ld_cmd = get_linker()
@@ -256,7 +261,7 @@ def compile_test_binary(asm_path: Path, tmp_dir: Path) -> Tuple[Optional[Path], 
     obj_file = tmp_dir / f"{asm_path.stem}.o"
     bin_file = tmp_dir / f"{asm_path.stem}.bin"
 
-    full_source = get_boilerplate(asm_path.read_text())
+    full_source = get_boilerplate(HARDWARE_ENCODING.sub(r"    \1", asm_path.read_text()))
     s_file.write_text(full_source)
 
     try:
@@ -489,15 +494,16 @@ def test_file_fuzz(path: Path, iterations: int, base_seed: int) -> Tuple[bool, s
 
     with tempfile.TemporaryDirectory() as tmp_dir_str:
         tmp_dir = Path(tmp_dir_str)
+        preamble = get_preamble(path)
+        cpu = preamble.get("QEMU CPU")
+        # QEMU does not run such a test, so it is not assembled.
+        if "Kraken rejects" in preamble:
+            return test_file_rejected(path, preamble["Kraken rejects"], tmp_dir)
         bin_file, compile_err = compile_test_binary(path, tmp_dir)
         if compile_err:
             print(f"{path.name:50} [{Color.RED}COMPILE ERROR{Color.RESET}]")
             return False, compile_err
 
-        preamble = get_preamble(path)
-        cpu = preamble.get("QEMU CPU")
-        if "Kraken rejects" in preamble:
-            return test_file_rejected(path, preamble["Kraken rejects"], tmp_dir)
         if "Expected fault" in preamble:
             return test_file_fault(path, preamble["Expected fault"], cpu, bin_file, qemu_bin, tmp_dir,
                                    iterations, base_seed)

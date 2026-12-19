@@ -64,7 +64,12 @@ stxr w2, x3, [x1]
 ```
 
 With `# Kraken rejects: <message>`, Kraken must predict no outcome of the test, with an error that starts
-with `<message>`, and QEMU does not run it.
+with `<message>`, and QEMU does not run it, so it is not assembled.
+
+A CONSTRAINED UNPREDICTABLE form that GNU as assembles (with a warning) but Clang rejects, such as a
+store-exclusive whose status register is a transfer register, carries its encoding in a trailing
+comment, `stxr w2, x2, [x1]  // .inst 0xc8027c22`: Kraken reads the instruction, and the binary QEMU
+runs has the `.inst`.
 
 Every test starts with the exclusive monitor clear (`clrex`), as Kraken's initial state has it
 (`MachineData.excl = .openAccess`).
