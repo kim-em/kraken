@@ -624,10 +624,10 @@ private def allOnesRetry : MachineData := {
   | .error e => e == Kraken.Effects.noOutcomeLeft
   | .ok _ => false
 
-/-! The CONSTRAINED UNPREDICTABLE register overlaps that the parser refuses: the instruction is UNDEFINED,
-or a NOP, or, for `ldxp` with one destination twice, it loads and the register is UNKNOWN; for a
-store-exclusive with the status register a transfer register, it stores an UNKNOWN value; with the status
-register the base, at an UNKNOWN address. -/
+/-! The CONSTRAINED UNPREDICTABLE register overlaps: the instruction is UNDEFINED, or a NOP, or, for `ldxp`
+with one destination twice, it loads and the register is UNKNOWN; for a store-exclusive with the status
+register a transfer register, it stores an UNKNOWN value; with the status register the base, at an
+UNKNOWN address. -/
 
 #guard match paths 0 (runOp (.LDXP .X0 .X0 ⟨.X1⟩) exclusive) with
   | [([.choice true], .error e), ([.choice false, .choice true], .ok sn),

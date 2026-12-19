@@ -978,28 +978,10 @@ def checkWriteback (rt base : Expr) : MetaM Unit := do
   | some r, some b => if r == b then throwError "unpredictable: writeback base register is also a transfer register"
   | _, _ => pure ()
 
-/-- Reject identical destination registers in `ldp`, or another load pair `mnemonic` (including `xzr`, both
-    being register 31). -/
-def checkLdpRegisters (rt1 rt2 : Expr) (mnemonic := "ldp") : MetaM Unit := do
+/-- Reject identical destination registers in `ldp` (including `xzr`, both being register 31). -/
+def checkLdpRegisters (rt1 rt2 : Expr) : MetaM Unit := do
   match regIndex? rt1, regIndex? rt2 with
-  | some r1, some r2 =>
-    if r1 == r2 then throwError "unpredictable: identical destination registers in {mnemonic} instruction"
-  | _, _ => pure ()
-
-/-- Reject the status register of a store-exclusive when it is also a transfer register in `rts` (including
-    `wzr`, all being register 31) or the base register (other than `sp`). These are CONSTRAINED UNPREDICTABLE
-    (the store stores an UNKNOWN value or at an UNKNOWN address, or is UNDEFINED or a `nop`). `addr` is the
-    `BaseAddrExpr`. -/
-def checkStoreExclusiveRegisters (rs : Expr) (rts : Array Expr) (addr : Expr) : MetaM Unit := do
-  for rt in rts do
-    match regIndex? rs, regIndex? rt with
-    | some s, some t => if s == t then throwError "unpredictable: identical transfer and status registers"
-    | _, _ => pure ()
-  let base := match addr with
-    | .app (.const ``BaseAddrExpr.mk _) b => b
-    | _ => addr
-  match gpr? rs, gpr? base with
-  | some s, some b => if s == b then throwError "unpredictable: identical base and status registers"
+  | some r1, some r2 => if r1 == r2 then throwError "unpredictable: identical destination registers in ldp instruction"
   | _, _ => pure ()
 
 /-- Build the `AddrExpr` of a pre/post-indexed operand (`[Xn, #imm]!`, `[Xn], #imm`), whose base `Xn` is
@@ -1632,27 +1614,22 @@ def elabInstr (stx : TSyntax `aarch64_instr) : AArch64ElabM Expr := withRef stx 
     let rs ← elabStatusReg rs
     let rt ← elabRegOrZr rt
     let mk ← elabStxrOp op
-    let m ← elabBaseMem m
-    withRef stx <| checkStoreExclusiveRegisters rs #[rt] m
-    mkInstr (mkApp3 mk rs rt m)
+    mkInstr (mkApp3 mk rs rt (← elabBaseMem m))
   | `(aarch64_instr| $op:aarch64_ldxp_op $rt1:aarch64_reg, $rt2:aarch64_reg, $m:aarch64_mem) =>
     let rt1 ← elabRegOrZr rt1
     let rt2 ← elabRegOrZr rt2
-    let (mk, mnemonic) := match op with
-      | `(aarch64_ldxp_op| ldaxp) => (``Operation.LDAXP, "ldaxp")
-      | _ => (``Operation.LDXP, "ldxp")
-    withRef stx <| checkLdpRegisters rt1 rt2 mnemonic
+    let mk := match op with
+      | `(aarch64_ldxp_op| ldaxp) => ``Operation.LDAXP
+      | _ => ``Operation.LDXP
     mkInstr (← mkAppWidth (mkConst mk) #[rt1, rt2, ← elabBaseMem m])
   | `(aarch64_instr| $op:aarch64_stxp_op $rs:aarch64_reg, $rt1:aarch64_reg, $rt2:aarch64_reg, $m:aarch64_mem) =>
     let rs ← elabStatusReg rs
     let rt1 ← elabRegOrZr rt1
     let rt2 ← elabRegOrZr rt2
-    let m ← elabBaseMem m
-    withRef stx <| checkStoreExclusiveRegisters rs #[rt1, rt2] m
     let mk := match op with
       | `(aarch64_stxp_op| stlxp) => ``Operation.STLXP
       | _ => ``Operation.STXP
-    mkInstr (← mkAppWidth (mkConst mk) #[rs, rt1, rt2, m])
+    mkInstr (← mkAppWidth (mkConst mk) #[rs, rt1, rt2, ← elabBaseMem m])
   | `(aarch64_instr| $op:aarch64_arith_op $rd:aarch64_reg, $rn:aarch64_reg, $src:aarch64_src) =>
     let src ← evalArithSrc src (isSpSyntax rd || isSpSyntax rn)
     let (mk, rdSp) ← elabArithOp op src.isExt

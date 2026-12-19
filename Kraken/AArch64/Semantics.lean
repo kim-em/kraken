@@ -655,9 +655,8 @@ def RegOrZr.isBase {w : RegWidth} : RegOrZr w → RegOrSp .W64 → Bool
   | _, _ => false
 
 /-- A store-exclusive (`interpStoreExclusive`) with its CONSTRAINED UNPREDICTABLE register overlaps
-(C6.2.449-452 decode), which the parser refuses: with the status register a transfer register
-(`dataOverlap`), the value stored is UNKNOWN; with the status register the base other than `sp`, the
-address is UNKNOWN. Each overlap may instead make the instruction UNDEFINED or a NOP (`overlap`). -/
+(C6.2.449-452 decode): with the status register a transfer register (`dataOverlap`), the value stored is
+UNKNOWN; with the status register the base other than `sp`, the address is UNKNOWN. Each overlap may instead make the instruction UNDEFINED or a NOP (`overlap`). -/
 @[kstep] def BaseAddrExpr.interpStoreExclusiveOverlaps (mem : BaseAddrExpr) (s : MachineData)
     (status : RegOrZr .W32) (dataOverlap : Bool) (bytes : Nat) (pair : Bool) {n : Nat} (v : BitVec n)
     (next : MachineData → Effects) : Effects :=
@@ -887,8 +886,8 @@ set_option maxHeartbeats 1000000
     let load (k : w.pair.type → MachineData → Effects) :=
       src.interpLoadExclusive s w.pair.bytes true (fun addr s' => s'.load addr w.pair k)
     if dst1.same dst2 then
-      -- CONSTRAINED UNPREDICTABLE (C6.2.265 decode), which the parser refuses: after the load, the
-      -- register UNKNOWN (`X{datasize}(t) = ARBITRARY`).
+      -- CONSTRAINED UNPREDICTABLE (C6.2.265 decode): after the load, the register UNKNOWN
+      -- (`X{datasize}(t) = ARBITRARY`).
       s.overlap next (load fun _ s'' => match dst1 with
         | .low r _ => .undefined fun v : BitVec 64 => s''.setRegOrZr (.low r .W64) v next)
     else load fun val s'' =>

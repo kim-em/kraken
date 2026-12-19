@@ -348,33 +348,20 @@ theorem test_exclusives :
   .instr ⟨.W32, .LDXP .W3 .W4 ⟨.X5⟩⟩, .instr ⟨.W64, .STXP .W6 .X7 .X8 ⟨.SP⟩⟩,
   .instr ⟨.W64, .CLREX⟩] : List Directive)
 
-/-- error: unpredictable: identical transfer and status registers -/
-#guard_msgs in
-#check ⸨prog| stxr w0, x0, [x1] ⸩
-
-/-- error: unpredictable: identical transfer and status registers -/
-#guard_msgs in
-#check ⸨prog| stlxrb wzr, wzr, [x1] ⸩
-
-/-- error: unpredictable: identical transfer and status registers -/
-#guard_msgs in
-#check ⸨prog| stxp w2, x1, x2, [x3] ⸩
-
-/-- error: unpredictable: identical base and status registers -/
-#guard_msgs in
-#check ⸨prog| stxr w1, w0, [x1] ⸩
-
-/-- error: unpredictable: identical base and status registers -/
-#guard_msgs in
-#check ⸨prog| stlxp w3, w0, w1, [x3] ⸩
-
-/-- error: unpredictable: identical destination registers in ldxp instruction -/
-#guard_msgs in
-#check ⸨prog| ldxp x0, x0, [x1] ⸩
-
-/-- error: unpredictable: identical destination registers in ldaxp instruction -/
-#guard_msgs in
-#check ⸨prog| ldaxp wzr, wzr, [x1] ⸩
+-- The CONSTRAINED UNPREDICTABLE register overlaps, which GNU as assembles as written (with a warning):
+-- the semantics handles them.
+example : ⸨prog|
+    stxr w0, x0, [x1]
+    stlxrb wzr, wzr, [x1]
+    stxp w2, x1, x2, [x3]
+    stxr w1, w0, [x1]
+    stlxp w3, w0, w1, [x3]
+    ldxp x0, x0, [x1]
+    ldaxp wzr, wzr, [x1]
+  ⸩ = [.instr ⟨.W64, .STXR .W0 .X0 ⟨.X1⟩⟩, .instr ⟨.W32, .STLXRB .WZR .WZR ⟨.X1⟩⟩,
+       .instr ⟨.W64, .STXP .W2 .X1 .X2 ⟨.X3⟩⟩, .instr ⟨.W32, .STXR .W1 .W0 ⟨.X1⟩⟩,
+       .instr ⟨.W32, .STLXP .W3 .W0 .W1 ⟨.X3⟩⟩, .instr ⟨.W64, .LDXP .X0 .X0 ⟨.X1⟩⟩,
+       .instr ⟨.W32, .LDAXP .WZR .WZR ⟨.X1⟩⟩] := rfl
 
 /-- error: expected w32 register, got w64 -/
 #guard_msgs in
