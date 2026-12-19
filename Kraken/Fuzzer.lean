@@ -108,8 +108,9 @@ structure FuzzConfig (MachineData StatusFlags StateSummary : Type) where
   getStatus : MachineData → StatusFlags
   setStatus : MachineData → StatusFlags → MachineData
   /-- Parses `asmCode` into positioned steps where `directive s p h` runs the directive at
-  address range `p` from state `s`, resolving `undefined` choices with `h`. -/
-  parseSteps : String → OptionT IO (List (Addressable (MachineData → Std.Rco Int64 → UInt64 → Option (MachineData × Bool))))
+  address range `p` from state `s`, resolving `undefined` choices with `h`: the state after it, whether it
+  made no choice, and whether it may reach a labelled choice (`Effects.reachesExclusivePass`). -/
+  parseSteps : String → OptionT IO (List (Addressable (MachineData → Std.Rco Int64 → UInt64 → Option (MachineData × Bool × Bool))))
   summarize : MachineData → StateSummary
   genInstr : GenM String
   runAssembler : System.FilePath → IO IO.Process.Output
@@ -132,31 +133,36 @@ variable {MachineData StatusFlags StateSummary : Type}
 undefined. Each instruction is run under every assignment of the undefined flags, at two different
 code addresses (to reject PC-relative instructions), and, if it makes `undefined` choices, with
 those resolved once to all-zeros and once to all-ones. Fails unless registers and memory agree
-across all runs; returns the resulting state and the flags that disagree.
+across all runs; returns the resulting state, the flags that disagree, and whether a step may reach a
+labelled choice.
 
 Resolving to all-zeros and all-ones makes every bit of an `undefined` value differ between the two
 runs. That suffices to expose any dependence on it because `Semantics.lean` only ever stores an
 undefined choice directly into a flag, all flags, or a register, never computes with it. -/
 def FuzzConfig.stepDeterministic (cfg : FuzzConfig MachineData StatusFlags StateSummary)
-    (d : MachineData) (u : UndefFlags) (asmCode : String) : OptionT IO (MachineData × UndefFlags) := do
+    (d : MachineData) (u : UndefFlags) (asmCode : String) : OptionT IO (MachineData × UndefFlags × Bool) := do
   let steps ← cfg.parseSteps asmCode
   OptionT.mk <| pure do
-    let mut (d, u) := (d, u)
+    let mut (d, u, labelled) := (d, u, false)
     for {addr := pc, directive := step, size := sz} in steps do
-      let run (status : StatusFlags) (pc : Int64) (h : UInt64) : Option (MachineData × Bool) :=
+      let run (status : StatusFlags) (pc : Int64) (h : UInt64) : Option (MachineData × Bool × Bool) :=
         step (cfg.setStatus d status) (.mk pc (pc + .ofNat sz)) h
       let dStatus := cfg.getStatus d
       let mut outs : Array MachineData := #[]
       for status in u.completions dStatus do
-        let (s, deterministic) ← run status pc 0
+        let (s, deterministic, l) ← run status pc 0
         outs := outs.push s
-        if !deterministic then outs := outs.push (← run status pc (-1)).1
+        labelled := labelled || l
+        if !deterministic then
+          let (s', _, l') ← run status pc (-1)
+          outs := outs.push s'
+          labelled := labelled || l'
       outs := outs.push (← run dStatus (pc + 0x1000) 0).1
       let s0 ← outs[0]?
       let s0Status := cfg.getStatus s0
       if outs.any (cfg.setStatus · s0Status != s0) then failure
       (d, u) := (s0, .disagreeing s0Status (outs.map cfg.getStatus))
-    return (d, u)
+    return (d, u, labelled)
 
 /-- A final state, `lo` with its UNKNOWN values all zeros, and with `alt` the same state with them all ones
 if that differs: a state that agrees with `lo` where `lo` and `alt` agree is allowed. -/
@@ -165,15 +171,15 @@ def FuzzConfig.stateJson (cfg : FuzzConfig MachineData StatusFlags StateSummary)
   if hi == lo then j else j.setObjVal! "alt" (toJson (cfg.summarize hi))
 
 /-- The final states that `asmCode` may reach from `initData` (`states`): the hardware's must be one of
-them. A sequence that `stepDeterministic` rejects is run whole by `outcomes`, which also says whether it
-made a labelled choice (`labelled`), and the faults it may end in instead (`faults`): a fault would end the
-whole batch, so the harness runs such a sequence alone. -/
+them, and whether it may make a labelled choice (`labelled`), even one that leaves a single final state. A
+sequence that `stepDeterministic` rejects is run whole by `outcomes`, which also says the faults it may end
+in instead (`faults`): a fault would end the whole batch, so the harness runs such a sequence alone. -/
 def FuzzConfig.predict (cfg : FuzzConfig MachineData StatusFlags StateSummary) (asmCode : String) : IO Json := do
   let ok (states : Array (MachineData × MachineData)) (labelled : Bool) (faults : Array String) :=
     Json.mkObj [("ok", toJson true), ("states", toJson (states.map fun (lo, hi) => cfg.stateJson lo hi)),
       ("labelled", toJson labelled), ("faults", toJson faults)]
   match ← (cfg.stepDeterministic cfg.initData .none asmCode).run with
-  | some (s, ⟨0⟩) => return ok #[(s, s)] false #[]
+  | some (s, ⟨0⟩, labelled) => return ok #[(s, s)] labelled #[]
   | _ =>
     match ← cfg.outcomes asmCode with
     | some (states, labelled, faults) => return ok states labelled faults
@@ -232,7 +238,7 @@ private def FuzzConfig.firstAccepted (cfg : FuzzConfig MachineData StatusFlags S
     StateT StdGen IO (Option (String × MachineData × UndefFlags)) := do
   for _ in [0 : tries] do
     let some cand ← modifyGet cands.run.run | continue
-    if let some (d', undef') ← (cfg.stepDeterministic d undef cand).run then
+    if let some (d', undef', _) ← (cfg.stepDeterministic d undef cand).run then
       return some (cand, d', undef')
   return none
 

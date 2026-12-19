@@ -104,6 +104,17 @@ def Effects.runWith {Data : Type} (h : UInt64) (outs : List Bool) :
   | @Effects.undefined _ _ t cont => (cont (t.from_hash h)).runWith h outs
   | e => (e.run h).map (·, outs)
 
+/-- Whether some run of `e` reaches an `exclusive_pass`, with each choice of an `enumerated` type resolved both
+ways and the other choices by `h`. -/
+def Effects.reachesExclusivePass {Data : Type} (h : UInt64) : Effects Data → Bool
+  | .exclusive_pass _ => true
+  | .require_read_access _ ok | .require_write_access _ ok | .require_exec_access _ ok =>
+    (ok ()).reachesExclusivePass h
+  | @Effects.undefined _ _ t cont =>
+    if t.enumerated then (cont (t.from_hash 0)).reachesExclusivePass h || (cont (t.from_hash (-1))).reachesExclusivePass h
+    else (cont (t.from_hash h)).reachesExclusivePass h
+  | _ => false
+
 def Effects.deterministic {Data : Type} : Effects Data → Bool
   | @Effects.undefined _ _ _ _ => false
   | .exclusive_pass _ => false

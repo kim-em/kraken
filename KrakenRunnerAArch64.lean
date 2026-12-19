@@ -488,7 +488,7 @@ def fuzzConfig : FuzzConfig MachineData StatusFlags StateSummary where
           -- A step whose resolutions differ is not deterministic, whatever `h`.
           match resolutions h e with
           | r :: rs => if rs.all (·.toOption.map (·.data) == r.toOption.map (·.data)) then
-              r.toOption.map fun st => (st.data, e.deterministic)
+              r.toOption.map fun st => (st.data, e.deterministic, e.reachesExclusivePass h)
             else none
           | [] => none }
   summarize := summarize
