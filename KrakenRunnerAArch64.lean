@@ -8,6 +8,7 @@ Usage: krakenrunner_aarch64 <assembly.S> [init_regs.json]
        krakenrunner_aarch64 --generate < request.json         (random sequences that Kraken deems deterministic)
        krakenrunner_aarch64 --batch < sequences.json            (predict final states for a JSON array of sequences)
        krakenrunner_aarch64 --check-reads <seed> <count>        (check the registers each instruction reads)
+       krakenrunner_aarch64 --lines <assembly.S>                (where the directives and instructions are)
 
 Arguments:
 - assembly.S: Assembly source file
@@ -16,7 +17,9 @@ Arguments:
 Output:
 - Json formatted Machine state of Kraken after running the assembly; with `--outcomes`, every final state
   (`states`, each with its UNKNOWN values all zeros, and in `alt` all ones), every error (`errors`), and
-  whether a store-exclusive reached its labelled outcome (`labelled`).
+  whether a store-exclusive reached its labelled outcome (`labelled`). With `--lines`, the lines (from 1)
+  that Kraken drops as directives (`directives`), and for each instruction, the line and column (from 0)
+  where it starts and the line where it ends (`instructions`).
 -/
 
 import Kraken.AArch64.Parser
@@ -508,6 +511,16 @@ public def main (args : List String) : IO UInt32 := do
     IO.println s!"checked the registers {checked} instructions read"
     problems.forM IO.eprintln
     return if problems.isEmpty then 0 else 1
+
+  if let ["--lines", path] := args then
+    let lines := (← IO.FS.readFile path).splitOn "\n"
+    let directives := lines.zipIdx.filterMap fun (line, i) => if Kraken.Parser.isDirective line then some (i + 1) else none
+    -- The directives are blanked, not dropped, to keep the lines' numbers.
+    let kept := lines.map fun line => if Kraken.Parser.isDirective line then "" else line
+    let instrs ← Kraken.AArch64.Parser.instrSpans ("\n".intercalate kept)
+    IO.println (Json.mkObj [("directives", toJson directives),
+      ("instructions", toJson (instrs.map fun (l, c, e) => [l, c, e]))]).compress
+    return 0
 
   let (allOutcomes, args) := match args with
     | "--outcomes" :: args => (true, args)

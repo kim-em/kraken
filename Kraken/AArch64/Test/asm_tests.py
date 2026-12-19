@@ -251,33 +251,41 @@ def get_linker() -> Optional[List[str]]:
 
 # A line `<labels> <instruction> // .inst 0x<encoding>` is assembled as `<labels> .inst 0x<encoding>` for
 # QEMU, and read by Kraken as `<labels> <instruction>`: for a CONSTRAINED UNPREDICTABLE form that GNU as
-# assembles (with a warning) but Clang rejects. A label is as Kraken's parser reads one (`asmIdentToken`
-# in Kraken/Parser.lean, then `:`, with blanks around the colon). The labels are matched possessively, so
-# the instruction is not one of them, and it is neither empty nor a `#` comment (`bare_encodings`).
-HARDWARE_ENCODING = re.compile(
-    r"^([ \t]*(?:[A-Za-z_.][A-Za-z0-9_.]*[ \t]*:[ \t]*)*+)[^/#\s][^/\n]*//[ \t]*(\.inst[ \t]+0x[0-9a-f]+)[ \t]*$",
-    re.MULTILINE)
+# assembles (with a warning) but Clang rejects (`hardware_source`).
+ENCODING = re.compile(r"//[ \t]*(\.inst[ \t]+0x[0-9a-f]+)[ \t]*$")
 
-def bare_encodings(asm_path: Path) -> List[str]:
-    """The lines of the test `asm_path` with a `// .inst` comment but no instruction for it to encode
-    (`HARDWARE_ENCODING`): QEMU would run the encoding where Kraken reads only a comment."""
-    return [f"{n}: {line}" for n, line in enumerate(asm_path.read_text().splitlines(), 1)
-            if re.search(r"//[ \t]*\.inst\b", line) and not HARDWARE_ENCODING.match(line)]
-
-def stripped_directives(asm_path: Path) -> List[str]:
-    """The lines of the test `asm_path` that Kraken drops as directives (`stripDirectives` in
-    Kraken/Parser.lean): those that start with `.` and have no `:`. Kraken lays out the rest, at 4 bytes an
-    instruction, as the assembler does when there are none."""
-    return [f"{n}: {line}" for n, line in enumerate(asm_path.read_text().splitlines(), 1)
-            if line.lstrip().startswith(".") and ":" not in line]
+def hardware_source(asm_path: Path) -> Tuple[Optional[str], Optional[str]]:
+    """The test `asm_path` as QEMU runs it, or why it cannot be the program Kraken runs. Kraken says where its
+    directives and instructions are (`krakenrunner_aarch64 --lines`). A directive, which Kraken drops, could
+    move the binary's instructions from the offsets Kraken's errors name, or add bytes Kraken does not run.
+    An encoding (`ENCODING`) replaces the instruction of its line, which must be exactly one instruction."""
+    try:
+        res = subprocess.run([KRAKEN_RUNNER_AARCH64, "--lines", asm_path], capture_output=True, check=True,
+                             timeout=TIMEOUT_SECONDS)
+    except subprocess.CalledProcessError as e:
+        return None, f"Kraken Error:\n{(e.stderr or b'').decode(errors='replace').strip()}"
+    data = json.loads(res.stdout)
+    lines = asm_path.read_text().split("\n")
+    if data["directives"]:
+        return None, ("Kraken drops these directives, so the binary would not be the program Kraken runs:\n" +
+                      "\n".join(f"{n}: {lines[n - 1]}" for n in data["directives"]))
+    bare = []
+    for n, line in enumerate(lines, 1):
+        if m := ENCODING.search(line):
+            spans = [(start, column, end) for start, column, end in data["instructions"] if start <= n <= end]
+            if len(spans) == 1 and spans[0][0] == spans[0][2] == n:
+                lines[n - 1] = line[:spans[0][1]] + m.group(1)
+            else:
+                bare.append(f"{n}: {line}")
+    if bare:
+        return None, ("These `// .inst` comments are not on a line that Kraken reads as one instruction, so the "
+                      "binary would not be the program Kraken runs:\n" + "\n".join(bare))
+    return "\n".join(lines), None
 
 def compile_test_binary(asm_path: Path, tmp_dir: Path) -> Tuple[Optional[Path], Optional[str]]:
-    if dropped := stripped_directives(asm_path):
-        return None, ("Kraken drops these directives, so the binary would not be the program Kraken runs:\n" +
-                      "\n".join(dropped))
-    if bare := bare_encodings(asm_path):
-        return None, ("These `// .inst` comments encode no instruction of the line, so the binary would not be "
-                      "the program Kraken runs:\n" + "\n".join(bare))
+    source, refused = hardware_source(asm_path)
+    if refused:
+        return None, refused
     as_cmd = get_assembler()
     ld_cmd = get_linker()
 
@@ -288,7 +296,7 @@ def compile_test_binary(asm_path: Path, tmp_dir: Path) -> Tuple[Optional[Path], 
     obj_file = tmp_dir / f"{asm_path.stem}.o"
     bin_file = tmp_dir / f"{asm_path.stem}.bin"
 
-    full_source = get_boilerplate(HARDWARE_ENCODING.sub(r"\1\2", asm_path.read_text()))
+    full_source = get_boilerplate(source)
     s_file.write_text(full_source)
 
     try:
@@ -414,7 +422,7 @@ def symbol_address(elf: Path, name: str) -> int:
 def kraken_fault_address(error: str, test_start: int) -> Optional[int]:
     """The address that Kraken's fault `error` names: an access's (`... access at 0x...`), or an UNDEFINED
     instruction's, by its offset from the test's first instruction, at `test_start` in the hardware binary
-    (`... at offset <n>`, as a test has no directives that Kraken drops: `stripped_directives`)."""
+    (`... at offset <n>`, as a test has no directives that Kraken drops: `hardware_source`)."""
     if m := re.search(r"access at (0x[0-9a-f]+)", error):
         return int(m.group(1), 16)
     if m := re.search(r"at offset (-?\d+)$", error):

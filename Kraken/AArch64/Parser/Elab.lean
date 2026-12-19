@@ -1958,4 +1958,22 @@ private unsafe def parseImpl (input : String) : IO Program := do
 @[implemented_by parseImpl]
 public opaque parse (input : String) : IO Program
 
+private unsafe def instrSpansImpl (input : String) : IO (List (Nat × Nat × Nat)) := do
+  let env ← getEnvironmentForElabModule `Kraken.AArch64.Parser.Elab
+  let text := replaceAArch64Comments input
+  let stx ← IO.ofExcept (Parser.runParserCategory env `aarch64_prog text)
+  let map := FileMap.ofString text
+  let `(aarch64_prog| $dirs:aarch64_directive*) := stx | throw (.userError "invalid assembly program")
+  let mut spans := []
+  for dir in dirs do
+    if let `(aarch64_directive| $ins:aarch64_instr) := dir then
+      if let (some start, some tail) := (ins.raw.getPos?, ins.raw.getTailPos?) then
+        spans := (map.toPosition start, map.toPosition tail) :: spans
+  return spans.reverse.map fun (start, tail) => (start.line, start.column, tail.line)
+
+/-- Where each instruction of an AArch64 assembly string is, as `parse` reads it: the line (from 1) and
+    the column (from 0) where it starts, and the line where it ends. -/
+@[implemented_by instrSpansImpl]
+public opaque instrSpans (input : String) : IO (List (Nat × Nat × Nat))
+
 end Kraken.AArch64.Parser

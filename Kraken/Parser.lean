@@ -79,11 +79,15 @@ public def replaceLineComments (marker : String) (input : String) : String :=
     | [] => ""
     | code :: rest => if rest.isEmpty then code else code ++ "--" ++ marker.intercalate rest
 
-/-- Drop assembler directives (lines starting with `.`, other than labels such as `.LBB0_1:`), which
-    Kraken does not model, so that compiler-generated `.S` files can be parsed as-is. -/
+/-- Whether `line` is an assembler directive, which `stripDirectives` drops: one starting with `.`, other
+    than a label such as `.LBB0_1:`. -/
+public def isDirective (line : String) : Bool :=
+  let line := line.trimAsciiStart.toString
+  line.startsWith "." && !line.any (· == ':')
+
+/-- Drop assembler directives (`isDirective`), which Kraken does not model, so that compiler-generated
+    `.S` files can be parsed as-is. -/
 public def stripDirectives (content : String) : String :=
-  "\n".intercalate <| content.splitOn "\n" |>.filter fun line =>
-    let line := line.trimAsciiStart.toString
-    !line.startsWith "." || line.any (· == ':')
+  "\n".intercalate <| content.splitOn "\n" |>.filter (!isDirective ·)
 
 end Kraken.Parser
