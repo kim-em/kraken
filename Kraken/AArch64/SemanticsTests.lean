@@ -328,12 +328,16 @@ is that of its whole access. -/
   | .unaligned_sp sp => sp == 0x1001#64
   | _ => false
 
-/-! A store-exclusive with no reservation, or one in another granule, fails: status 1, nothing stored, and
-no permission check. -/
+/-! A store-exclusive with no reservation, or one in another granule, fails: status 1 and nothing stored,
+after the store's write permission. So it faults where the store would. -/
 
 #guard [exclusive, exclusive.reserve 0x1800 8, exclusive.reserve 0x0ff8 8].all fun s =>
   match paths (runOp (.STXR .W0 .X2 ⟨.X1⟩) s) with
-  | [([], .ok s')] => s'.regs.X0 == 1 && s'.dmem == s.dmem && s'.excl == none
+  | [([.write 0x1000 0x1008], .ok s')] => s'.regs.X0 == 1 && s'.dmem == s.dmem && s'.excl == none
+  | _ => false
+
+#guard match runOp (.STXRB .W0 .W2 ⟨.X1⟩) { exclusive with regs.X1 := 0xdead0000 } with
+  | .require_write_access p _ => p.lower == 0xdead0000 && p.upper == 0xdead0001
   | _ => false
 
 /-! An exact match reaches the labelled outcome after the validity of the store: on `true` the store,
@@ -392,13 +396,14 @@ faults or fails, whatever the reservation. -/
 
 #guard [exclusive, exclusive.reserve 0x1000 8, exclusive.reserve 0x1004 4, exclusive.reserve 0x1800 8].all fun s =>
   match paths (runOp (.STXR .W0 .X2 ⟨.X4⟩) s) with
-  | [([.choice true], .error e), ([.choice false], .ok s0)] =>
+  | [([.choice true], .error e), ([.choice false, .write 0x1004 0x100c], .ok s0)] =>
     e.startsWith "Data Abort: Alignment fault on a 8-byte access" &&
     s0.regs.X0 == 1 && s0.dmem == exclusive.dmem && s0.excl == none
   | _ => false
 
 #guard match paths (runOp (.STXP .W0 .X2 .X3 ⟨.X1⟩) { exclusive.reserve 0x1000 16 with regs.X1 := 0x1008 }) with
-  | [([.choice true], .error _), ([.choice false], .ok s0)] => s0.regs.X0 == 1 && s0.dmem == exclusive.dmem
+  | [([.choice true], .error _), ([.choice false, .write 0x1008 0x1018], .ok s0)] =>
+    s0.regs.X0 == 1 && s0.dmem == exclusive.dmem
   | _ => false
 
 /-! With `sp` as the base, `sp`'s alignment is checked first, even with a matching reservation. -/

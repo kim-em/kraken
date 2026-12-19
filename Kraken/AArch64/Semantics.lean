@@ -228,7 +228,8 @@ structure MachineData where -- does not include code or program position
   This is a sequential abstraction of the local monitor, which narrows the latitude Arm gives in
   several ways: the reservation is of virtual, not physical, addresses; there is no global monitor; a
   store-exclusive after a reservation in another granule never passes; the outcome of a store-exclusive
-  that passes the monitor check is not rejected after translation; and stores other than
+  that passes the monitor check is not rejected after translation; a failing one always requires the
+  write permission its store would (IMPLEMENTATION DEFINED in Arm); and stores other than
   store-exclusives never clear the monitor (IMPLEMENTATION DEFINED in Arm). With a mismatched
   reservation in its granule, Arm also leaves the data and the monitor UNKNOWN; here only the store or
   its absence is. -/
@@ -521,9 +522,12 @@ order of checks (Arm ARM C6.2.450 STXR and C6.2.449 STXP, "Aborts and alignment"
    monitor check, so it raises an Alignment fault. Otherwise it is IMPLEMENTATION DEFINED whether the
    fault is raised, and hardware differs, so it either faults or fails, an `undefined` choice. A
    misaligned store-exclusive therefore never stores;
-3. the monitor: with no reservation, or one in another granule, the store fails. With one of another
-   address or size in its granule, Arm makes the outcome CONSTRAINED UNPREDICTABLE: after the validity
-   of the store (`checkStore`), it is an `undefined` choice between storing and failing;
+3. the monitor: with no reservation, or one in another granule, the store fails. Arm makes it
+   IMPLEMENTATION DEFINED whether a failing store-exclusive takes the Data Abort its access would
+   (QEMU does); here it always requires the store's write permission, as every failing branch does.
+   With a reservation of another address or size in its granule, Arm makes the outcome CONSTRAINED
+   UNPREDICTABLE: after the validity of the store (`checkStore`), it is an `undefined` choice between
+   storing and failing;
 4. an exact match: the validity of the store, then the environment's outcome, `exclusive_pass`. On
    `true` the store is performed, after its own write requirement, and on `false` it fails. -/
 @[kstep] def BaseAddrExpr.interpStoreExclusive (mem : BaseAddrExpr) (s : MachineData) (status : RegOrZr .W32)
@@ -535,19 +539,20 @@ order of checks (Arm ARM C6.2.450 STXR and C6.2.449 STXP, "Aborts and alignment"
     let exact := reservation == some (addr, bytes)
     let s := { s with excl := none }
     let fail := s.setRegOrZr status 1#32 next
+    let checkedFail := require_access require_write_access addr (UInt64.ofNat bytes) (fun _unit => fail)
     let pass := store addr s (fun s => s.setRegOrZr status 0#32 next)
     let device := fun dmem => { s with dmem }.setRegOrZr status 0#32 next
     if addr % BitVec.ofNat 64 bytes != 0#64 then
       if exact then .alignment_fault addr bytes
-      else .undefined (fun fault : Bool => if fault then .alignment_fault addr bytes else fail)
+      else .undefined (fun fault : Bool => if fault then .alignment_fault addr bytes else checkedFail)
     else if exact then
       s.checkStore addr bytes v (fun _unit => .exclusive_pass (fun ok => if ok then pass else fail)) device
     else match reservation with
       | some (reserved, _) =>
         if sameExclusivesGranule reserved addr then
           s.checkStore addr bytes v (fun _unit => .undefined (fun ok : Bool => if ok then pass else fail)) device
-        else fail
-      | none => fail)
+        else checkedFail
+      | none => checkedFail)
 
 theorem BaseAddrExpr.checkSPAlignment_ok (mem : BaseAddrExpr) (s : MachineData) (ok : Unit → Effects)
     (h : mem.base = .SP → s.regs.SP.toBitVec % 16#64 = 0#64) :
@@ -559,13 +564,16 @@ theorem BaseAddrExpr.checkSPAlignment_ok (mem : BaseAddrExpr) (s : MachineData) 
     simp only [BaseAddrExpr.checkSPAlignment, Reg64s.getRegOrSp, RegOrSp.base, Reg64s.getRegOrSp64,
       BitVec.take, BitVec.extractLsb'_eq_self, h rfl, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
 
-/-- An aligned store-exclusive with no reservation fails: it writes status 1 and stores nothing. -/
+/-- An aligned store-exclusive with no reservation fails: after the store's write permission, it writes
+status 1 and stores nothing. -/
 @[simp] theorem BaseAddrExpr.interpStoreExclusive_of_none (mem : BaseAddrExpr) (s : MachineData)
     (status : RegOrZr .W32) (bytes : Nat) {n : Nat} (v : BitVec n)
     (store : BitVec 64 → MachineData → (MachineData → Effects) → Effects) (next : MachineData → Effects)
     (hsp : mem.base = .SP → s.regs.SP.toBitVec % 16#64 = 0#64) (hexcl : s.excl = none)
     (halign : mem.eval s % BitVec.ofNat 64 bytes = 0#64) :
-    mem.interpStoreExclusive s status bytes v store next = s.setRegOrZr status 1#32 next := by
+    mem.interpStoreExclusive s status bytes v store next =
+      require_access require_write_access (mem.eval s) (UInt64.ofNat bytes)
+        (fun _unit => { s with excl := none }.setRegOrZr status 1#32 next) := by
   rw [interpStoreExclusive, checkSPAlignment_ok mem s _ hsp]
   cases s
   subst hexcl
