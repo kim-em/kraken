@@ -23,8 +23,8 @@ add x1, x1, #10
 
 A test can instead expect to end in a fault, on QEMU and in Kraken alike, with `# Expected fault:
 alignment` (QEMU raises `SIGBUS`, and Kraken an Alignment fault). `# QEMU CPU: <cpu>` runs a test on
-a given QEMU CPU model: the alignment tests use `cortex-a76`, which implements FEAT_LRCPC but not
-FEAT_LSE2, as Kraken models. The `#` lines at the top of a test, up to its first instruction, form its preamble; other `#` lines
+a given QEMU CPU model: the alignment tests use `cortex-a76`, which implements FEAT_LRCPC and FEAT_LSE
+but not FEAT_LSE2, as Kraken models. The `#` lines at the top of a test, up to its first instruction, form its preamble; other `#` lines
 there are plain comments:
 ```assembly
 # QEMU CPU: cortex-a76
@@ -50,9 +50,7 @@ python3 Kraken/AArch64/Test/asm_tests.py Kraken/AArch64/Test/asm/test_add.S
 ```
 
 The tests and the fuzzer assemble with `-march=armv8-a+rcpc+lse`, for `ldapr` (FEAT_LRCPC) and the atomic
-memory operations (FEAT_LSE), which `qemu-aarch64`'s default CPU implements. They also pass with
-`QEMU_CPU=cortex-a55`, which implements both but not FEAT_LSE2, as Kraken models. The alignment tests of the
-atomic memory operations run on `cortex-a55`.
+memory operations (FEAT_LSE), which `qemu-aarch64`'s default CPU and `cortex-a76` implement.
 
 The fuzzer's initial state (zero registers, `0xff` memory) would send nearly every compare and swap down
 its failed-comparison path, and leave some atomic operations byte-identical, so `test_*_readback.S` seed
