@@ -640,6 +640,35 @@ with `sp` as the base (`CheckSPAlignment`, before the monitor). -/
     (bytes : Nat) (pair : Bool) {n : Nat} (v : BitVec n) (next : MachineData → Effects) : Effects :=
   mem.checkSPAlignment s (fun _unit => s.storeExclusiveAt (mem.eval s) status bytes pair v next)
 
+/-- A CONSTRAINED UNPREDICTABLE register overlap (the `Constraint_UNDEF`, `Constraint_NOP` and
+`Constraint_UNKNOWN` cases of the decode pseudocode, K1.2.17): the instruction is UNDEFINED, or executes as
+a NOP, or does `other`, an `undefined` choice of each. -/
+@[kstep] def MachineData.overlap (s : MachineData) (next : MachineData → Effects) (other : Effects) : Effects :=
+  .undefined fun undef : Bool => if undef then .invalid_opcode else
+    .undefined fun nop : Bool => if nop then next s else other
+
+/-- Whether two registers are the same, `xzr` among them, whatever their widths. -/
+def RegOrZr.same {w w' : RegWidth} : RegOrZr w → RegOrZr w' → Bool
+  | .low a _, .low b _ => a == b
+
+/-- Whether `r` is the base `b`, other than `sp`. -/
+def RegOrZr.isBase {w : RegWidth} : RegOrZr w → RegOrSp .W64 → Bool
+  | .low (.reg a) _, .low (.reg b) _ => a == b
+  | _, _ => false
+
+/-- A store-exclusive (`interpStoreExclusive`) with its CONSTRAINED UNPREDICTABLE register overlaps
+(C6.2.449-452 decode), which the parser refuses: with the status register a transfer register
+(`dataOverlap`), the value stored is UNKNOWN; with the status register the base other than `sp`, the
+address is UNKNOWN. Each overlap may instead make the instruction UNDEFINED or a NOP (`overlap`). -/
+@[kstep] def BaseAddrExpr.interpStoreExclusiveOverlaps (mem : BaseAddrExpr) (s : MachineData)
+    (status : RegOrZr .W32) (dataOverlap : Bool) (bytes : Nat) (pair : Bool) {n : Nat} (v : BitVec n)
+    (next : MachineData → Effects) : Effects :=
+  let store (v : BitVec n) :=
+    if status.isBase mem.base then
+      s.overlap next (.undefined fun addr : BitVec 64 => s.storeExclusiveAt addr status bytes pair v next)
+    else mem.interpStoreExclusive s status bytes pair v next
+  if dataOverlap then s.overlap next (.undefined store) else store v
+
 theorem BaseAddrExpr.checkSPAlignment_ok (mem : BaseAddrExpr) (s : MachineData) (ok : Unit → Effects)
     (h : mem.base = .SP → s.regs.SP.toBitVec % 16#64 = 0#64) :
     mem.checkSPAlignment s ok = ok () := by
@@ -857,24 +886,30 @@ set_option maxHeartbeats 1000000
   | .LDXP dst1 dst2 src | .LDAXP dst1 dst2 src =>
     -- One access of the pair, the first register's half at the lower address (B2.2.1 makes a pair of
     -- 32-bit quantities single-copy atomic).
-    src.interpLoadExclusive s w.pair.bytes true (fun addr s' =>
-      s'.load addr w.pair (fun val s'' =>
-        s''.setRegOrZr dst1 (val.extractLsb' 0 w.bits) (fun s''' =>
-          s'''.setRegOrZr dst2 (val.extractLsb' w.bits w.bits) next)))
+    let load (k : w.pair.type → MachineData → Effects) :=
+      src.interpLoadExclusive s w.pair.bytes true (fun addr s' => s'.load addr w.pair k)
+    if dst1.same dst2 then
+      -- CONSTRAINED UNPREDICTABLE (C6.2.265 decode), which the parser refuses: after the load, the
+      -- register UNKNOWN (`X{datasize}(t) = ARBITRARY`).
+      s.overlap next (load fun _ s'' => match dst1 with
+        | .low r _ => .undefined fun v : BitVec 64 => s''.setRegOrZr (.low r .W64) v next)
+    else load fun val s'' =>
+      s''.setRegOrZr dst1 (val.extractLsb' 0 w.bits) (fun s''' =>
+        s'''.setRegOrZr dst2 (val.extractLsb' w.bits w.bits) next)
   | .STXR st src dst | .STLXR st src dst =>
     let val := s.regs.getRegOrZr src
-    dst.interpStoreExclusive s st w.bytes false val next
+    dst.interpStoreExclusiveOverlaps s st (st.same src) w.bytes false val next
   | .STXRB st src dst | .STLXRB st src dst =>
     let val := (s.regs.getRegOrZr src).take MemWidth.W8.bits
-    dst.interpStoreExclusive s st 1 false val next
+    dst.interpStoreExclusiveOverlaps s st (st.same src) 1 false val next
   | .STXRH st src dst | .STLXRH st src dst =>
     let val := (s.regs.getRegOrZr src).take MemWidth.W16.bits
-    dst.interpStoreExclusive s st 2 false val next
+    dst.interpStoreExclusiveOverlaps s st (st.same src) 2 false val next
   | .STXP st src1 src2 dst | .STLXP st src1 src2 dst =>
     let val1 := s.regs.getRegOrZr src1
     let val2 := s.regs.getRegOrZr src2
     -- One access of the pair, single-copy atomic when it stores (B2.2.1).
-    dst.interpStoreExclusive s st w.pair.bytes true (val2 ++ val1) next
+    dst.interpStoreExclusiveOverlaps s st (st.same src1 || st.same src2) w.pair.bytes true (val2 ++ val1) next
   | .ADD_e dst src1 src2 =>
     let val1 := s.regs.getRegOrSp src1
     let val2 := src2.interp s.regs p

@@ -607,6 +607,34 @@ private def retryLoop : List (Operation .W64) :=
   | .error e => e == Kraken.Effects.noOutcomeLeft
   | .ok _ => false
 
+/-! The CONSTRAINED UNPREDICTABLE register overlaps that the parser refuses: the instruction is UNDEFINED,
+or a NOP, or, for `ldxp` with one destination twice, it loads and the register is UNKNOWN; for a
+store-exclusive with the status register a transfer register, it stores an UNKNOWN value; with the status
+register the base, at an UNKNOWN address. -/
+
+#guard match paths 0 (runOp (.LDXP .X0 .X0 ⟨.X1⟩) exclusive) with
+  | [([.choice true], .error e), ([.choice false, .choice true], .ok sn),
+     ([.choice false, .choice false, .read 0x1000 0x1010, .unknown], .ok s)] =>
+    e.startsWith "#UD" && sn == exclusive &&
+    s.regs.X0 == 0 && s.excl == .exclusiveAccess ⟨0x1000, 16, true⟩
+  | _ => false
+
+#guard match paths 0 (runOp (.STXR .W0 .X0 ⟨.X1⟩) (exclusive.reserve ⟨0x1000, 8, false⟩)) with
+  | ([.choice true], .error e) :: ([.choice false, .choice true], .ok sn) :: rest =>
+    e.startsWith "#UD" && sn == exclusive.reserve ⟨0x1000, 8, false⟩ &&
+    rest.any fun
+      | ([.choice false, .choice false, .unknown, .choice false, .write 0x1000 0x1008, .label true], .ok s) =>
+        bytesAt s 0x1000 8 == List.replicate 8 0 && s.regs.X0 == 0
+      | _ => false
+  | _ => false
+
+#guard match paths 0 (runOp (.STXR .W1 .X2 ⟨.X1⟩) exclusive) with
+  | [([.choice true], .error _), ([.choice false, .choice true], .ok sn),
+     ([.choice false, .choice false, .unknown, .choice true], .ok s1),
+     ([.choice false, .choice false, .unknown, .choice false, .write 0 8], .ok _)] =>
+    sn == exclusive && s1.regs.X1 == 1 && s1.dmem == exclusive.dmem
+  | _ => false
+
 /-! `exclusive_pass` is a demonic choice: `All` requires both outcomes. -/
 
 example (post : MachineState → Prop) (k : Bool → Effects) :
