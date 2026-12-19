@@ -252,7 +252,9 @@ def get_linker() -> Optional[List[str]]:
 # A line `<labels> <instruction> // .inst 0x<encoding>` is assembled as `<labels> .inst 0x<encoding>` for
 # QEMU, and read by Kraken as `<labels> <instruction>`: for a CONSTRAINED UNPREDICTABLE form that GNU as
 # assembles (with a warning) but Clang rejects (`hardware_source`).
-ENCODING = re.compile(r"//[ \t]*(\.inst[ \t]+0x[0-9a-f]+)[ \t]*$")
+# The comment is the one the line's first `//` opens, and it is exactly the encoding: any other is an
+# ordinary comment, and does not change the binary.
+ENCODING = re.compile(r"[ \t]*(\.inst[ \t]+0x[0-9a-f]+)[ \t]*")
 
 def hardware_source(asm_path: Path) -> Tuple[Optional[str], Optional[str]]:
     """The test `asm_path` as QEMU runs it, or why it cannot be the program Kraken runs. Kraken says where its
@@ -271,7 +273,8 @@ def hardware_source(asm_path: Path) -> Tuple[Optional[str], Optional[str]]:
                       "\n".join(f"{n}: {lines[n - 1]}" for n in data["directives"]))
     bare = []
     for n, line in enumerate(lines, 1):
-        if m := ENCODING.search(line):
+        _, opened, comment = line.partition("//")
+        if opened and (m := ENCODING.fullmatch(comment)):
             spans = [(start, column, end) for start, column, end in data["instructions"] if start <= n <= end]
             if len(spans) == 1 and spans[0][0] == spans[0][2] == n:
                 lines[n - 1] = line[:spans[0][1]] + m.group(1)
