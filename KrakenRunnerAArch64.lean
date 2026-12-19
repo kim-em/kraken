@@ -85,14 +85,13 @@ def parseInitRegs (jsonStr : String) : Except String Reg64s := do
     X28 := getVal "x28", X29 := getVal "x29", X30 := getVal "x30", SP := getVal "sp" stackLocation
   }
 
-/-- The program of `asmCode` between the labels `_start` and `_end`, laid out `shift` bytes after
-`Program.fakeStart`, its initial state with registers `initRegs`, and its stopping condition, reaching
-`_end`. -/
-def parseProgram (asmCode : String) (initRegs : Reg64s) (shift : Int64 := 0) :
+/-- The program of `asmCode` between the labels `_start` and `_end`, its initial state with registers
+`initRegs`, and its stopping condition, reaching `_end`. -/
+def parseProgram (asmCode : String) (initRegs : Reg64s) :
     IO (Executable × MachineState × (MachineState → Bool)) := do
   let stripped := Kraken.Parser.stripDirectives (_start ++ ":\n" ++ asmCode ++ "\n" ++ _end ++ ":\n")
   let prog ← Kraken.AArch64.Parser.parse stripped
-  let exe := prog.layoutFrom (prog.fakeStart + shift)
+  let exe := Program.fakeLayout prog
   let some start := exe.labels.label? _start
     | throw (.userError s!"Missing start label {_start}")
   let endPc := exe.labels.label? _end
@@ -218,6 +217,16 @@ def Kraken.AArch64.Instr.reads (i : Instr) : List Nat :=
     | ⟨_, .RETA _⟩ | ⟨_, .PACISP _⟩ | ⟨_, .AUTISP _⟩ => [30, 31]
     | _ => []
   (held (.low .XZR) (.low .SP)).filter (held (.low (.reg .X0)) (.low (.reg .X0))).contains ++ implicit
+
+/-- Whether `i`'s outcome may depend on where the code is, as it reads the PC: `adr` and `adrp`, `bl` and
+`blr`, which write it to `x30`, and any instruction whose operands hold a label, a literal's address or
+the address of an instruction (`.`). A relative branch target does not count: a branch within the code
+goes to the same instruction wherever the code is. -/
+def Kraken.AArch64.Instr.readsPC (i : Instr) : Bool :=
+  match i with
+  | ⟨_, .ADR ..⟩ | ⟨_, .ADRP ..⟩ | ⟨_, .BL _⟩ | ⟨_, .BLR _⟩ => true
+  | ⟨_, op⟩ => (toExpr op).getUsedConstants.any [``ConstExpr.label, ``ConstExpr.before_current_instruction,
+      ``ConstExpr.after_current_instruction, ``LitAddrExpr.mk].contains
 
 /-- Where `lo` and `hi` differ: the registers, by number (31 for `sp`), the stack bytes, by address, and
 whether the flags do. -/
@@ -500,12 +509,15 @@ def fuzzConfig : FuzzConfig MachineData StatusFlags StateSummary where
   defineAllFlagsInstr := "adds x0, x0, x0"
   genChoice := genChoice
   outcomes asmCode := do
-    let run (shift : Int64) : IO (Option Outcomes) := do
-      let .ok (exe, init, until_) ← (parseProgram asmCode initData.regs shift).toBaseIO | return none
-      return (runOutcomes exe init until_).toOption
-    let (some o, some o') := (← run 0, ← run 0x1000) | return none
-    -- As in `stepDeterministic`, outcomes that depend on where the code is are not predicted.
-    if o.states != o'.states || o.errors != o'.errors then return none
+    -- `stepDeterministic` checks each step's dependence on the code address, which does not carry over
+    -- to a run of the whole sequence, so this refuses what it cannot predict as the hardware runs it: a
+    -- directive, which `parseProgram` drops, and an instruction that reads the PC (`Instr.readsPC`), as
+    -- Kraken's layout is not the hardware's.
+    if (asmCode.splitOn "\n").any Kraken.Parser.isDirective then return none
+    let .ok (exe, init, until_) ← (parseProgram asmCode initData.regs).toBaseIO | return none
+    if exe.withAddresses.any (fun d => match d.directive with | .instr i => i.readsPC | _ => false) then
+      return none
+    let .ok o := runOutcomes exe init until_ | return none
     return if o.states.isEmpty then none else some (o.states, o.labelled, o.errors)
 
 public def main (args : List String) : IO UInt32 := do
