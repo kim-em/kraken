@@ -237,7 +237,8 @@ def get_assembler() -> Optional[List[str]]:
         return [as_bin, MARCH]
     clang_bin = find_tool(["clang", "clang-19", "clang-18", "clang-17", "clang-16"])
     if clang_bin:
-        return [clang_bin, "--target=aarch64-linux-gnu", MARCH, "-c"]
+        # Assembled as written, not preprocessed, as GNU as does: the binary is the text Kraken checked.
+        return [clang_bin, "--target=aarch64-linux-gnu", MARCH, "-c", "-x", "assembler"]
     return None
 
 def get_linker() -> Optional[List[str]]:
