@@ -108,11 +108,11 @@ Each batch also has `--choices` (by default 10) load-exclusive/store-exclusive p
 four random initializations. A pair's outcome is a choice, so Kraken runs it whole and lists every
 final state it allows (`krakenrunner_aarch64 --outcomes` does the same for one file): the outcome of
 the store-exclusive's labelled choice (`Effects.exclusive_pass`), every branch of its unlabelled ones,
-and its UNKNOWN values, as for `# Outcomes: any`. QEMU's state must be one of them. Two in five
-store-exclusives match the load-exclusive's address, size and number of registers; the rest are another
-store-exclusive at its address (of its size and another number of registers among them), or any aligned
-store-exclusive up to 64 bytes above. The run fails if no pair of a batch reaches the
-labelled choice. A pair that may also end in a fault (the Data Abort of a store-exclusive with another
+and its UNKNOWN values, as for `# Outcomes: any`. QEMU's state must be one of them. The first
+pair of a batch, and two in five of the rest, match the load-exclusive's address, size and number of
+registers; the others are another store-exclusive at its address (of its size and another number of
+registers among them), or any aligned store-exclusive up to 64 bytes above. The run fails if no pair of
+a batch reaches the labelled choice, which the first always should. A pair that may also end in a fault (the Data Abort of a store-exclusive with another
 number of registers) would end the whole batch if QEMU took it, so it runs alone instead, as a test with
 `# Outcomes: any` from Kraken's initial registers, where QEMU's fault must be among Kraken's.
 

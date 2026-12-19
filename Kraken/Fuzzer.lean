@@ -115,9 +115,10 @@ structure FuzzConfig (MachineData StatusFlags StateSummary : Type) where
   runAssembler : System.FilePath → IO IO.Process.Output
   genSeed : GenM String
   defineAllFlagsInstr : String
-  /-- A short sequence whose outcome is a choice, such as a load-exclusive/store-exclusive pair. It
-  is run whole rather than instruction by instruction, so it may leave the state nondeterministic. -/
-  genChoice : GenM String := failure
+  /-- A short sequence whose outcome is a choice, such as a load-exclusive/store-exclusive pair; with
+  `true`, one that reaches a labelled choice. It is run whole rather than instruction by instruction, so
+  it may leave the state nondeterministic. -/
+  genChoice : Bool → GenM String := fun _ => failure
   /-- Every final state `asmCode` may reach from `initData`, each with its UNKNOWN values all zeros and
   all ones, whether it made a labelled choice, and the faults it may end in instead; `none` if it reaches
   no final state (it does not parse, or always faults or jumps). -/
@@ -258,22 +259,25 @@ def FuzzConfig.genSequence (cfg : FuzzConfig MachineData StatusFlags StateSummar
   return ("\n".intercalate lines.toList, drawn)
 
 /-- Generates a sequence of four random initializations from `genSeed` followed by one `genChoice`,
-trying `genChoice` up to 20 times for one that `outcomes` runs. -/
-def FuzzConfig.genChoiceSequence (cfg : FuzzConfig MachineData StatusFlags StateSummary) :
+trying `genChoice` up to 20 times for one that `outcomes` runs, and, if `labelled`, that reaches a
+labelled choice. -/
+def FuzzConfig.genChoiceSequence (cfg : FuzzConfig MachineData StatusFlags StateSummary) (labelled : Bool) :
     StateT StdGen IO (Option String) := do
   let mut (d, undef, lines) := (cfg.initData, UndefFlags.none, (#[] : Array String))
   for _ in [0 : 4] do
     if let some (cand, d', undef') ← cfg.firstAccepted d undef cfg.genSeed 200 then
       (d, undef, lines) := (d', undef', lines.push cand)
   for _ in [0 : 20] do
-    let some choice ← modifyGet cfg.genChoice.run.run | continue
+    let some choice ← modifyGet (cfg.genChoice labelled).run.run | continue
     let seq := "\n".intercalate (lines.push choice).toList
-    if (← cfg.outcomes seq).isSome then return some seq
+    if let some (_, reached, _) ← cfg.outcomes seq then
+      if reached || !labelled then return some seq
   return none
 
 /-- `--generate` reads `{"seed": n, "count": n, "length": n, "only": [prefixes], "choices": n}` from
 stdin to produce test sequences, `count` from the pool and then up to `choices` (by default none) from
-`genChoiceSequence`. `--batch` reads a JSON string array of instruction sequences from
+`genChoiceSequence`, the first of them reaching a labelled choice, so that a batch's coverage of it does
+not depend on the draws. `--batch` reads a JSON string array of instruction sequences from
 stdin and runs them. -/
 def FuzzConfig.handleCli? (cfg : FuzzConfig MachineData StatusFlags StateSummary)
     (args : List String) : IO (Option UInt32) := do
@@ -288,7 +292,7 @@ def FuzzConfig.handleCli? (cfg : FuzzConfig MachineData StatusFlags StateSummary
     let (pool, g) ← cfg.buildPool (mkStdGen seed) only
     let gen := do
       let seqs ← (List.range count).mapM fun _ => cfg.genSequence pool length
-      let choiceSeqs ← (List.range choices).filterMapM fun _ => cfg.genChoiceSequence
+      let choiceSeqs ← (List.range choices).filterMapM fun i => cfg.genChoiceSequence (i == 0)
       return seqs ++ choiceSeqs.map (·, #[])
     let results ← gen.run' g
     let runs := (results.toArray.flatMap (·.2)).foldl (init := ({} : Std.HashMap String Nat))
