@@ -1068,13 +1068,13 @@ def elabUnscaledMem (stx : TSyntax `aarch64_mem) : AArch64ElabM Expr := withRef 
   | _ => throwError "invalid unscaled address operand"
 
 /-- Elaborate the memory operand of an ordered or atomic access (`[Xn|SP]`, `[Xn|SP, #0]`, or `❰t❱`) into an
-    `Expr` of type `BaseAddrExpr`. As in GNU `as`, the offset must be the literal `0`, with or without `#`. -/
+    `Expr` of type `BaseAddrExpr`. The offset may be any immediate whose value is 0. -/
 def elabBaseMem (stx : TSyntax `aarch64_mem) : AArch64ElabM Expr := withRef stx do
   match stx with
   | `(aarch64_mem| [$b:aarch64_reg $[, $off?:aarch64_const]?]) =>
     if let some off := off? then
-      let `(aarch64_const| $[#]? $n:num) := off | throwErrorAt off "expected #0 offset"
-      unless n.raw.isLit? numLitKind == some "0" do throwErrorAt off "expected #0 offset"
+      let `(aarch64_const| $i:aarch64_imm) := off | throwErrorAt off "expected #0 offset"
+      unless (← evalImm64 i) == 0 do throwErrorAt off "expected #0 offset"
     return mkApp (mkConst ``BaseAddrExpr.mk) (← elabBaseReg b)
   | `(aarch64_mem| ❰ $t ❱) =>
     elabAntiquot t (mkConst ``BaseAddrExpr)
