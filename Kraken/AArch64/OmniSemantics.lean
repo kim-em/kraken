@@ -21,23 +21,23 @@ def step1 (e : Executable) (s : MachineState) (post : @Post MachineState) : Prop
 abbrev FragmentSpec := @Kraken.FragmentSpec _ _ _ step1
 abbrev CallSpec := @Kraken.CallSpec _ _ _ step1
 
-/-- An aligned store-exclusive whose reservation matches it exactly, with its bytes in memory, reaches
+/-- An aligned store-exclusive that matches the monitor exactly, with its bytes in memory, reaches
 `exclusive_pass`: it has the results of the store, with status 0, and of the failure, with status 1, and
-clears the monitor in both. -/
+opens the monitor in both. -/
 @[simp] theorem BaseAddrExpr.interpStoreExclusive_reserved_All (mem : BaseAddrExpr) (s : MachineData)
-    (status : RegOrZr .W32) (bytes : Nat) {n : Nat} (v : BitVec n)
-    (store : BitVec 64 → MachineData → (MachineData → Effects) → Effects) (next : MachineData → Effects)
+    (status : RegOrZr .W32) (bytes : Nat) (pair : Bool) {n : Nat} (v : BitVec n) (next : MachineData → Effects)
     (post : MachineState → Prop)
-    (hsp : mem.base = .SP → s.regs.SP.toBitVec % 16#64 = 0#64) (hexcl : s.excl = some (mem.eval s, bytes))
+    (hsp : mem.base = .SP → s.regs.SP.toBitVec % 16#64 = 0#64)
+    (hexcl : s.excl = .exclusiveAccess ⟨mem.eval s, bytes, pair⟩)
     (halign : mem.eval s % BitVec.ofNat 64 bytes = 0#64) (hmem : (Mem.loadInt s.dmem (mem.eval s) bytes).isSome) :
-    (mem.interpStoreExclusive s status bytes v store next).All post ↔
-      (store (mem.eval s) { s with excl := none } fun s => s.setRegOrZr status 0#32 next).All post ∧
-        ({ s with excl := none }.setRegOrZr status 1#32 next).All post := by
+    (mem.interpStoreExclusive s status bytes pair v next).All post ↔
+      ({ s with excl := .openAccess, dmem := Mem.storeInt s.dmem (mem.eval s) bytes v.toInt }.setRegOrZr
+          status 0#32 next).All post ∧
+        ({ s with excl := .openAccess }.setRegOrZr status 1#32 next).All post := by
   rw [BaseAddrExpr.interpStoreExclusive, BaseAddrExpr.checkSPAlignment_ok mem s _ hsp]
   obtain ⟨i, hi⟩ := Option.isSome_iff_exists.mp hmem
-  simp only [hexcl, halign, hi, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, beq_self_eq_true,
-    MachineData.checkStore, Kraken.Effects.All_require_write_access, Kraken.Effects.All_exclusive_pass,
-    and_comm]
+  simp only [hexcl, halign, hi, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, MachineData.checkStore,
+    Kraken.Effects.All_require_write_access, Kraken.Effects.All_exclusive_pass, and_comm]
 
 theorem Directives.interp_directivesAtAddress_of_zeroSizePrefix {_ : Labels}
     {p : Program} [l : Layout p] {pc : Int64} {rest : List (Kraken.Sized Directive)}

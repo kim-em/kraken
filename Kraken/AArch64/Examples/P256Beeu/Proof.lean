@@ -1198,7 +1198,7 @@ private theorem step_add64_zero [WellFormedLayout beeu_mod_inverse_vartime]
     {k : Nat} {dst src : RegOrSp .W64}
     (hd : beeu_mod_inverse_vartime[k]? =
       some (.instr ⟨.W64, .ADD_e dst src (.imm ⟨.int64 0, .S0⟩)⟩))
-    {regs : Reg64s} {status : StatusFlags} {tpidrEL0 : UInt64} {pauth : Option PAuth} {excl : Option (BitVec 64 × Nat)} {dmem : DataMem} {post : MachineState → Prop}
+    {regs : Reg64s} {status : StatusFlags} {tpidrEL0 : UInt64} {pauth : Option PAuth} {excl : Monitor} {dmem : DataMem} {post : MachineState → Prop}
     (h_cont :
       Eventually (step1 beeuExec) post
         ⟨⟨regs.setRegOrSp dst (regs.getRegOrSp64 src.base), status, tpidrEL0, pauth, excl, dmem⟩,
@@ -1314,7 +1314,7 @@ private theorem step_stp64_sp_pre [WellFormedLayout beeu_mod_inverse_vartime]
     {k : Nat} {r1 r2 : RegOrZr .W64} {off : Int64}
     (hd : beeu_mod_inverse_vartime[k]? =
       some (.instr ⟨.W64, .STP r1 r2 ⟨.SP, .imm ⟨.int64 off, some .Pre⟩⟩⟩))
-    {regs : Reg64s} {status : StatusFlags} {tpidrEL0 : UInt64} {pauth : Option PAuth} {excl : Option (BitVec 64 × Nat)} {dmem : DataMem}
+    {regs : Reg64s} {status : StatusFlags} {tpidrEL0 : UInt64} {pauth : Option PAuth} {excl : Monitor} {dmem : DataMem}
     (bs1 bs2 : List UInt8) {R : DataMem → Prop} {post : MachineState → Prop}
     (h_align : regs.SP.toBitVec % 16#64 = 0#64)
     (addr addr2 : BitVec 64)
@@ -1364,7 +1364,7 @@ private theorem step_stp64_offset [WellFormedLayout beeu_mod_inverse_vartime]
     {k : Nat} {r1 r2 : RegOrZr .W64} {base : RegOrSp .W64} {off : Int64}
     (hd : beeu_mod_inverse_vartime[k]? =
       some (.instr ⟨.W64, .STP r1 r2 ⟨base, .imm ⟨.int64 off, none⟩⟩⟩))
-    {regs : Reg64s} {status : StatusFlags} {tpidrEL0 : UInt64} {pauth : Option PAuth} {excl : Option (BitVec 64 × Nat)} {dmem : DataMem}
+    {regs : Reg64s} {status : StatusFlags} {tpidrEL0 : UInt64} {pauth : Option PAuth} {excl : Monitor} {dmem : DataMem}
     (bs1 bs2 : List UInt8) {R : DataMem → Prop} {post : MachineState → Prop}
     (h_align : base = .SP → regs.SP.toBitVec % 16#64 = 0#64)
     (addr addr2 : BitVec 64)
@@ -1411,7 +1411,7 @@ private theorem step_ldp64_offset [WellFormedLayout beeu_mod_inverse_vartime]
     {k : Nat} {r1 r2 : RegOrZr .W64} {base : RegOrSp .W64} {off : Int64}
     (hd : beeu_mod_inverse_vartime[k]? =
       some (.instr ⟨.W64, .LDP r1 r2 ⟨base, .imm ⟨.int64 off, none⟩⟩⟩))
-    {regs : Reg64s} {status : StatusFlags} {tpidrEL0 : UInt64} {pauth : Option PAuth} {excl : Option (BitVec 64 × Nat)} {dmem : DataMem}
+    {regs : Reg64s} {status : StatusFlags} {tpidrEL0 : UInt64} {pauth : Option PAuth} {excl : Monitor} {dmem : DataMem}
     (bs1 bs2 : List UInt8) {R : DataMem → Prop} {post : MachineState → Prop}
     (h_align : base = .SP → regs.SP.toBitVec % 16#64 = 0#64)
     (addr addr2 : BitVec 64)
@@ -1448,7 +1448,7 @@ private theorem step_ldp64_sp_post [WellFormedLayout beeu_mod_inverse_vartime]
     {k : Nat} {r1 r2 : RegOrZr .W64} {off : Int64}
     (hd : beeu_mod_inverse_vartime[k]? =
       some (.instr ⟨.W64, .LDP r1 r2 ⟨.SP, .imm ⟨.int64 off, some .Post⟩⟩⟩))
-    {regs : Reg64s} {status : StatusFlags} {tpidrEL0 : UInt64} {pauth : Option PAuth} {excl : Option (BitVec 64 × Nat)} {dmem : DataMem}
+    {regs : Reg64s} {status : StatusFlags} {tpidrEL0 : UInt64} {pauth : Option PAuth} {excl : Monitor} {dmem : DataMem}
     (bs1 bs2 : List UInt8) {R : DataMem → Prop} {post : MachineState → Prop}
     (h_align : regs.SP.toBitVec % 16#64 = 0#64)
     (addr addr2 : BitVec 64)
@@ -1487,7 +1487,7 @@ private theorem step_ldr64_sp_offset [WellFormedLayout beeu_mod_inverse_vartime]
     {k : Nat} {r : RegOrZr .W64} {off : Int64}
     (hd : beeu_mod_inverse_vartime[k]? =
       some (.instr ⟨.W64, .LDR r (.addr ⟨.SP, .imm ⟨.int64 off, none⟩⟩)⟩))
-    {regs : Reg64s} {status : StatusFlags} {tpidrEL0 : UInt64} {pauth : Option PAuth} {excl : Option (BitVec 64 × Nat)} {dmem : DataMem}
+    {regs : Reg64s} {status : StatusFlags} {tpidrEL0 : UInt64} {pauth : Option PAuth} {excl : Monitor} {dmem : DataMem}
     (bs : List UInt8) {R : DataMem → Prop} {post : MachineState → Prop}
     (h_align : regs.SP.toBitVec % 16#64 = 0#64)
     (addr : BitVec 64) (h_addr : addr = regs.SP.toBitVec + BitVec.ofInt 64 off.toInt)
