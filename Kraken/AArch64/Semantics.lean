@@ -672,7 +672,7 @@ and Operation), without FEAT_LSE2:
   let mismatch (canStore : Bool) (r : Reservation) :=
     let device := if canStore then .undefined fun abort : Bool =>
         if abort then .data_abort addr bytes else .undefined fun v : BitVec (8 * bytes) =>
-          nonmem_store s.dmem addr v fun dmem => unknownRest r { s with dmem }
+          nonmem_store s.dmem addr v fun dmem => { s with dmem }.unknownAt addr bytes (unknownRest r)
       else .data_abort addr bytes
     rejectOr r (checkedOr device (s.unknownAt addr bytes (unknownRest r)))
   let misaligned (r : Reservation) :=

@@ -533,6 +533,21 @@ size. -/
      ([.choice true, .label false, .choice false, .write 0x1000 0x1008], .ok s0),
      ([.choice false, .choice true], .ok s0'), ([.choice false, .choice false, .write 0x1000 0x1008], .ok s0'')] =>
     s1.regs.X0 == 0 && bytesAt s1 0x1000 8 == List.replicate 8 0x11 && s1.excl == .openAccess &&
+-- A device store of a mismatch that spans memory and a device leaves the bytes in memory UNKNOWN: after
+-- `ldxr w` at 0x1000, an `stxr x` there whose upper half is outside memory, with every choice resolved by
+-- hash 0 (it checks its access, does not abort, and passes) and the device leaving memory unchanged.
+private partial def afterDeviceStore : Effects → Effects
+  | .require_write_access _ ok => afterDeviceStore (ok ())
+  | @Kraken.Effects.undefined _ α _ k => afterDeviceStore (k (Kraken.NondetSupportingType.from_hash (α := α) 0))
+  | .nonmem_store dmem _ _ ret => ret dmem
+  | e => e
+
+#guard match paths 0 (afterDeviceStore (runOp (.STXR .W0 .X2 ⟨.X1⟩)
+    { exclusive.reserve ⟨0x1000, 4, false, true⟩ with dmem := (List.replicate 4 0xee).At 0x1000 })) with
+  | [(es, .ok s)] =>
+    es == unknowns 5 && (List.range 4).all fun i => s.unknownMem.contains (0x1000 + BitVec.ofNat 64 i)
+  | _ => false
+
     s0.regs.X0 == 1 && s0.dmem == exclusive.dmem && sf == s0 && s0' == s0 && s0'' == s0
   | _ => false
 
