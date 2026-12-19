@@ -81,11 +81,8 @@ def reset_state() -> str:
 def save_state(out: str) -> str:
     """Assembly that stores the machine state (STATE_BYTES bytes) at `out`, in the layout
     `parse_raw_state` reads: the registers, then the stack mapping, before a later `reset_state`
-    refills it. Clobbers x0-x4, nzcv, and tpidr_el0.
-
-    Like `reset_state`, it loads no literals: Clang reuses a literal throughout a file, even out of
-    its 1 MiB reach, and then misencodes the load. It ends with a literal pool that execution
-    branches over, which keeps the literals of each case's sequence in reach."""
+    refills it. Clobbers x0-x4, nzcv, and tpidr_el0. Like `reset_state`, it loads no literals
+    (see `batch_case`)."""
     saves = [
         "msr tpidr_el0, x0",
         adr_label("x0", out),
@@ -106,11 +103,30 @@ def save_state(out: str) -> str:
         "stp x3, x4, [x0], #16",
         "subs x2, x2, #1",
         "b.ne 1b",
-        "b 9f",
-        ".ltorg",
-        "9:",
     ]
     return "\n    " + "\n    ".join(saves) + "\n"
+
+LITERAL_LOAD = re.compile(r"^\s*ldr\s+([xw]\d+)\s*,\s*=\s*(.+?)\s*$", re.MULTILINE)
+
+def batch_case(seq: str, out: str, case: int) -> str:
+    """Case number `case` of a batch binary: `seq` from Kraken's initial state, saving the final
+    state at `out`. Each `ldr Rt, =value` in `seq` becomes a load of a literal of the case's own,
+    placed after the case: Clang shares one literal for a value throughout a file, even across
+    `.ltorg` and out of the load's 1 MiB reach, and then misencodes the load."""
+    lits = []
+    def own_literal(m: re.Match) -> str:
+        reg, value = m.groups()
+        label = f".Lcase{case}_lit{len(lits)}"
+        lits.append(f"{label}: {'.quad' if reg[0] == 'x' else '.word'} {value}")
+        return f"ldr {reg}, {label}"
+    body = reset_state() + LITERAL_LOAD.sub(own_literal, seq) + save_state(out)
+    if lits:
+        body += "    b 1f\n    .balign 8\n" + "\n".join(lits) + "\n1:\n"
+    return body
+
+# A case that loads the same literal as every other copy of itself: the fuzzer runs it first and
+# last in each batch, to check the harness at the cases farthest apart.
+BATCH_SENTINEL = "ldr x1, =0x0123456789abcdef"
 
 def write_and_exit(buf: str, nbytes: int) -> str:
     """Assembly that writes the `nbytes` bytes at label `buf` to stdout, then exits with status 0."""
