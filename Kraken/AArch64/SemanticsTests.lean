@@ -894,7 +894,7 @@ private def retryLoop : List (Operation .W64) :=
 /-- The registers of a retry loop `ldxr x2; stxr w3, x4; cbnz x3` at `sp - 16`, whose hash at the
 store-exclusive is all ones: the store-exclusive still stores, whatever the hash. -/
 private def allOnesRetry : MachineData := {
-  regs := { X1 := 0xcafe1f0, X3 := 1, X30 := 0x9234a1ead0ca52f2, SP := 0xcafe200 },
+  regs := { X1 := 0xcafe1f0, X3 := 1, X30 := 0x364b9d0a1005c88c, SP := 0xcafe200 },
   dmem := (List.replicate 16 0xff).At 0xcafe1f0 }
 
 #guard hash { allOnesRetry.regs with X2 := 0xffffffffffffffff } == -1
