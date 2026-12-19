@@ -212,7 +212,8 @@ private def rest : List UInt8 := [0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x00
   let e := runOp (.ATOMICH .EOR .acquireRelease .W2 .W0 ⟨.X1⟩) ordered
   loaded e == some 0x2211 && stored e == some ([0x19, 0x25, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88] ++ rest)
 #guard match (runOp (.ATOMIC .SWP .plain .X2 .XZR ⟨.X1⟩) ordered).run 0 with
-  | .ok st => st.data.regs == ordered.regs
+  | .ok st => st.data.regs == ordered.regs &&
+    Mem.loadBytes st.data.dmem 0x1000 16 == some ([0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01] ++ rest)
   | .error _ => false
 
 /-! Compare and swap loads the old value into `Rs`, zero-extended, and stores `Rt` if the old value
