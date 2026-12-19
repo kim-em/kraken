@@ -47,6 +47,17 @@ def run_hardware(asm_tests, seqs, as_cmd, ld_cmd, emu_cmd=()):
     return [asm_tests.parse_raw_state(raw[i * state_bytes:(i + 1) * state_bytes]) for i in range(len(seqs))]
 
 
+def allowed_diffs(asm_tests, hw, prediction):
+    """No differences when the hardware's final state is one of the states Kraken allows (`states`);
+    otherwise the differences from each of them."""
+    diffs = [asm_tests.compare_states(hw, asm_tests.ExecutionState(**s), []) for s in prediction["states"]]
+    if any(not d for d in diffs):
+        return []
+    if len(diffs) == 1:
+        return diffs[0]
+    return [line for i, d in enumerate(diffs, 1) for line in [f"against Kraken's state {i}:", *d]]
+
+
 def non_negative(s):
     n = int(s)
     if n < 0:
@@ -90,14 +101,10 @@ def run_fuzzer(asm_tests, as_cmd, ld_cmd, emu_cmd=(), description=None):
         for hw, k in ((hw_states.pop(0), preds.pop(0)), (hw_states.pop(), preds.pop())):
             if not k["ok"]:
                 raise RuntimeError(f"Kraken cannot run the sentinel `{sentinel}`: {k['error']}")
-            if diffs := asm_tests.compare_states(hw, asm_tests.ExecutionState(**k["state"]), []):
+            if diffs := allowed_diffs(asm_tests, hw, k):
                 raise RuntimeError(f"the hardware harness is broken: `{sentinel}` differs from Kraken\n" + "\n".join(diffs))
         for i, (seq, hw, k) in enumerate(zip(seqs, hw_states, preds, strict=True)):
-            diffs = (
-                asm_tests.compare_states(hw, asm_tests.ExecutionState(**k["state"]), [])
-                if k["ok"]
-                else [f"Kraken: {k['error']}"]
-            )
+            diffs = allowed_diffs(asm_tests, hw, k) if k["ok"] else [f"Kraken: {k['error']}"]
             if diffs:
                 failures += 1
                 print(f"\n[FAIL] seed={seed} seq={i}:\n{seq}\n" + "\n".join(diffs))

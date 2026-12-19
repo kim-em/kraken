@@ -149,9 +149,11 @@ def FuzzConfig.stepDeterministic (cfg : FuzzConfig MachineData StatusFlags State
       (d, u) := (s0, .disagreeing s0Status (outs.map cfg.getStatus))
     return (d, u)
 
+/-- The final states that `asmCode` may reach from `initData` (`states`): the hardware's must be one of
+them. -/
 def FuzzConfig.predict (cfg : FuzzConfig MachineData StatusFlags StateSummary) (asmCode : String) : IO Json := do
   match ← (cfg.stepDeterministic cfg.initData .none asmCode).run with
-  | some (s, ⟨0⟩) => return Json.mkObj [("ok", toJson true), ("state", toJson (cfg.summarize s))]
+  | some (s, ⟨0⟩) => return Json.mkObj [("ok", toJson true), ("states", toJson [cfg.summarize s])]
   | _ => return Json.mkObj [("ok", toJson false), ("error", toJson "unparseable, faulting, jumping, or non-deterministic")]
 
 def FuzzConfig.genPool (cfg : FuzzConfig MachineData StatusFlags StateSummary) (n : Nat) : StateM StdGen (Array String) :=
