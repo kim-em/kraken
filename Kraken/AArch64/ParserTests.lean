@@ -1864,7 +1864,7 @@ local elab "elabAArch64% " s:str : term => elabAArch64 s.getString
 #guard (elabAArch64% "b ❰\"tv\"❱" : List Directive) == [.instr ⟨.W64, .B (.label "tv")⟩]
 #guard (elabAArch64% "add x0, x0, :tprel_lo12_nc:❰\"tv\"❱+8" : List Directive) ==
   ⸨prog| add x0, x0, :tprel_lo12_nc:tv+8 ⸩
-#guard (elabAArch64% "b ❰(if '\"' == 'a' then \"x\" else \"tv\")❱" : List Directive) ==
+#guard (elabAArch64% "b ❰(if 'a' == 'b' then \"x\" else \"tv\")❱" : List Directive) ==
   [.instr ⟨.W64, .B (.label "tv")⟩]
 
 /-- error: line 1: antiquotations in assembly strings must be on one line and contain no comment markers; use embedded syntax -/
@@ -1905,7 +1905,35 @@ local elab "elabAArch64% " s:str : term => elabAArch64 s.getString
 
 /-- error: line 2: unsupported Lean comment opener (GNU as reads it as arithmetic) -/
 #guard_msgs in
-#check elabAArch64% "b ❰(if '\"' == 'a' then \"x\" else \"tv\")❱\nadd x0, x0, :tprel_lo12_nc:tv-8--1"
+#check elabAArch64% "b ❰(if 'a' == 'b' then \"x\" else \"tv\")❱\nadd x0, x0, :tprel_lo12_nc:tv-8--1"
+
+/-- error: line 1: antiquotations in assembly strings must be on one line and contain no comment markers; use embedded syntax -/
+#guard_msgs in
+#check elabAArch64% "b ❰\"❱//\"❱"
+
+/-- error: line 1: antiquotations in assembly strings must be on one line and contain no comment markers; use embedded syntax -/
+#guard_msgs in
+#check elabAArch64% "b ❰\"❱\"\n❰\"❱"
+
+/-- error: line 1: antiquotations in assembly strings must be on one line and contain no comment markers; use embedded syntax -/
+#guard_msgs in
+#check elabAArch64% "b ❰(\"❱\n❰\")❱"
+
+/-- error: line 1: antiquotations in assembly strings must be on one line and contain no comment markers; use embedded syntax -/
+#guard_msgs in
+#check elabAArch64% "b ❰\"a❱b\"❱"
+
+/-- error: line 1: antiquotations in assembly strings must be on one line and contain no comment markers; use embedded syntax -/
+#guard_msgs in
+#check elabAArch64% "b ❰(❰\"tv\"❱)❱"
+
+/-- error: line 1: antiquotations in assembly strings must be on one line and contain no comment markers; use embedded syntax -/
+#guard_msgs in
+#check elabAArch64% "b ❰\"a\\\"b\"❱"
+
+/-- error: line 1: antiquotations in assembly strings must be on one line and contain no comment markers; use embedded syntax -/
+#guard_msgs in
+#check elabAArch64% "b ❰(if '\"' == 'a' then \"x\" else \"tv\")❱"
 
 -- Assembly comments may contain them.
 #guard (elabAArch64% "add x0, x0, :tprel_lo12_nc:tv+8 // -- /- c" : List Directive) ==

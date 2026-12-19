@@ -1855,22 +1855,28 @@ private def replaceAArch64Comments (input : String) : String :=
 
 /-- Why the code of a line of an assembly string (the text before its `//` comment) cannot be read as
     GNU as reads it, if it cannot: it has a Lean comment opener (two minus signs, or a slash and a minus
-    sign) outside antiquotations, or an antiquotation (`❰t❱`) that is not closed on the line or contains
-    a comment marker. Antiquotations are Lean, which GNU as never reads, and the restriction keeps
-    where they end, and so where the code ends, plain. -/
-private def asmLineError? (code : List Char) (depth : Nat := 0) : Option String :=
-  let antiquot := "antiquotations in assembly strings must be on one line and contain no comment " ++
+    sign) outside antiquotations, or an antiquotation (`❰t❱`) that GNU as might read differently from
+    where Lean ends it. Antiquotations are Lean, which GNU as never reads. So that counting characters
+    finds where one ends, and so where the code ends, an antiquotation must be closed on its line, with
+    no comment marker, `❰`, `❱` or backslash inside it, even in a string literal, and its quotes must
+    pair up. `antiquot` is whether an antiquotation is open, and `quote` whether a string literal in it
+    is. -/
+private def asmLineError? (code : List Char) (antiquot quote : Bool := false) : Option String :=
+  let bad := "antiquotations in assembly strings must be on one line and contain no comment " ++
     "markers; use embedded syntax"
-  match code, depth with
-  | [], 0 => none
-  | [], _ + 1 => some antiquot
-  | '❰' :: cs, d => asmLineError? cs (d + 1)
-  | '❱' :: _, 0 => some antiquot
-  | '❱' :: cs, d + 1 => asmLineError? cs d
-  | '-' :: '-' :: _, 0 | '/' :: '-' :: _, 0 =>
+  match code, antiquot with
+  | [], false => none
+  | [], true => some bad
+  | '❰' :: cs, false => asmLineError? cs true false
+  | '❱' :: _, false => some bad
+  | '-' :: '-' :: _, false | '/' :: '-' :: _, false =>
     some "unsupported Lean comment opener (GNU as reads it as arithmetic)"
-  | '-' :: '-' :: _, _ + 1 | '/' :: '-' :: _, _ + 1 | '-' :: '/' :: _, _ + 1 => some antiquot
-  | _ :: cs, d => asmLineError? cs d
+  | _ :: cs, false => asmLineError? cs false false
+  | '❱' :: cs, true => if quote then some bad else asmLineError? cs false false
+  | '"' :: cs, true => asmLineError? cs true !quote
+  | '❰' :: _, true | '\\' :: _, true => some bad
+  | '-' :: '-' :: _, true | '/' :: '-' :: _, true | '-' :: '/' :: _, true => some bad
+  | _ :: cs, true => asmLineError? cs true quote
 
 /-- Parse and elaborate an AArch64 assembly string into a `Lean.Expr` representing a Kraken `Program`.
     The string is read as GNU as reads it, except for its antiquotations (`❰t❱`), which make it a Lean
