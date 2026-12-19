@@ -258,10 +258,11 @@ def genSeed : GenM String := do
   -- and post-indexed [sp, ...] accesses are in bounds and see non-0xff data.
   return s!"{ldr}\nstr {r}, [sp, #-16]!"
 
-/-- A load-exclusive and then a store-exclusive, on a 16-byte aligned slot of the stack mapping. Two
-in three store to the reserved address and size, the rest to another address in its granule, perhaps
-with another size; never to the same address with another size, where QEMU may store and still
-return status 1. The registers are distinct, so no constraint is unpredictable. -/
+/-- A load-exclusive and then a store-exclusive, on a 16-byte aligned slot of the stack mapping. Two in
+five match the load-exclusive's address, size and number of registers. The others are any store-exclusive
+at its address, one of its size and another number of registers there (or none, so another try), or any
+aligned store-exclusive up to 64 bytes above. The registers are distinct, so no register constraint is
+unpredictable. -/
 def genChoice : GenM String := do
   let mut free := (List.range 29).toArray
   let mut regs := #[]
@@ -274,8 +275,11 @@ def genChoice : GenM String := do
   let kinds := #[("xrb", 1, "w", false), ("xrh", 2, "w", false), ("xr", 4, "w", false),
     ("xr", 8, "x", false), ("xp", 8, "w", true), ("xp", 16, "x", true)]
   let lkind ← pick kinds
-  let ((sstem, _, sw, spair), off) ← oneOf #[pure (lkind, 0), pure (lkind, 0), do
-    let k ← pick kinds; return (k, k.2.1 * (1 + (← nextNat 4)))]
+  -- The same size with another number of registers, if any (8 bytes: `ldxr x` and `ldxp w`).
+  let otherCount := kinds.filter fun k => k.2.1 == lkind.2.1 && k.2.2.2 != lkind.2.2.2
+  let ((sstem, _, sw, spair), off) ← oneOf #[pure (lkind, 0), pure (lkind, 0),
+    return (← pick kinds, 0), return (← pick otherCount, 0),
+    do let k ← pick kinds; return (k, k.2.1 * (1 + (← nextNat 4)))]
   let (lstem, _, lw, lpair) := lkind
   let load := s!"{← pick #["ld", "lda"]}{lstem} {lw}{t}, " ++ (if lpair then s!"{lw}{t2}, " else "") ++ s!"[x{b}]"
   let store := s!"{← pick #["st", "stl"]}{sstem} w{s}, {sw}{u}, " ++ (if spair then s!"{sw}{u2}, " else "") ++
