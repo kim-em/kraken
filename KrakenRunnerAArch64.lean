@@ -100,6 +100,24 @@ def runKraken (asmCode : String) (initRegs : Reg64s := initData.regs)
   catch e =>
     return .error e.toString
 
+/-- The error of an access outside the stack mapping, the only memory the hardware harness maps, or
+`none` for one inside it. -/
+def outsideStack (p : Std.Rco Kraken.AddressBound) : Option String :=
+  if (stackLocation - stackSize.toUInt64).toNat ≤ p.lower.val ∧ p.upper.val ≤ stackLocation.toNat then none
+  else some s!"Access outside the stack mapping at {p.lower.val}"
+
+/-- `Effects.run`, with an access outside the stack mapping an error. That includes a required access
+that then loads or stores nothing, as a failing store-exclusive's. -/
+def runInStack (h : UInt64) : Effects → Except String MachineState
+  | .require_read_access p ok | .require_write_access p ok =>
+    match outsideStack p with
+    | some e => .error e
+    | none => runInStack h (ok ())
+  | .require_exec_access _ ok => runInStack h (ok ())
+  | @Kraken.Effects.undefined _ _ t cont => runInStack h (cont (t.from_hash h))
+  | .exclusive_pass cont => runInStack h (cont (Kraken.NondetSupportingType.from_hash h))
+  | e => e.run h
+
 /-- How a run resolves its choices: the outcomes of its labelled store-exclusives (`exclusive_pass`) and
 of its choices of a `Bool` (`undefined` of an `enumerated` type), each in order, and the hash that
 resolves its other choices, its UNKNOWN values. -/
@@ -111,26 +129,70 @@ structure Resolution where
 /-- The error of a choice of a `Bool` reached with no branch left (`Resolution.run`). -/
 def noBranchLeft : String := "No branch left for a choice"
 
-/-- `Effects.run`, resolving the choices by `r`: the final state and what is left of `r`. -/
-def Resolution.run (r : Resolution) : Effects → Except String (MachineState × Resolution)
+/-- `runInStack`, resolving the choices by `r`: the final state, what is left of `r`, and the spans
+read, as `[lower, upper)`. -/
+def Resolution.run (r : Resolution) (reads : List (Nat × Nat)) :
+    Effects → Except String (MachineState × Resolution × List (Nat × Nat))
   | .exclusive_pass k => match r.labelled with
-    | b :: bs => Resolution.run { r with labelled := bs } (k b)
+    | b :: bs => Resolution.run { r with labelled := bs } reads (k b)
     | [] => .error Kraken.Effects.noOutcomeLeft
   | @Kraken.Effects.undefined _ _ inst k =>
     if inst.enumerated then match r.branches with
-      | b :: bs => Resolution.run { r with branches := bs } (k (inst.from_hash (if b then -1 else 0)))
+      | b :: bs => Resolution.run { r with branches := bs } reads (k (inst.from_hash (if b then -1 else 0)))
       | [] => .error noBranchLeft
-    else Resolution.run r (k (inst.from_hash r.unknown))
-  | .require_read_access _ ok | .require_write_access _ ok | .require_exec_access _ ok =>
-    Resolution.run r (ok ())
-  | e => (e.run 0).map (·, r)
+    else Resolution.run r reads (k (inst.from_hash r.unknown))
+  | .require_read_access p ok => match outsideStack p with
+    | some e => .error e
+    | none => Resolution.run r ((p.lower.val, p.upper.val) :: reads) (ok ())
+  | .require_write_access p ok => match outsideStack p with
+    | some e => .error e
+    | none => Resolution.run r reads (ok ())
+  | .require_exec_access _ ok => Resolution.run r reads (ok ())
+  | e => (e.run 0).map (·, r, reads)
 
-/-- `Executable.eval`, resolving the choices by `r`. -/
-partial def Resolution.eval (r : Resolution) (exe : Executable) (s : MachineState) (until_ : MachineState → Bool) :
-    Except String (MachineState × Resolution) :=
-  if until_ s then .ok (s, r) else do
-    let (s', r) ← r.run (Executable.step exe s .done)
-    r.eval exe s' until_
+/-- The error of a run in which an instruction may read an UNKNOWN value. -/
+def readsUnknown : String := "The outcome depends on an UNKNOWN value"
+
+/-- The general-purpose registers that `text` names, `x<n>` or `w<n>`, by number. -/
+def namedRegs (text : String) : List Nat :=
+  (text.split (fun c => !c.isAlphanum)).toList.filterMap fun tok =>
+    let tok := tok.toString
+    if tok.startsWith "x" || tok.startsWith "w" then (tok.drop 1).toString.toNat? else none
+
+/-- Where `lo` and `hi` differ: the registers, by number (31 for `sp`), the stack bytes, by address, and
+whether the flags do. -/
+def differing (lo hi : MachineData) : List Nat × List Nat × Bool :=
+  let (l, h) := (summarize lo, summarize hi)
+  let regs := (List.range 32).filter fun i => (l.regs[i]?.map (·.2)) != (h.regs[i]?.map (·.2))
+  let base := (stackLocation - stackSize.toUInt64).toNat
+  let bytes := (List.range stackSize).filterMap fun i => if l.mem[i]? != h.mem[i]? then some (base + i) else none
+  (regs, bytes, l.flags != h.flags)
+
+/-- The most instructions `runPair` runs on one path. -/
+def maxSteps : Nat := 1000
+
+/-- `Executable.eval` from `init`, twice in step, resolving the choices by `labelled` and `branches`, and
+the UNKNOWN values to all zeros (`lo`) and to all ones (`hi`). Where the two states differ, they hold
+UNKNOWN values. So it is an error, `readsUnknown`, for an instruction to name a register that differs,
+to read a byte that differs, or to run while the flags differ, and for the two runs to go different
+ways: Kraken's outcomes are only those in which no instruction reads an UNKNOWN value. -/
+def runPair (exe : Executable) (labelled branches : List Bool) (init : MachineState)
+    (until_ : MachineState → Bool) : Except String (MachineState × MachineState) := do
+  let mut (lo, hi) := (init, init)
+  let mut (rlo, rhi) : Resolution × Resolution := (⟨labelled, branches, 0⟩, ⟨labelled, branches, -1⟩)
+  for _ in [0 : maxSteps] do
+    if lo.pc != hi.pc then throw readsUnknown
+    if until_ lo then return (lo, hi)
+    let (regs, bytes, flags) := if lo.data == hi.data then ([], [], false) else differing lo.data hi.data
+    let text := " ".intercalate ((exe.directivesAtAddress lo.pc).map (Print.directive ·.directive))
+    if flags || (namedRegs text).any regs.contains then throw readsUnknown
+    match rlo.run [] (Executable.step exe lo .done), rhi.run [] (Executable.step exe hi .done) with
+    | .ok (lo', rlo', reads), .ok (hi', rhi', _) =>
+      if reads.any fun (a, b) => bytes.any fun x => a ≤ x ∧ x < b then throw readsUnknown
+      (lo, hi, rlo, rhi) := (lo', hi', rlo', rhi')
+    | .error e, .error e' => throw (if e == e' then e else readsUnknown)
+    | _, _ => throw readsUnknown
+  throw s!"more than {maxSteps} instructions in a run"
 
 /-- The outcomes of a run that may make choices: its final states, each with its UNKNOWN values resolved
 to all zeros and to all ones, its errors (faults among them), and whether a store-exclusive in it reached
@@ -144,29 +206,30 @@ structure Outcomes where
 def maxChoices : Nat := 12
 
 /-- Every outcome of `exe` from `init` to `until_`: one for every resolution of its labelled outcomes and
-of its choices of a `Bool`, found by extending a resolution whenever a run needs one more. Its UNKNOWN
-values are resolved to all zeros and to all ones, which differ in every bit they decide, since Kraken
-stores an UNKNOWN value without computing with it. -/
+of its choices of a `Bool`, found by extending a resolution whenever a run needs one more, with its
+UNKNOWN values resolved to all zeros and to all ones (`runPair`). Since no instruction reads an UNKNOWN
+value, the two differ in exactly the bits UNKNOWN values decide, and those bits may take any value. A run
+in which an instruction may read one is an error of the whole, as is one with too many choices. -/
 def runOutcomes (exe : Executable) (init : MachineState) (until_ : MachineState → Bool) : Except String Outcomes := do
   let mut found : Outcomes := ⟨#[], #[], false⟩
   let mut todo : List (List Bool × List Bool) := [([], [])]
   repeat
     let (labelled, branches) :: rest := todo | break
     todo := rest
+    -- A resolution with a labelled outcome exists because a run reached a labelled store-exclusive.
+    unless labelled.isEmpty do found := { found with labelled := true }
     let extend := fun (more : Bool → List Bool × List Bool) => do
       if labelled.length + branches.length ≥ maxChoices then
         throw s!"more than {maxChoices} labelled outcomes and choices of a Bool in a run"
       return [more false, more true] ++ rest
-    match (Resolution.mk labelled branches 0).eval exe init until_,
-        (Resolution.mk labelled branches (-1)).eval exe init until_ with
-    | .ok (lo, _), .ok (hi, _) =>
+    match runPair exe labelled branches init until_ with
+    | .ok (lo, hi) =>
       unless found.states.contains (lo.data, hi.data) do
         found := { found with states := found.states.push (lo.data, hi.data) }
-      unless labelled.isEmpty do found := { found with labelled := true }
-    | .ok _, .error e => throw s!"an UNKNOWN value decides how a run goes on: {e}"
-    | .error e, _ =>
+    | .error e =>
       if e == Kraken.Effects.noOutcomeLeft then todo ← extend (labelled ++ [·], branches)
       else if e == noBranchLeft then todo ← extend (labelled, branches ++ [·])
+      else if e == readsUnknown || e.startsWith "more than" then throw e
       else unless found.errors.contains e do found := { found with errors := found.errors.push e }
   return found
 
@@ -287,19 +350,6 @@ def genChoice : GenM String := do
   -- Below the at most 64 bytes that `genSeed` pushes, with room for `off` and the access.
   let addr := s!"sub x{b}, sp, #{16 * (6 + (← nextNat 39))}"
   return "\n".intercalate ([addr] ++ (if off == 0 then [] else [s!"add x{c}, x{b}, #{off}"]) ++ [load, store])
-
-/-- `Effects.run`, with an access outside the stack mapping, the only memory the hardware harness maps,
-an error. That includes a required access that then loads or stores nothing, as a failing
-store-exclusive's. -/
-def runInStack (h : UInt64) : Effects → Except String MachineState
-  | .require_read_access p ok | .require_write_access p ok =>
-    if (stackLocation - stackSize.toUInt64).toNat ≤ p.lower.val ∧ p.upper.val ≤ stackLocation.toNat then
-      runInStack h (ok ())
-    else .error s!"Access outside the stack mapping at {p.lower.val}"
-  | .require_exec_access _ ok => runInStack h (ok ())
-  | @Kraken.Effects.undefined _ _ t cont => runInStack h (cont (t.from_hash h))
-  | .exclusive_pass cont => runInStack h (cont (Kraken.NondetSupportingType.from_hash h))
-  | e => e.run h
 
 def fuzzConfig : FuzzConfig MachineData StatusFlags StateSummary where
   initData := initData

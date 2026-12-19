@@ -40,8 +40,12 @@ and, where Arm leaves it open, whether a misaligned one faults, which way a CONS
 goes, and UNKNOWN values (`Effects.undefined`). With `# Outcomes: any`, QEMU's outcome must be one of
 Kraken's: a final state among those `krakenrunner_aarch64 --outcomes` lists, or a fault among its errors.
 `--outcomes` follows every resolution of the labelled outcomes and of the choices of a `Bool`, up to 12 in
-a run (more is an error), and resolves the UNKNOWN values to all zeros and to all ones (`alt`): QEMU's
-state must agree with a listed state wherever the two resolutions agree. `# QEMU CPU:` may
+a run, and resolves the UNKNOWN values to all zeros and to all ones (`alt`): QEMU's state must agree with
+a listed state wherever the two resolutions agree. That is sound only if no instruction reads an UNKNOWN
+value, so an instruction that names a register holding one, or loads a byte holding one, is an error
+of the whole test ("The outcome depends on an UNKNOWN value"); so are more than 12 choices, more than
+1000 instructions, and, as in the fuzzer, any access outside the stack mapping. A test must therefore
+not use a mismatched store-exclusive's status or data. `# QEMU CPU:` may
 then list several CPU models, and the test runs on each: the misaligned store-exclusives run on every
 QEMU model that implements the exclusives but not FEAT_LSE2.
 ```assembly
@@ -50,6 +54,9 @@ QEMU model that implements the exclusives but not FEAT_LSE2.
 sub x1, sp, #20
 stxr w2, x3, [x1]
 ```
+
+With `# Kraken rejects: <message>`, Kraken must predict no outcome of the test, with an error that starts
+with `<message>`, and QEMU does not run it.
 
 Every test starts with the exclusive monitor clear (`clrex`), as Kraken's initial state has it
 (`MachineData.excl = .openAccess`).

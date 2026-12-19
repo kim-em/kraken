@@ -336,7 +336,9 @@ def get_undefined_flags(path: Path) -> List[str]:
     return [f.strip() for f in raw_flags.split(",") if f.strip()]
 
 # The faults a test may expect (`# Expected fault: <kind>`): QEMU's signal, and the start of Kraken's error.
-FAULTS = {"alignment": (signal.SIGBUS, "Data Abort: Alignment fault")}
+FAULTS = {"alignment": (signal.SIGBUS, "Data Abort: Alignment fault"),
+          # An external abort or an IMPLEMENTATION DEFINED MMU fault (`Effects.data_abort`).
+          "data abort": (signal.SIGBUS, "Data Abort on ")}
 
 def test_file_fault(path: Path, fault: str, cpu: Optional[str], bin_file: Path, qemu_bin: str,
                     tmp_dir: Path, iterations: int, base_seed: int) -> Tuple[bool, str]:
@@ -357,6 +359,21 @@ def test_file_fault(path: Path, fault: str, cpu: Optional[str], bin_file: Path, 
             return False, f"Iteration {iter_idx}:\n" + "\n".join(problems)
     print(f"{path.name:50} [{Color.GREEN}PASS{Color.RESET}]")
     return True, ""
+
+def test_file_rejected(path: Path, message: str, tmp_dir: Path) -> Tuple[bool, str]:
+    """Checks that Kraken allows no outcome of the test, with an error starting with `message`: either for
+    the whole run (`--outcomes` fails), or as the only outcomes. For tests that Kraken must refuse to predict
+    (`# Kraken rejects: <message>`); QEMU does not run them."""
+    allowed, kraken_err = run_kraken_aarch64_outcomes(path, generate_random_regs(random.Random(0)), tmp_dir)
+    if allowed:
+        states, errors = allowed
+        ok = not states and errors and all(e.startswith(message) for e in errors)
+        problem = None if ok else f"Kraken allows {len(states)} states, with errors {errors}"
+    else:
+        ok = message in kraken_err
+        problem = None if ok else kraken_err
+    print(f"{path.name:50} [{Color.GREEN + 'PASS' if ok else Color.RED + 'FAIL'}{Color.RESET}]")
+    return ok, problem or ""
 
 def test_file_outcomes(path: Path, cpus: List[Optional[str]], bin_file: Path, qemu_bin: str, tmp_dir: Path,
                        iterations: int, base_seed: int) -> Tuple[bool, str]:
@@ -427,6 +444,8 @@ def test_file_fuzz(path: Path, iterations: int, base_seed: int) -> Tuple[bool, s
 
         preamble = get_preamble(path)
         cpu = preamble.get("QEMU CPU")
+        if "Kraken rejects" in preamble:
+            return test_file_rejected(path, preamble["Kraken rejects"], tmp_dir)
         if "Expected fault" in preamble:
             return test_file_fault(path, preamble["Expected fault"], cpu, bin_file, qemu_bin, tmp_dir,
                                    iterations, base_seed)
