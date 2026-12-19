@@ -339,7 +339,8 @@ is that of its whole access. -/
 
 /-! Wherever a store-exclusive may fail, it may fail without an access (`choice true`), or check its
 access first (`choice false`). With the monitor open it fails: status 1 and nothing stored, after the
-store's write permission (so it faults where the store would), or without any access. -/
+store's write permission (so it faults where the store would, with a Data Abort outside memory), or
+without any access. -/
 
 #guard match paths 0 (runOp (.STXR .W0 .X2 ⟨.X1⟩) exclusive) with
   | [([.choice true], .ok s0), ([.choice false, .write 0x1000 0x1008], .ok s1)] =>
@@ -347,7 +348,8 @@ store's write permission (so it faults where the store would), or without any ac
   | _ => false
 
 #guard match paths 0 (runOp (.STXRB .W0 .W2 ⟨.X1⟩) { exclusive with regs.X1 := 0xdead0000 }) with
-  | [([.choice true], .ok s0), ([.choice false, .write 0xdead0000 0xdead0001], _)] => s0.regs.X0 == 1
+  | [([.choice true], .ok s0), ([.choice false, .write 0xdead0000 0xdead0001], .error a)] =>
+    s0.regs.X0 == 1 && a == "Data Abort on a 1-byte access at 0x00000000dead0000#64"
   | _ => false
 
 /-! An exact match (address, size and number of registers) reaches the labelled outcome: on `true`,
@@ -375,12 +377,13 @@ address. -/
     s0.regs.X0 == 1 && s0.dmem == exclusive.dmem
   | _ => false
 
-/-! An exact match outside memory that passes is a store to a device; one that fails stores nothing. -/
+/-! An exact match outside memory that passes is a store to a device; one that fails stores nothing, and
+takes the Data Abort of its access if it checks it. -/
 
 #guard match paths 0 (runOp (.STXR .W0 .X2 ⟨.X1⟩) ({ exclusive.reserve ⟨0x1000, 8, false⟩ with dmem := ∅ })) with
   | [([.label true, .write 0x1000 0x1008], .error e), ([.label false, .choice true], .ok s0),
-     ([.label false, .choice false, .write 0x1000 0x1008], .ok s0')] =>
-    e.startsWith "Store at unmapped address" && s0.regs.X0 == 1 && s0' == s0
+     ([.label false, .choice false, .write 0x1000 0x1008], .error a)] =>
+    e.startsWith "Store at unmapped address" && s0.regs.X0 == 1 && a.startsWith "Data Abort on a 8-byte access"
   | _ => false
 
 /-! The same address and size with another number of registers (an `ldxp` of two words and an `stxr`
@@ -690,7 +693,7 @@ UNKNOWN address. -/
 #guard match paths 0 (runOp (.STXR .W1 .X2 ⟨.X1⟩) exclusive) with
   | [([.choice true], .error _), ([.choice false, .choice true], .ok sn),
      ([.choice false, .choice false, .unknown, .choice true], .ok s1),
-     ([.choice false, .choice false, .unknown, .choice false, .write 0 8], .ok _)] =>
+     ([.choice false, .choice false, .unknown, .choice false, .write 0 8], .error _)] =>
     sn == exclusive && s1.regs.X1 == 1 && s1.dmem == exclusive.dmem
   | _ => false
 

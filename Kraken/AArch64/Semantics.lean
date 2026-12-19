@@ -616,12 +616,15 @@ and Operation), without FEAT_LSE2:
   let monitor := s.excl
   let s := { s with excl := .openAccess }
   let fail := s.setRegOrZr status 1#32 next
-  -- Whether a store-exclusive that may fail fails without an access, or checks its access first.
+  -- Whether a store-exclusive that may fail fails without an access, or checks its access first. The
+  -- check takes the synchronous Data Abort that accessing the address would cause (C6.2.450 Operation):
+  -- the write permission, and a fault outside memory, where nothing is stored.
   let accessOr (access noAccess : Effects) := .undefined fun
     | Access.check => access
     | .skip => noAccess
   let checked (other : Effects) :=
-    accessOr (require_access require_write_access addr (UInt64.ofNat bytes) (fun _unit => other)) other
+    accessOr (require_access require_write_access addr (UInt64.ofNat bytes) (fun _unit =>
+      if s.mapped addr bytes then other else .data_abort addr bytes)) other
   -- `AArch64_IsExclusiveVA` returning FALSE: status 1, the monitor still marked by `r`.
   let rejectOr (r : Reservation) (other : Effects) :=
     if r.addr.toNat ≤ addr.toNat && addr.toNat + bytes ≤ r.addr.toNat + r.bytes then other
@@ -709,12 +712,12 @@ theorem BaseAddrExpr.checkSPAlignment_ok (mem : BaseAddrExpr) (s : MachineData) 
     simp only [BaseAddrExpr.checkSPAlignment, Reg64s.getRegOrSp, RegOrSp.base, Reg64s.getRegOrSp64,
       BitVec.take, BitVec.extractLsb'_eq_self, h rfl, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
 
-/-- An aligned store-exclusive with the monitor open fails: without an access, or after the store's write
-permission, it writes status 1 and stores nothing. -/
+/-- An aligned store-exclusive with the monitor open, at bytes in memory, fails: without an access, or after
+the store's write permission, it writes status 1 and stores nothing. -/
 @[simp] theorem BaseAddrExpr.interpStoreExclusive_of_openAccess (mem : BaseAddrExpr) (s : MachineData)
     (status : RegOrZr .W32) (bytes : Nat) (pair : Bool) {n : Nat} (v : BitVec n) (next : MachineData → Effects)
     (hsp : mem.base = .SP → s.regs.SP.toBitVec % 16#64 = 0#64) (hexcl : s.excl = .openAccess)
-    (halign : mem.eval s % BitVec.ofNat 64 bytes = 0#64) :
+    (halign : mem.eval s % BitVec.ofNat 64 bytes = 0#64) (hmem : s.mapped (mem.eval s) bytes) :
     mem.interpStoreExclusive s status bytes pair v next =
       .undefined fun a : Access =>
         let fail := { s with excl := .openAccess }.setRegOrZr status 1#32 next
@@ -722,6 +725,7 @@ permission, it writes status 1 and stores nothing. -/
         | .check => require_access require_write_access (mem.eval s) (UInt64.ofNat bytes) (fun _unit => fail)
         | .skip => fail := by
   rw [interpStoreExclusive, checkSPAlignment_ok mem s _ hsp, MachineData.storeExclusiveAt]
+  have hmem' : ({ s with excl := .openAccess } : MachineData).mapped (mem.eval s) bytes := hmem
   cases s
   subst hexcl
   simp_all
