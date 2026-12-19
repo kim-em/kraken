@@ -189,6 +189,66 @@ Instruction exception. -/
   | .done st => st.data == { tpidrEL0 := 7 }
   | _ => false
 
+/-! An atomic memory operation (`ld<op>`, `swp`) loads the old value into `Rt`, zero-extended, and stores
+its operation on the old value and the low bits of `Rs`. `xzr` as `Rt` discards the old value. -/
+
+private def rest : List UInt8 := [0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x00]
+
+#guard [(AtomicOp.ADD, [0x19, 0x29, 0x39, 0x49, 0x59, 0x69, 0x79, 0x89]),
+    (.CLR, [0x11, 0x20, 0x31, 0x40, 0x51, 0x64, 0x75, 0x88]),
+    (.EOR, [0x19, 0x25, 0x35, 0x41, 0x51, 0x65, 0x75, 0x89]),
+    (.SET, [0x19, 0x27, 0x37, 0x45, 0x55, 0x67, 0x77, 0x89]),
+    (.SWP, [0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01])].all fun (op, bytes) =>
+  let e := runOp (.ATOMIC op .plain .X2 .X0 ⟨.X1⟩) ordered
+  loaded e == some 0x8877665544332211 && stored e == some (bytes ++ rest)
+
+#guard
+  let e := runOp (.ATOMIC .SET .acquire .W2 .W0 ⟨.SP⟩) ordered
+  loaded e == some 0x44332211 && stored e == some ([0x19, 0x27, 0x37, 0x45, 0x55, 0x66, 0x77, 0x88] ++ rest)
+#guard
+  let e := runOp (.ATOMICB .ADD .release .W2 .W0 ⟨.X1⟩) ordered
+  loaded e == some 0x11 && stored e == some ([0x19, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88] ++ rest)
+#guard
+  let e := runOp (.ATOMICH .EOR .acquireRelease .W2 .W0 ⟨.X1⟩) ordered
+  loaded e == some 0x2211 && stored e == some ([0x19, 0x25, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88] ++ rest)
+#guard match (runOp (.ATOMIC .SWP .plain .X2 .XZR ⟨.X1⟩) ordered).run 0 with
+  | .ok st => st.data.regs == ordered.regs
+  | .error _ => false
+
+/-! Every atomic access requires read and write permission for all its bytes before it reads. Then its
+load requires read permission, and its store requires write permission immediately before it. -/
+
+/-- The permission requirements of `e`, in order (`'r'` read, `'w'` write). -/
+private partial def accessTrace : Effects → Option (List (Char × Nat × Nat))
+  | .done _ => some []
+  | .require_read_access p ok => (('r', p.lower.val, p.upper.val) :: ·) <$> accessTrace (ok ())
+  | .require_write_access p ok => (('w', p.lower.val, p.upper.val) :: ·) <$> accessTrace (ok ())
+  | _ => none
+
+#guard accessTrace (runOp (.ATOMIC .ADD .plain .X2 .X0 ⟨.X1⟩) ordered) ==
+  some [('r', 0x1000, 0x1008), ('w', 0x1000, 0x1008), ('r', 0x1000, 0x1008), ('w', 0x1000, 0x1008)]
+#guard accessTrace (runOp (.ATOMICB .SWP .plain .W2 .W0 ⟨.X1⟩) ordered) ==
+  some [('r', 0x1000, 0x1001), ('w', 0x1000, 0x1001), ('r', 0x1000, 0x1001), ('w', 0x1000, 0x1001)]
+
+/-! An atomic access at an address that is not a multiple of its size raises an Alignment fault, before
+any access. With `sp` as the base, `sp`'s own alignment is checked
+first. -/
+
+#guard [(runOp (.ATOMIC .ADD .plain .X2 .X0 ⟨.X1⟩) { ordered with regs.X1 := 0x1004 }, 0x1004#64, 8),
+    (runOp (.ATOMIC .CLR .plain .W2 .W0 ⟨.X1⟩) { ordered with regs.X1 := 0x1002 }, 0x1002#64, 4),
+    (runOp (.ATOMICH .SWP .plain .W2 .W0 ⟨.X1⟩) { ordered with regs.X1 := 0x1001 }, 0x1001#64, 2)].all fun
+  | (.alignment_fault addr bytes, addr', bytes') => addr == addr' && bytes == bytes'
+  | _ => false
+
+#guard [runOp (.ATOMICB .SET .plain .W2 .W0 ⟨.X1⟩) { ordered with regs.X1 := 0x1003 },
+    runOp (.ATOMICH .EOR .plain .W2 .W0 ⟨.X1⟩) { ordered with regs.X1 := 0x1006 }].all fun e =>
+  (e.run 0).toOption.isSome
+
+#guard [runOp (.ATOMIC .ADD .plain .X2 .X0 ⟨.SP⟩) { ordered with regs.SP := 0x1008 },
+    runOp (.ATOMICB .ADD .plain .W2 .W0 ⟨.SP⟩) { ordered with regs.SP := 0x1001 }].all fun
+  | .unaligned_sp sp => sp == 0x1008#64 || sp == 0x1001#64
+  | _ => false
+
 /-! With FEAT_PAuth, `paciasp` then `autiasp` (or the key B pair) with the same `sp` give back a
 `x30` whose PAC field and bit 55 are clear. -/
 

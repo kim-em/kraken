@@ -250,6 +250,53 @@ info: ⸨prog|
 #guard_msgs (whitespace := lax) in
 #check ⸨prog| ldpsw x0, x1, [sp, #8] ⸩
 
+-- Test: atomic memory operations (FEAT_LSE)
+theorem test_atomic :
+  ⸨prog|
+    ldadd x0, x1, [x2]
+    ldclra w3, w4, [sp, #0]
+    ldeorlb w5, wzr, [x6]
+    ldsetalh wzr, w7, [x8]
+    swpal xzr, x9, [sp]
+  ⸩ = [.instr ⟨.W64, .ATOMIC .ADD .plain .X0 .X1 ⟨.X2⟩⟩,
+       .instr ⟨.W32, .ATOMIC .CLR .acquire .W3 .W4 ⟨.SP⟩⟩,
+       .instr ⟨.W32, .ATOMICB .EOR .release .W5 .WZR ⟨.X6⟩⟩,
+       .instr ⟨.W32, .ATOMICH .SET .acquireRelease .WZR .W7 ⟨.X8⟩⟩,
+       .instr ⟨.W64, .ATOMIC .SWP .acquireRelease .XZR .X9 ⟨.SP⟩⟩] := rfl
+
+/-- info: fun a =>
+  ⸨prog|
+    ldsetlb w0, w1, [x2]
+    ldeora x4, x5, ❰a❱⸩ : BaseAddrExpr → List Directive -/
+#guard_msgs (whitespace := lax) in
+#check fun a => ([.instr ⟨.W32, .ATOMICB .SET .release .W0 .W1 ⟨.X2⟩⟩,
+  .instr ⟨.W64, .ATOMIC .EOR .acquire .X4 .X5 a⟩] : List Directive)
+
+/-- error: requires 32-bit registers (got 64-bit) -/
+#guard_msgs in
+#check ⸨prog| swpb x0, x1, [x2] ⸩
+
+/-- error: expected w64 register, got w32 -/
+#guard_msgs in
+#check ⸨prog| ldclr x0, w1, [x2] ⸩
+
+/-- error: expected #0 offset -/
+#guard_msgs in
+#check ⸨prog| ldadd x0, x1, [x2, #8] ⸩
+
+-- Every atomic memory operation mnemonic, at every ordering and size, parses to its operation.
+run_meta do
+  let orders := [("", AtomicOrder.plain), ("a", .acquire), ("l", .release), ("al", .acquireRelease)]
+  let ops := [("ldadd", AtomicOp.ADD), ("ldclr", .CLR), ("ldeor", .EOR), ("ldset", .SET), ("swp", .SWP)]
+  let cases : List (String × Instr) := orders.flatMap fun (sfx, o) =>
+    (ops.flatMap fun (mn, op) => [
+      (s!"{mn}{sfx} x0, x1, [x2]", ⟨.W64, .ATOMIC op o .X0 .X1 ⟨.X2⟩⟩),
+      (s!"{mn}{sfx} w0, w1, [x2]", ⟨.W32, .ATOMIC op o .W0 .W1 ⟨.X2⟩⟩),
+      (s!"{mn}{sfx}b w0, w1, [x2]", ⟨.W32, .ATOMICB op o .W0 .W1 ⟨.X2⟩⟩),
+      (s!"{mn}{sfx}h w0, w1, [x2]", ⟨.W32, .ATOMICH op o .W0 .W1 ⟨.X2⟩⟩)])
+  for (s, i) in cases do
+    unless (← Meta.parse s) == [.instr i] do throwError s!"`{s}` does not parse to {repr i}"
+
 -- Test: load-acquire RCpc at every width
 theorem test_ldapr :
   ⸨prog|

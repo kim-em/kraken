@@ -49,8 +49,14 @@ python3 Kraken/AArch64/Test/asm_tests.py Kraken/AArch64/Test/asm/test_add.S
 ./.lake/build/bin/krakenrunner_aarch64 Kraken/AArch64/Test/asm/test_add.S
 ```
 
-The tests and the fuzzer assemble with `-march=armv8-a+rcpc`, for `ldapr` (FEAT_LRCPC), which
-`qemu-aarch64`'s default CPU implements.
+The tests and the fuzzer assemble with `-march=armv8-a+rcpc+lse`, for `ldapr` (FEAT_LRCPC) and the atomic
+memory operations (FEAT_LSE), which `qemu-aarch64`'s default CPU implements. They also pass with
+`QEMU_CPU=cortex-a55`, which implements both but not FEAT_LSE2, as Kraken models. The alignment tests of the
+atomic memory operations run on `cortex-a55`.
+
+The fuzzer's initial state (zero registers, `0xff` memory) would leave some atomic operations
+byte-identical, so `test_*_readback.S` seed their operands: each atomic operation changes every byte it
+stores.
 
 Kraken's initial state has no pointer authentication (`MachineData.pauth = none`), like
 `qemu-aarch64`'s default CPU, on which `paciasp`/`autiasp` are `nop`s. `test_pac_hints.S` only

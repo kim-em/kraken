@@ -410,6 +410,25 @@ instance : ToString BarrierOp where
     | .ISHLD => "ishld" | .ISHST => "ishst" | .ISH => "ish"
     | .LD => "ld" | .ST => "st" | .SY => "sy"
 
+/-- Operation of an atomic memory operation (FEAT_LSE) on the value `old` it reads, with the register
+operand `v`: `ldadd` stores `old + v`, `ldclr` `old &&& ~~~v`, `ldeor` `old ^^^ v`, `ldset` `old ||| v`,
+and `swp` stores `v`. Each returns `old`. -/
+inductive AtomicOp | ADD | CLR | EOR | SET | SWP
+  deriving Repr, BEq, DecidableEq, Hashable, Lean.ToExpr
+
+/-- The mnemonic of an atomic memory operation, without its ordering and size suffixes. -/
+instance : ToString AtomicOp where
+  toString | .ADD => "ldadd" | .CLR => "ldclr" | .EOR => "ldeor" | .SET => "ldset" | .SWP => "swp"
+
+/-- Memory ordering of an atomic memory operation: none, acquire (suffix `a`),
+release (`l`), or both (`al`). -/
+inductive AtomicOrder | plain | acquire | release | acquireRelease
+  deriving Repr, BEq, DecidableEq, Hashable, Lean.ToExpr
+
+/-- The mnemonic suffix of an ordering. -/
+instance : ToString AtomicOrder where
+  toString | .plain => "" | .acquire => "a" | .release => "l" | .acquireRelease => "al"
+
 inductive Operation : RegWidth → Type
   -- Loads and Stores.
   | LDR {w} (dst : RegOrZr w) (src : AddrOrLit) : Operation w
@@ -433,6 +452,12 @@ inductive Operation : RegWidth → Type
   | LDRSW (dst : RegOrZr .W64) (src : AddrOrLit) : Operation .W64
   | LDURSW (dst : RegOrZr .W64) (src : UnscaledAddrExpr) : Operation .W64
   | LDPSW (dst1 : RegOrZr .W64) (dst2 : RegOrZr .W64) (src : AddrExpr) : Operation .W64
+  --
+  -- Atomic memory operations (FEAT_LSE) `ld<op>` and `swp` at `[Xn|SP]` (`src` is `Rs`, `dst` is `Rt`),
+  -- whose ordering has no effect in Kraken's sequential model.
+  | ATOMIC {w} (op : AtomicOp) (order : AtomicOrder) (src : RegOrZr w) (dst : RegOrZr w) (addr : BaseAddrExpr) : Operation w
+  | ATOMICB (op : AtomicOp) (order : AtomicOrder) (src : RegOrZr .W32) (dst : RegOrZr .W32) (addr : BaseAddrExpr) : Operation .W32
+  | ATOMICH (op : AtomicOp) (order : AtomicOrder) (src : RegOrZr .W32) (dst : RegOrZr .W32) (addr : BaseAddrExpr) : Operation .W32
   --
   -- Load-acquire, load-acquire RCpc (FEAT_LRCPC) and store-release (ordinary accesses in Kraken's
   -- sequential model).

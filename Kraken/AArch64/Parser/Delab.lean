@@ -146,6 +146,20 @@ private def evalPrefetchOp? (e : Expr) : Option PrefetchOp :=
   | PrefetchOp.pstl3keep => some .pstl3keep | PrefetchOp.pstl3strm => some .pstl3strm
   | _                    => none
 
+private def evalAtomicOp? (e : Expr) : Option AtomicOp :=
+  match_expr e with
+  | AtomicOp.ADD => some .ADD | AtomicOp.CLR => some .CLR | AtomicOp.EOR => some .EOR
+  | AtomicOp.SET => some .SET | AtomicOp.SWP => some .SWP
+  | _            => none
+
+private def evalAtomicOrder? (e : Expr) : Option AtomicOrder :=
+  match_expr e with
+  | AtomicOrder.plain          => some .plain
+  | AtomicOrder.acquire        => some .acquire
+  | AtomicOrder.release        => some .release
+  | AtomicOrder.acquireRelease => some .acquireRelease
+  | _                          => none
+
 -- ============================================================================
 -- Identifiers, Labels, Immediates, Constants & Condition Codes
 -- ============================================================================
@@ -793,6 +807,31 @@ private def delabLoadStoreOp (w? : Option RegWidth) : DelabM (TSyntax `aarch64_i
   | Operation.STLRH _ _    => delabOrdered "stlr" "h" 0 1
   | _ => failure
 
+/-- Delaborate the atomic memory operation `stem`, with the ordering at argument `orderIdx`, the size
+    suffix `size`, and the registers `Rs` and `Rt` at argument `rsIdx` and after it. -/
+private def delabAtomic (stem : String) (orderIdx : Nat) (size : String) (rsIdx : Nat) :
+    DelabM (TSyntax `aarch64_instr) := do
+  let some order := evalAtomicOrder? ((← getExpr).getArg! orderIdx) | failure
+  let op := mkSuffixed `aarch64_atomic_op stem (toString order ++ size)
+  let rs ← withNaryArg rsIdx delabRegOrZr
+  let rt ← withNaryArg (rsIdx + 1) delabRegOrZr
+  let m ← withNaryArg (rsIdx + 2) delabBaseAddr
+  `(aarch64_instr| $op:aarch64_atomic_op $rs:aarch64_reg, $rt:aarch64_reg, $m:aarch64_mem)
+
+/-- Delaborate an atomic memory operation (`ld<op>` or `swp`) into an `aarch64_instr`. -/
+private def delabAtomicOp : DelabM (TSyntax `aarch64_instr) := do
+  match_expr ← getExpr with
+  | Operation.ATOMIC _ op _ _ _ _ =>
+    let some op := evalAtomicOp? op | failure
+    delabAtomic (toString op) 2 "" 3
+  | Operation.ATOMICB op _ _ _ _ =>
+    let some op := evalAtomicOp? op | failure
+    delabAtomic (toString op) 1 "b" 2
+  | Operation.ATOMICH op _ _ _ _ =>
+    let some op := evalAtomicOp? op | failure
+    delabAtomic (toString op) 1 "h" 2
+  | _ => failure
+
 /-- Delaborate an arithmetic, multiply, division or variable-shift `Operation` constructor. -/
 private def delabArithMulOp : DelabM (TSyntax `aarch64_instr) := do
   match_expr ← getExpr with
@@ -986,7 +1025,7 @@ private def delabCondBranchOp (w? : Option RegWidth) : DelabM (TSyntax `aarch64_
 
 /-- Delaborate an `Operation w` inside `Instr.mk w op` into an `aarch64_instr`. -/
 private def delabOperation (w? : Option RegWidth) : DelabM (TSyntax `aarch64_instr) :=
-  delabLoadStoreOp w? <|> delabArithMulOp <|> delabLogicBitOp w? <|> delabCondBranchOp w?
+  delabLoadStoreOp w? <|> delabAtomicOp <|> delabArithMulOp <|> delabLogicBitOp w? <|> delabCondBranchOp w?
 
 /-- Delaborate an `Instr` into an `aarch64_instr`. Fails for open or non-canonical instructions so the
     enclosing `delabDirective` falls back to `❰t❱`. -/

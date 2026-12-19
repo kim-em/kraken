@@ -27,6 +27,7 @@ def corpus : List String := [
   "str x0, [sp, #16]", "str w1, [x2, #-8]!", "str x3, [x4], #16",
   "ldur x0, [x1, #-8]", "stur w2, [x3, #13]",
   "ldp x0, x1, [sp, #16]", "ldp w2, w3, [x4, #-16]!", "stp x5, x6, [sp], #32",
+  "ldadd x0, x1, [x2]", "ldclra w3, w4, [sp]", "ldeoralb w5, wzr, [x6]", "swplh w7, w8, [x9]",
   "ldar x0, [sp]", "ldar w1, [x2]", "ldarb w3, [x4]", "ldarh w5, [sp]",
   "ldapr x0, [x1]", "ldapr w2, [sp]", "ldaprb w3, [x4]", "ldaprh w5, [sp]",
   "stlr xzr, [x6]", "stlr w7, [sp]", "stlrb w8, [x9]", "stlrh w10, [x11]",
@@ -97,3 +98,11 @@ run_meta do
     if f.path.extension == some "S" then
       unless ← roundtrips (stripDirectives (← IO.FS.readFile f.path)) do
         throwError s!"{f.path} does not round-trip"
+
+-- Every atomic memory operation mnemonic, at every ordering and size, prints as written.
+run_meta do
+  for o in ["", "a", "l", "al"] do
+    let lines := ["ldadd", "ldclr", "ldeor", "ldset", "swp"].flatMap fun mn =>
+      [s!"{mn}{o} x0, x1, [x2]", s!"{mn}{o} w0, w1, [sp]", s!"{mn}{o}b w0, wzr, [x2]", s!"{mn}{o}h wzr, w1, [x2]"]
+    for s in lines do
+      unless print (← Meta.parse s) == s do throwError s!"`{s}` prints as `{print (← Meta.parse s)}`"

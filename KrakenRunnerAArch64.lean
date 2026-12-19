@@ -126,6 +126,8 @@ instance : Gen MemExtRegExpr := ⟨gen_ctors% MemExtRegExpr⟩
 instance : Gen CondCode := ⟨gen_ctors% CondCode⟩
 instance : Gen PrefetchOp := ⟨gen_ctors% PrefetchOp⟩
 instance : Gen BarrierOp := ⟨gen_ctors% BarrierOp⟩
+instance : Gen AtomicOp := ⟨gen_ctors% AtomicOp⟩
+instance : Gen AtomicOrder := ⟨gen_ctors% AtomicOrder⟩
 instance : Gen SysReg := ⟨gen_ctors% SysReg⟩
 instance : Gen PACKey := ⟨gen_ctors% PACKey⟩
 instance : Gen BTITargets := ⟨gen_ctors% BTITargets⟩
@@ -156,7 +158,7 @@ instance : Gen Instr := ⟨gen_ctors% Operation⟩
 def runAssembler (path : System.FilePath) : IO IO.Process.Output := do
   let searchPath := ((← IO.getEnv "PATH").getD "").splitOn ":"
   -- As `asm_tests.py`'s `MARCH`.
-  let march := "-march=armv8-a+rcpc"
+  let march := "-march=armv8-a+rcpc+lse"
   for (cmd, args) in #[
     ("aarch64-linux-gnu-as", #[march]),
     ("aarch64-none-elf-as", #[march]),

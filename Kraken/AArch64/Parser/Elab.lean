@@ -1173,6 +1173,25 @@ def elabSysReg (stx : TSyntax `aarch64_sysreg) : TermElabM Expr := withRef stx d
 -- Mnemonic Category Elaborators
 -- ============================================================================
 
+/-- The ordering and the size suffix (`""`, `"b"` or `"h"`) that make up the suffix `sfx` of an atomic
+    memory operation. -/
+def splitAtomicSuffix? (sfx : String) : Option (AtomicOrder × String) :=
+  [AtomicOrder.plain, .acquire, .release, .acquireRelease].flatMap (fun o => ["", "b", "h"].map (o, ·))
+    |>.find? fun (o, size) => toString o ++ size == sfx
+
+/-- The `Operation` constructor of an `aarch64_atomic_op`, applied to the operand width when it takes one,
+    and to its operation and ordering. -/
+def elabAtomicOp (stx : TSyntax `aarch64_atomic_op) : AArch64ElabM Expr := withRef stx do
+  let (stem, sfx) ← splitSuffixed stx
+  let some (order, size) := splitAtomicSuffix? sfx | throwError "invalid atomic memory operation mnemonic"
+  let order := toExpr order
+  let some op := [AtomicOp.ADD, .CLR, .EOR, .SET, .SWP].find? (toString · == stem)
+    | throwError "invalid atomic memory operation mnemonic"
+  match size with
+  | "" => return mkApp2 (← mkAppWidth (mkConst ``Operation.ATOMIC)) (toExpr op) order
+  | "b" => requireWidth .W32; return mkApp2 (mkConst ``Operation.ATOMICB) (toExpr op) order
+  | _ => requireWidth .W32; return mkApp2 (mkConst ``Operation.ATOMICH) (toExpr op) order
+
 /-- The `Operation` constructor of an `aarch64_pair_op`, applied to the operand width when it takes one,
     together with the width of each memory access (if determined) and whether it is a load. -/
 def elabPairOp (stx : TSyntax `aarch64_pair_op) : AArch64ElabM (Expr × Option RegWidth × Bool) := withRef stx do
@@ -1709,6 +1728,11 @@ def elabInstr (stx : TSyntax `aarch64_instr) : AArch64ElabM Expr := withRef stx 
     let imm ← elabImmNat i checkCcmpImmediate
     let nzcv ← elabImmNat flags checkNzcvFlags
     mkInstr (← mkAppWidth mk #[rn, imm, nzcv, ← elabCond cond])
+  | `(aarch64_instr| $op:aarch64_atomic_op $rs:aarch64_reg, $rt:aarch64_reg, $m:aarch64_mem) =>
+    let rs ← elabRegOrZr rs
+    let rt ← elabRegOrZr rt
+    let mk ← elabAtomicOp op
+    mkInstr (mkApp3 mk rs rt (← elabBaseMem m))
   | `(aarch64_instr| mov $rd:aarch64_reg, $rn:aarch64_reg) =>
     elabMovReg rd rn
   | `(aarch64_instr| mov $rd:aarch64_reg, $i:aarch64_imm) =>

@@ -442,6 +442,36 @@ without FEAT_LSE2. -/
     checkAlignment addr w.bytes (fun _unit =>
       s.store addr (w := w) val next))
 
+/-- The value an atomic memory operation `op` stores, from the value `old` it reads and its register
+operand `v`. -/
+@[kstep] def AtomicOp.apply {n} (op : AtomicOp) (old v : BitVec n) : BitVec n :=
+  match op with
+  | .ADD => old + v
+  | .CLR => old &&& ~~~v
+  | .EOR => old ^^^ v
+  | .SET => old ||| v
+  | .SWP => v
+
+/-- An atomic access of `bytes` bytes at `[Xn|SP]` (Arm ARM `MemAtomic`), which `body` performs at the
+address. After `sp`'s and the access's alignment checks, it requires read and write permission for all
+its bytes, whether or not it then writes. The loads and stores of `body` then require their own
+permission, as Kraken's loads and stores do. -/
+@[kstep] def BaseAddrExpr.interpAtomic (mem : BaseAddrExpr) (s : MachineData) (bytes : Nat)
+    (body : BitVec 64 → Effects) : Effects :=
+  mem.checkSPAlignment s (fun _unit =>
+    let addr := mem.eval s
+    checkAlignment addr bytes (fun _unit =>
+      require_access require_read_access addr (UInt64.ofNat bytes) (fun _unit =>
+        require_access require_write_access addr (UInt64.ofNat bytes) (fun _unit =>
+          body addr))))
+
+/-- `ld<op>` and `swp` on `w` at `[Xn|SP]`: reads `old`, stores `op.apply old v`, and returns `old`. -/
+@[kstep] def BaseAddrExpr.interpAtomicOp {w : MemWidth} (mem : BaseAddrExpr) (s : MachineData) (op : AtomicOp)
+    (v : w.type) (ret : w.type → MachineData → Effects) : Effects :=
+  mem.interpAtomic s w.bytes (fun addr =>
+    s.load addr w (fun old s' =>
+      s'.store addr (w := w) (op.apply old v) (ret old)))
+
 @[kstep] def Literal.interpLoad [Labels] {w : MemWidth} (expr : Literal) (s : MachineData) (p : Std.Rco Int64) (ret : w.type → MachineData → Effects) : Effects :=
   match expr with
   | .addr addr_expr => -- Load from address.
@@ -629,6 +659,14 @@ set_option maxHeartbeats 1000000
         s''.load (addr + MemWidth.W32.bytesv) .W32 (fun val2 s''' =>
           s'''.setRegOrZr dst1 (val1.signExtend RegWidth.W64.bits) (fun s'''' =>
             s''''.setRegOrZr dst2 (val2.signExtend RegWidth.W64.bits) next))))
+  | .ATOMIC op _ src dst mem =>
+    mem.interpAtomicOp (w := w) s op (s.regs.getRegOrZr src) (fun old s' => s'.setRegOrZr dst old next)
+  | .ATOMICB op _ src dst mem =>
+    mem.interpAtomicOp (w := .W8) s op ((s.regs.getRegOrZr src).take MemWidth.W8.bits) (fun old s' =>
+      s'.setRegOrZr dst (old.zeroExtend RegWidth.W32.bits) next)
+  | .ATOMICH op _ src dst mem =>
+    mem.interpAtomicOp (w := .W16) s op ((s.regs.getRegOrZr src).take MemWidth.W16.bits) (fun old s' =>
+      s'.setRegOrZr dst (old.zeroExtend RegWidth.W32.bits) next)
   | .LDAR dst src | .LDAPR dst src =>
     src.interpLoad (w := w) s (fun val s' => s'.setRegOrZr dst val next)
   | .LDARB dst src | .LDAPRB dst src =>
