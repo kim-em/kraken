@@ -1197,6 +1197,18 @@ def elabAtomicOp (stx : TSyntax `aarch64_atomic_op) : AArch64ElabM Expr := withR
   | "b" => requireWidth .W32; return mkApp2 (mkConst ``Operation.ATOMICB) (toExpr op) order
   | _ => requireWidth .W32; return mkApp2 (mkConst ``Operation.ATOMICH) (toExpr op) order
 
+/-- Reject a register pair of `casp` that is not an even register and its successor (`x30, xzr` being
+    one), as GNU `as` does. Antiquotations are left unchecked. -/
+def checkRegPair (r1 r2 : TSyntax `aarch64_reg) : TermElabM Unit := do
+  let num? (r : TSyntax `aarch64_reg) : TermElabM (Option Nat) := do
+    if let `(aarch64_reg| ❰ $_ ❱) := r then return none
+    return some <| match (← evalAnyReg r).2 with
+      | .gpr x => x.ctorIdx
+      | _ => 31
+  let (some n1, some n2) := (← num? r1, ← num? r2) | return
+  unless n1 % 2 == 0 do throwErrorAt r1 "register pair must start from an even register"
+  unless n2 == n1 + 1 do throwErrorAt r2 "register pair must be contiguous"
+
 /-- The ordering of an `aarch64_casp_op`. -/
 def elabCaspOrder (stx : TSyntax `aarch64_casp_op) : AArch64ElabM Expr := withRef stx do
   let some (order, "") := splitAtomicSuffix? (← splitSuffixed stx).2
@@ -1746,6 +1758,8 @@ def elabInstr (stx : TSyntax `aarch64_instr) : AArch64ElabM Expr := withRef stx 
     mkInstr (mkApp3 mk rs rt (← elabBaseMem m))
   | `(aarch64_instr| $op:aarch64_casp_op $rs1:aarch64_reg, $rs2:aarch64_reg, $rt1:aarch64_reg, $rt2:aarch64_reg, $m:aarch64_mem) =>
     let regs ← #[rs1, rs2, rt1, rt2].mapM elabRegOrZr
+    checkRegPair rs1 rs2
+    checkRegPair rt1 rt2
     let order ← elabCaspOrder op
     mkInstr (mkAppN (← mkAppWidth (mkConst ``Operation.CASP)) (#[order] ++ regs ++ #[← elabBaseMem m]))
   | `(aarch64_instr| mov $rd:aarch64_reg, $rn:aarch64_reg) =>

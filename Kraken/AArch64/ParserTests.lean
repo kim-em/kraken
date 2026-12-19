@@ -261,7 +261,7 @@ theorem test_atomic :
     casa x10, x11, [x12]
     caslb w13, w14, [sp]
     cash w15, w16, [x17, 0]
-    casp x0, x1, x2, x3, [x4]
+    casp x0, x1, x30, xzr, [x4]
     caspal w30, wzr, w6, w7, [sp]
   ⸩ = [.instr ⟨.W64, .ATOMIC .ADD .plain .X0 .X1 ⟨.X2⟩⟩,
        .instr ⟨.W32, .ATOMIC .CLR .acquire .W3 .W4 ⟨.SP⟩⟩,
@@ -271,7 +271,7 @@ theorem test_atomic :
        .instr ⟨.W64, .CAS .acquire .X10 .X11 ⟨.X12⟩⟩,
        .instr ⟨.W32, .CASB .release .W13 .W14 ⟨.SP⟩⟩,
        .instr ⟨.W32, .CASH .plain .W15 .W16 ⟨.X17⟩⟩,
-       .instr ⟨.W64, .CASP .plain .X0 .X1 .X2 .X3 ⟨.X4⟩⟩,
+       .instr ⟨.W64, .CASP .plain .X0 .X1 .X30 .XZR ⟨.X4⟩⟩,
        .instr ⟨.W32, .CASP .acquireRelease .W30 .WZR .W6 .W7 ⟨.SP⟩⟩] := rfl
 
 /-- info: fun a =>
@@ -301,6 +301,22 @@ theorem test_atomic :
 /-- error: expected #0 offset -/
 #guard_msgs in
 #check ⸨prog| cas x0, x1, [x2, #0x0] ⸩
+
+/-- error: register pair must start from an even register -/
+#guard_msgs in
+#check ⸨prog| casp x1, x2, x4, x5, [x6] ⸩
+
+/-- error: register pair must be contiguous -/
+#guard_msgs in
+#check ⸨prog| casp x0, x3, x4, x5, [x6] ⸩
+
+/-- error: register pair must start from an even register -/
+#guard_msgs in
+#check ⸨prog| casp w0, w1, w29, w30, [x6] ⸩
+
+/-- error: register pair must be contiguous -/
+#guard_msgs in
+#check ⸨prog| casp x0, x1, x28, x30, [x6] ⸩
 
 -- Every atomic memory operation mnemonic, at every ordering and size, parses to its operation.
 run_meta do
