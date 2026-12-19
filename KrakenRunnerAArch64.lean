@@ -105,14 +105,36 @@ def checkLayout (prog : Program) : IO Unit := do
   if let some (.instr i) := prog.find? fun | .instr i => i.readsPC | _ => false then
     throw (.userError s!"{readsPCError} (Kraken's layout is not the hardware's): {Print.instr i}")
 
+/-- The labels that the expression `e` refers to: those of `ConstExpr.label` and `LitAddrExpr`. -/
+partial def labelRefs : Expr → List String
+  | .app (.const c _) (.lit (.strVal l)) => if c == ``ConstExpr.label || c == ``LitAddrExpr.mk then [l] else []
+  | .app f a => labelRefs f ++ labelRefs a
+  | _ => []
+
+/-- The start of the error of a program that refers to a label it does not define (`checkLabels`). -/
+def undefinedLabelError : String := "A reference to a label that the program does not define is not predicted"
+
+/-- Fails, with `undefinedLabelError`, if an instruction of `prog` refers to a label that `prog` does not
+define: such as `_end`, which the runner adds after the program and which the hardware binary's linker
+defines elsewhere. -/
+def checkLabels (prog : Program) : IO Unit := do
+  let defined := prog.filterMap fun | .label l => some l | _ => none
+  for d in prog do
+    if let .instr i := d then
+      if let some l := (labelRefs (toExpr i.operation)).find? (!defined.contains ·) then
+        throw (.userError s!"{undefinedLabelError}: {l}")
+
 /-- The program of `asmCode` between the labels `_start` and `_end`, with no instruction that reads the PC
-(`checkLayout`), its initial state with registers `initRegs`, and its stopping condition, reaching
+(`checkLayout`) and no reference to a label it does not define (`checkLabels`), its initial state with registers `initRegs`, and its stopping condition, reaching
 `_end`. -/
 def parseProgram (asmCode : String) (initRegs : Reg64s) :
     IO (Executable × MachineState × (MachineState → Bool)) := do
   let stripped := Kraken.Parser.stripDirectives (_start ++ ":\n" ++ asmCode ++ "\n" ++ _end ++ ":\n")
   let prog ← Kraken.AArch64.Parser.parse stripped
-  checkLayout prog
+  -- The program without the labels `_start` and `_end` around it.
+  let own := (prog.drop 1).dropLast
+  checkLayout own
+  checkLabels own
   let exe := Program.fakeLayout prog
   let some start := exe.labels.label? _start
     | throw (.userError s!"Missing start label {_start}")
@@ -503,7 +525,7 @@ def fuzzConfig : FuzzConfig MachineData StatusFlags StateSummary where
   setStatus s status := { s with status }
   parseSteps asmCode := do
     let .ok prog ← (Kraken.AArch64.Parser.parse asmCode).toBaseIO | failure
-    let .ok () ← (checkLayout prog).toBaseIO | failure
+    let .ok () ← (checkLayout prog *> checkLabels prog).toBaseIO | failure
     let exe := Program.fakeLayout prog
     let := exe.labels
     return exe.withAddresses.map fun d : Kraken.Addressable Directive =>

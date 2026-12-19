@@ -49,7 +49,7 @@ of the whole test ("The outcome depends on an UNKNOWN value"); so are more than 
 1000 instructions, and, as in the fuzzer, any access outside the stack mapping. Kraken predicts no test
 with an instruction that reads the PC ("An instruction that reads the PC is not predicted": `adr`, `adrp`,
 `bl`, `blr`, and an operand holding a label, other than a branch target), as its layout is not the
-binary's, and models no top-byte-ignore, so an exclusive through a tagged pointer is an error ("Exclusive
+binary's, nor one that refers to a label it does not define, such as the runner's `_end`, and models no top-byte-ignore, so an exclusive through a tagged pointer is an error ("Exclusive
 access through a tagged pointer (top-byte-ignore) is not modelled"). A test must therefore
 not use a mismatched store-exclusive's status or data, though it may overwrite them. The registers an
 instruction reads are the registers among its operands, except those it only writes, and its implicit ones
