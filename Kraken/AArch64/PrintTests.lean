@@ -99,3 +99,15 @@ run_meta do
     if f.path.extension == some "S" then
       unless ← roundtrips (stripDirectives (← IO.FS.readFile f.path)) do
         throwError s!"{f.path} does not round-trip"
+
+-- A symbol name that is not an identifier is quoted, as GNU as reads it: unquoted, `tv+4` would be
+-- `tv` plus 4. The parser reads only identifiers, so these programs are outside its image.
+#guard print [.label "a-b", .instr ⟨.W64, .B (.label "a-b")⟩] == "\"a-b\":\nb \"a-b\""
+#guard print [.instr ⟨.W64, .ADRP .X0 (.pg_hi21 (.sym .got "a b"))⟩] == "adrp x0, :got:\"a b\""
+#guard print [.instr ⟨.W64, .ADD_e .X0 .X0 (.imm { imm := .lo12 (.label "a-b"), shift := .S0 })⟩] ==
+  "add x0, x0, :lo12:\"a-b\""
+#guard print [.instr ⟨.W64, .ADD_e .X0 .X0
+    (.imm { imm := .lo12 (.add (.sym .tprel "tv+4") (.int64 8)), shift := .S0 })⟩] ==
+  "add x0, x0, :tprel_lo12_nc:\"tv+4\"+8"
+#guard print [.instr ⟨.W64, .BLR_tlsdesc "t-v" .X1⟩] == ".tlsdesccall \"t-v\"\nblr x1"
+#guard print [.instr ⟨.W64, .B (.label "a\"b\\c")⟩] == "b \"a\\\"b\\\\c\""
