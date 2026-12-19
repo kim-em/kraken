@@ -119,12 +119,13 @@ def run_fuzzer(asm_tests, as_cmd, ld_cmd, emu_cmd=(), description=None, choices=
             if diffs:
                 failures += 1
                 print(f"\n[FAIL] seed={seed} seq={i}:\n{seq}\n" + "\n".join(diffs))
+        # The first pair after the pool's sequences is generated to match exactly, so it must reach a
+        # labelled choice: the batch exercises the pairs' matching attempts.
+        if args.choices and not (preds[args.batch_size]["ok"] and preds[args.batch_size]["labelled"]):
+            failures += 1
+            print(f"\n[FAIL] seed={seed} seq={args.batch_size}: no labelled choice:\n{seqs[args.batch_size]}")
         total += len(seqs)
-        # The pairs' matching attempts must be exercised.
-        batch_labelled = sum(k["ok"] and k["labelled"] for k in preds)
-        if args.choices and not batch_labelled:
-            raise RuntimeError(f"seed {seed}: no sequence reached a labelled choice")
-        labelled += batch_labelled
+        labelled += sum(k["ok"] and k["labelled"] for k in preds)
         print(f"batch {b + 1}/{args.batches}: {total} seqs, {total / (time.perf_counter() - start):.0f} seq/s, {failures} failures")
     never = sorted(m for m, n in per_mnemonic.items() if n == 0)
     least = [(m, n) for m, n in per_mnemonic.most_common()[::-1] if n][:5]

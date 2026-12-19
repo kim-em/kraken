@@ -258,26 +258,23 @@ def FuzzConfig.genSequence (cfg : FuzzConfig MachineData StatusFlags StateSummar
   if undef != .none then lines := lines.push cfg.defineAllFlagsInstr
   return ("\n".intercalate lines.toList, drawn)
 
-/-- Generates a sequence of four random initializations from `genSeed` followed by one `genChoice`,
-trying `genChoice` up to 20 times for one that `outcomes` runs, and, if `labelled`, that reaches a
-labelled choice. -/
+/-- Generates a sequence of four random initializations from `genSeed` followed by one `genChoice labelled`.
+Nothing is filtered: the harness checks every sequence, so one that Kraken cannot run or that ends only in
+faults is a failure, and so is one from `genChoice true` that reaches no labelled choice. -/
 def FuzzConfig.genChoiceSequence (cfg : FuzzConfig MachineData StatusFlags StateSummary) (labelled : Bool) :
-    StateT StdGen IO (Option String) := do
+    StateT StdGen IO String := do
   let mut (d, undef, lines) := (cfg.initData, UndefFlags.none, (#[] : Array String))
   for _ in [0 : 4] do
     if let some (cand, d', undef') ← cfg.firstAccepted d undef cfg.genSeed 200 then
       (d, undef, lines) := (d', undef', lines.push cand)
-  for _ in [0 : 20] do
-    let some choice ← modifyGet (cfg.genChoice labelled).run.run | continue
-    let seq := "\n".intercalate (lines.push choice).toList
-    if let some (_, reached, _) ← cfg.outcomes seq then
-      if reached || !labelled then return some seq
-  return none
+  let some choice ← modifyGet (cfg.genChoice labelled).run.run
+    | throw (.userError "genChoice generated no sequence")
+  return "\n".intercalate (lines.push choice).toList
 
 /-- `--generate` reads `{"seed": n, "count": n, "length": n, "only": [prefixes], "choices": n}` from
-stdin to produce test sequences, `count` from the pool and then up to `choices` (by default none) from
-`genChoiceSequence`, the first of them reaching a labelled choice, so that a batch's coverage of it does
-not depend on the draws. `--batch` reads a JSON string array of instruction sequences from
+stdin to produce test sequences, `count` from the pool and then `choices` (by default none) from
+`genChoiceSequence`, the first of them from `genChoice true`, which must reach a labelled choice, so that
+a batch's coverage of it does not depend on the draws. `--batch` reads a JSON string array of instruction sequences from
 stdin and runs them. -/
 def FuzzConfig.handleCli? (cfg : FuzzConfig MachineData StatusFlags StateSummary)
     (args : List String) : IO (Option UInt32) := do
@@ -292,7 +289,7 @@ def FuzzConfig.handleCli? (cfg : FuzzConfig MachineData StatusFlags StateSummary
     let (pool, g) ← cfg.buildPool (mkStdGen seed) only
     let gen := do
       let seqs ← (List.range count).mapM fun _ => cfg.genSequence pool length
-      let choiceSeqs ← (List.range choices).filterMapM fun i => cfg.genChoiceSequence (i == 0)
+      let choiceSeqs ← (List.range choices).mapM fun i => cfg.genChoiceSequence (i == 0)
       return seqs ++ choiceSeqs.map (·, #[])
     let results ← gen.run' g
     let runs := (results.toArray.flatMap (·.2)).foldl (init := ({} : Std.HashMap String Nat))

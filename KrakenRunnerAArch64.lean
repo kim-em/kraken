@@ -444,7 +444,7 @@ def genSeed : GenM String := do
 /-- A load-exclusive and then a store-exclusive, on a 16-byte aligned slot of the stack mapping. With
 `exact`, and otherwise two in five, they match the load-exclusive's address, size and number of
 registers, so the store-exclusive reaches its labelled outcome. The others are any store-exclusive
-at its address, one of its size and another number of registers there (or none, so another try), or any
+at its address, one of its size and another number of registers there where there is one, or any
 aligned store-exclusive up to 64 bytes above. The registers are distinct, so no register constraint is
 unpredictable. A pair with another number of registers may end in a Data Abort, so the harness runs it
 alone (`FuzzConfig.predict`). -/
@@ -462,9 +462,10 @@ def genChoice (exact : Bool) : GenM String := do
   let lkind ← pick kinds
   -- The same size with another number of registers, if any (8 bytes: `ldxr x` and `ldxp w`).
   let otherCount := kinds.filter fun k => k.2.1 == lkind.2.1 && k.2.2.2 != lkind.2.2.2
-  let ((sstem, _, sw, spair), off) ← if exact then pure (lkind, 0) else oneOf #[pure (lkind, 0),
-    pure (lkind, 0), return (← pick kinds, 0), return (← pick otherCount, 0),
-    do let k ← pick kinds; return (k, k.2.1 * (1 + (← nextNat 4)))]
+  let ((sstem, _, sw, spair), off) ← if exact then pure (lkind, 0) else oneOf <|
+    #[pure (lkind, 0), pure (lkind, 0), return (← pick kinds, 0)] ++
+    (if otherCount.isEmpty then #[] else #[return (← pick otherCount, 0)]) ++
+    #[do let k ← pick kinds; return (k, k.2.1 * (1 + (← nextNat 4)))]
   let (lstem, _, lw, lpair) := lkind
   let load := s!"{← pick #["ld", "lda"]}{lstem} {lw}{t}, " ++ (if lpair then s!"{lw}{t2}, " else "") ++ s!"[x{b}]"
   let store := s!"{← pick #["st", "stl"]}{sstem} w{s}, {sw}{u}, " ++ (if spair then s!"{sw}{u2}, " else "") ++
