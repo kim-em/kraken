@@ -282,6 +282,24 @@ theorem test_atomic :
 #check fun a => ([.instr ⟨.W32, .ATOMICB .SET .release .W0 .W1 ⟨.X2⟩⟩,
   .instr ⟨.W64, .CASP .acquire .X4 .X5 .X6 .X7 a⟩] : List Directive)
 
+-- A `casp` whose concrete registers do not form pairs, which the parser would reject, falls back to an
+-- antiquotation. An open register is printed as one.
+/-- info: fun r =>
+  ⸨prog|
+    ❰Directive.instr
+        { operation_size := RegWidth.W64,
+          operation :=
+            Operation.CASP AtomicOrder.plain RegOrZr.X0 RegOrZr.X3 RegOrZr.X4 RegOrZr.X5 { base := RegOrSp.X6 } }❱
+    ❰Directive.instr
+        { operation_size := RegWidth.W32,
+          operation :=
+            Operation.CASP AtomicOrder.plain RegOrZr.W2 RegOrZr.W3 RegOrZr.W5 RegOrZr.W6 { base := RegOrSp.X6 } }❱
+    casp x0, ❰r❱, x30, xzr, [x6]⸩ : RegOrZr RegWidth.W64 → List Directive -/
+#guard_msgs (whitespace := lax) in
+#check fun (r : RegOrZr .W64) => ([.instr ⟨.W64, .CASP .plain .X0 RegOrZr.X3 .X4 .X5 ⟨.X6⟩⟩,
+  .instr ⟨.W32, .CASP .plain .W2 .W3 .W5 .W6 ⟨.X6⟩⟩, .instr ⟨.W64, .CASP .plain .X0 r .X30 .XZR ⟨.X6⟩⟩] :
+  List Directive)
+
 /-- error: requires 32-bit registers (got 64-bit) -/
 #guard_msgs in
 #check ⸨prog| swpb x0, x1, [x2] ⸩

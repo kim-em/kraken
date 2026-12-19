@@ -818,6 +818,16 @@ private def delabAtomic (stem : String) (orderIdx : Nat) (size : String) (rsIdx 
   let m ← withNaryArg (rsIdx + 2) delabBaseAddr
   `(aarch64_instr| $op:aarch64_atomic_op $rs:aarch64_reg, $rt:aarch64_reg, $m:aarch64_mem)
 
+/-- Whether two `casp` registers parse back as a pair. The parser leaves an open register unchecked, and
+    two concrete ones must be an even register and its successor (`x30, xzr` included). -/
+private def isRegPair (r1 r2 : Expr) : Bool :=
+  let num : XRegOrXzr → Nat
+    | .reg r => r.ctorIdx
+    | .XZR => 31
+  match evalRegOrZr? r1, evalRegOrZr? r2 with
+  | some (_, x1), some (_, x2) => num x1 % 2 == 0 && num x2 == num x1 + 1
+  | _, _ => true
+
 /-- Delaborate an atomic memory operation (`ld<op>`, `swp`, `cas` or `casp`) into an `aarch64_instr`. -/
 private def delabAtomicOp : DelabM (TSyntax `aarch64_instr) := do
   match_expr ← getExpr with
@@ -833,8 +843,9 @@ private def delabAtomicOp : DelabM (TSyntax `aarch64_instr) := do
   | Operation.CAS _ _ _ _ _ => delabAtomic "cas" 1 "" 2
   | Operation.CASB _ _ _ _  => delabAtomic "cas" 0 "b" 1
   | Operation.CASH _ _ _ _  => delabAtomic "cas" 0 "h" 1
-  | Operation.CASP _ order _ _ _ _ _ =>
+  | Operation.CASP _ order rs1 rs2 rt1 rt2 _ =>
     let some order := evalAtomicOrder? order | failure
+    unless isRegPair rs1 rs2 && isRegPair rt1 rt2 do failure
     let op := mkSuffixed `aarch64_casp_op "casp" (toString order)
     let rs1 ← withNaryArg 2 delabRegOrZr
     let rs2 ← withNaryArg 3 delabRegOrZr
