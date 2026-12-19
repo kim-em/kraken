@@ -48,7 +48,7 @@ value, so an instruction that reads a register holding one, or loads a byte hold
 of the whole test ("The outcome depends on an UNKNOWN value"); so are more than 12 choices, more than
 1000 instructions, and, as in the fuzzer, any access outside the stack mapping. A test must therefore
 not use a mismatched store-exclusive's status or data, though it may overwrite them. The registers an
-instruction reads are those it names, except those it only writes, and its implicit ones
+instruction reads are the registers among its operands, except those it only writes, and its implicit ones
 (`krakenrunner_aarch64 --check-reads`, which `fuzz_aarch64.py` runs first, checks them against the
 semantics). A fault QEMU raises is an Alignment fault for a `SIGBUS` with `si_code` `BUS_ADRALN`, and a
 Data Abort (`Effects.data_abort`) for one with any other, and either only at the address Kraken's fault

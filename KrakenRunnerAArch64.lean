@@ -175,12 +175,12 @@ def Resolution.run (r : Resolution) (reads : List (Nat × Nat)) :
 /-- The error of a run in which an instruction may read an UNKNOWN value. -/
 def readsUnknown : String := "The outcome depends on an UNKNOWN value"
 
-/-- The general-purpose registers that `text` names, `x<n>` or `w<n>`, by number, and `sp` or `wsp` as 31. -/
-def namedRegs (text : String) : List Nat :=
-  (text.split (fun c => !c.isAlphanum)).toList.filterMap fun tok =>
-    let tok := tok.toString
-    if tok == "sp" || tok == "wsp" then some 31
-    else if tok.startsWith "x" || tok.startsWith "w" then (tok.drop 1).toString.toNat? else none
+/-- The general-purpose registers that the expression `e` holds, by number: each `XReg`, and `sp` and
+`xzr` as 31. Labels, which are strings, hold none. -/
+def heldRegs (e : Expr) : List Nat :=
+  e.getUsedConstants.toList.filterMap fun c =>
+    if c == ``XRegOrSp.SP || c == ``XRegOrXzr.XZR then some 31
+    else if c.getPrefix == ``XReg then (c.getString!.drop 1).toString.toNat? else none
 
 open Elab Term in
 /-- `op`, an `Operation`, with each register it only writes replaced by `zr _` in a `RegOrZr` and by
@@ -204,18 +204,16 @@ elab "replace_dsts% " zr:term:max sp:term:max op:term:max : term <= ty => do
 def Kraken.AArch64.Operation.replaceDsts (zr : ∀ w, RegOrZr w) (sp : ∀ w, RegOrSp w) {w} (op : Operation w) : Operation w :=
   replace_dsts% zr sp op
 
-/-- The general-purpose registers `i` reads, by number (31 for `sp`): those it names, other than those it
-only writes, and the implicit ones, `x30` of `ret`, and `x30` and `sp` of the pointer authentication of
-`x30`. The registers it names that it only writes are those it names with them replaced by `xzr` and
-`sp`, but not with them replaced by `x0`. -/
+/-- The general-purpose registers `i` reads, by number (31 for `sp`): those its operands hold, other than
+those it only writes, and the implicit ones, `x30` and `sp` of the pointer authentication of `x30`. The
+registers its operands hold that it only writes are those they hold with them replaced by `xzr` and `sp`,
+but not with them replaced by `x0`. -/
 def Kraken.AArch64.Instr.reads (i : Instr) : List Nat :=
-  let named (zr : ∀ w, RegOrZr w) (sp : ∀ w, RegOrSp w) :=
-    namedRegs (Print.operation (i.operation.replaceDsts zr sp))
+  let held (zr : ∀ w, RegOrZr w) (sp : ∀ w, RegOrSp w) := heldRegs (toExpr (i.operation.replaceDsts zr sp))
   let implicit := match i with
-    | ⟨_, .RET t⟩ => if t == .X30 then [30] else []
     | ⟨_, .RETA _⟩ | ⟨_, .PACISP _⟩ | ⟨_, .AUTISP _⟩ => [30, 31]
     | _ => []
-  (named (.low .XZR) (.low .SP)).filter (named (.low (.reg .X0)) (.low (.reg .X0))).contains ++ implicit
+  (held (.low .XZR) (.low .SP)).filter (held (.low (.reg .X0)) (.low (.reg .X0))).contains ++ implicit
 
 /-- Where `lo` and `hi` differ: the registers, by number (31 for `sp`), the stack bytes, by address, and
 whether the flags do. -/
