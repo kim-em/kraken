@@ -23,7 +23,7 @@ add x1, x1, #10
 
 A test can instead expect to end in a fault, on QEMU and in Kraken alike, with `# Expected fault:
 alignment` (QEMU raises `SIGBUS` with `si_code` `BUS_ADRALN`, which `qemu-aarch64 -strace` reports, and
-Kraken an Alignment fault). `# QEMU CPU: <cpu>` runs a test on
+Kraken an Alignment fault, with `si_addr` the address of Kraken's fault). `# QEMU CPU: <cpu>` runs a test on
 a given QEMU CPU model: the alignment tests use `cortex-a76`, which implements FEAT_LRCPC but not
 FEAT_LSE2, as Kraken models. The `#` lines at the top of a test, up to its first instruction, form its preamble; other `#` lines
 there are plain comments:
@@ -51,7 +51,9 @@ not use a mismatched store-exclusive's status or data, though it may overwrite t
 instruction reads are those it names, except those it only writes, and its implicit ones
 (`krakenrunner_aarch64 --check-reads`, which `fuzz_aarch64.py` runs first, checks them against the
 semantics). A fault QEMU raises is an Alignment fault for a `SIGBUS` with `si_code` `BUS_ADRALN`, and a
-Data Abort (`Effects.data_abort`) for one with any other. `# QEMU CPU:` may
+Data Abort (`Effects.data_abort`) for one with any other, and either only at the address Kraken's fault
+names (`si_addr`): an Alignment fault on the PC also raises `SIGBUS` with `BUS_ADRALN`. QEMU does not
+report the faulting PC in user mode. `# QEMU CPU:` may
 then list several CPU models, and the test runs on each: the misaligned store-exclusives run on every
 QEMU model that implements the exclusives but not FEAT_LSE2.
 ```assembly
