@@ -21,15 +21,16 @@ def step1 (e : Executable) (s : MachineState) (post : @Post MachineState) : Prop
 abbrev FragmentSpec := @Kraken.FragmentSpec _ _ _ step1
 abbrev CallSpec := @Kraken.CallSpec _ _ _ step1
 
-/-- An aligned store-exclusive that matches the monitor exactly, with its bytes in memory, reaches
-`exclusive_pass`: it has the results of the store, with status 0, and of the failure, with or without an
-access, with status 1, and opens the monitor in both. -/
+/-- An aligned store-exclusive that matches the monitor exactly, not through a tagged pointer, with its
+bytes in memory, reaches `exclusive_pass`: it has the results of the store, with status 0, and of the
+failure, with or without an access, with status 1, and opens the monitor in both. -/
 @[simp] theorem BaseAddrExpr.interpStoreExclusive_reserved_All (mem : BaseAddrExpr) (s : MachineData)
     (status : RegOrZr .W32) (bytes : Nat) (pair : Bool) {n : Nat} (v : BitVec n) (next : MachineData → Effects)
     (post : MachineState → Prop)
     (hsp : mem.base = .SP → s.regs.SP.toBitVec % 16#64 = 0#64)
     (hexcl : s.excl = .exclusiveAccess ⟨mem.eval s, bytes, pair, mem.tagChecked⟩)
-    (halign : mem.eval s % BitVec.ofNat 64 bytes = 0#64) (hmem : s.mapped (mem.eval s) bytes) :
+    (halign : mem.eval s % BitVec.ofNat 64 bytes = 0#64) (htag : tagged (mem.eval s) = false)
+    (hmem : s.mapped (mem.eval s) bytes) :
     (mem.interpStoreExclusive s status bytes pair v next).All post ↔
       (({ s with excl := .openAccess }.write (mem.eval s) (Int.toBytes bytes v.toInt)).setRegOrZr
           status 0#32 next).All post ∧
@@ -37,7 +38,7 @@ access, with status 1, and opens the monitor in both. -/
   rw [BaseAddrExpr.interpStoreExclusive, BaseAddrExpr.checkSPAlignment_ok mem s _ hsp,
     MachineData.storeExclusiveAt]
   have hmem' : ({ s with excl := .openAccess } : MachineData).mapped (mem.eval s) bytes := hmem
-  simp only [hexcl, halign, hmem', Bool.not_true, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte,
+  simp only [hexcl, halign, htag, hmem', Bool.not_true, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte,
     Kraken.Effects.All_require_write_access, Kraken.Effects.All, Access.forall, Bool.forall_bool,
     and_self, and_comm]
 

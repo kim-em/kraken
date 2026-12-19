@@ -341,11 +341,15 @@ private def outsideMemory (e : Effects) : Bool := match e with
     runOp (.STXP .W0 .X2 .X3 ⟨.X1⟩) { exclusive.reserve ⟨0x18f8, 16, true, true⟩ with regs.X1 := 0x18f8 }].all
   outsideMemory
 
-/-! Through a tagged pointer, one with a nonzero top byte, to memory, an exclusive is the error of top-byte-ignore,
-which Kraken does not model. -/
+/-! Through a tagged pointer, one with a nonzero top byte, an exclusive is the error of top-byte-ignore,
+which Kraken does not model, whether the pointer is to memory with its top byte ignored or memory holds
+its whole address. -/
 
 #guard [runOp (.LDXR .X0 ⟨.X1⟩) { exclusive with regs.X1 := 0xab00000000001000 },
-    runOp (.STXR .W0 .X2 ⟨.X1⟩) { exclusive.reserve ⟨0x1000, 8, false, true⟩ with regs.X1 := 0xab00000000001000 }].all
+    runOp (.STXR .W0 .X2 ⟨.X1⟩) { exclusive.reserve ⟨0x1000, 8, false, true⟩ with regs.X1 := 0xab00000000001000 },
+    runOp (.LDXRB .W0 ⟨.X1⟩) { exclusive with regs.X1 := 0xab00000000001000, dmem := [0x5a].At 0xab00000000001000 },
+    runOp (.STXRB .W0 .W2 ⟨.X1⟩) { exclusive.reserve ⟨0xab00000000001000, 1, false, true⟩ with
+      regs.X1 := 0xab00000000001000, dmem := [0x5a].At 0xab00000000001000 }].all
   fun | .unimplemented msg => msg == exclusiveTaggedError | _ => false
 
 /-! A misaligned load-exclusive raises an Alignment fault, after `sp`'s own check. The alignment of a pair
