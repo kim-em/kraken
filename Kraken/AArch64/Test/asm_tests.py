@@ -257,7 +257,17 @@ HARDWARE_ENCODING = re.compile(
     r"^([ \t]*(?:[A-Za-z_.][A-Za-z0-9_.]*[ \t]*:[ \t]*)*)[^/\n]*//[ \t]*(\.inst[ \t]+0x[0-9a-f]+)[ \t]*$",
     re.MULTILINE)
 
+def stripped_directives(asm_path: Path) -> List[str]:
+    """The lines of the test `asm_path` that Kraken drops as directives (`stripDirectives` in
+    Kraken/Parser.lean): those that start with `.` and have no `:`. Kraken lays out the rest, at 4 bytes an
+    instruction, as the assembler does when there are none."""
+    return [f"{n}: {line}" for n, line in enumerate(asm_path.read_text().splitlines(), 1)
+            if line.lstrip().startswith(".") and ":" not in line]
+
 def compile_test_binary(asm_path: Path, tmp_dir: Path) -> Tuple[Optional[Path], Optional[str]]:
+    if dropped := stripped_directives(asm_path):
+        return None, ("Kraken drops these directives, so the binary would not be the program Kraken runs:\n" +
+                      "\n".join(dropped))
     as_cmd = get_assembler()
     ld_cmd = get_linker()
 
@@ -394,7 +404,7 @@ def symbol_address(elf: Path, name: str) -> int:
 def kraken_fault_address(error: str, test_start: int) -> Optional[int]:
     """The address that Kraken's fault `error` names: an access's (`... access at 0x...`), or an UNDEFINED
     instruction's, by its offset from the test's first instruction, at `test_start` in the hardware binary
-    (`... at offset <n>`, as all of a test's directives are instructions of 4 bytes)."""
+    (`... at offset <n>`, as a test has no directives that Kraken drops: `stripped_directives`)."""
     if m := re.search(r"access at (0x[0-9a-f]+)", error):
         return int(m.group(1), 16)
     if m := re.search(r"at offset (-?\d+)$", error):

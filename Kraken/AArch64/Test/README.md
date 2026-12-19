@@ -57,7 +57,8 @@ names (`si_addr`): an Alignment fault on the PC also raises `SIGBUS` with `BUS_A
 (`Effects.invalid_opcode`, `# Expected fault: undefined`), only at the instruction where Kraken's
 error is: its `si_addr` is the PC, and the error names the instruction's offset from the test's first,
 which the harness's binary labels `_kraken_test_start`. QEMU does not otherwise report the faulting PC in
-user mode. `# QEMU CPU:` may
+user mode. So that the offset is the binary's, the harness refuses a test with a directive, which Kraken
+drops (`stripDirectives`). `# QEMU CPU:` may
 then list several CPU models, and the test runs on each: the misaligned store-exclusives run on every
 QEMU model that implements the exclusives but not FEAT_LSE2.
 ```assembly
