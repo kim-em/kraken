@@ -303,15 +303,24 @@ def MachineData.write (s : MachineData) (addr : BitVec 64) (bs : List UInt8) : M
   { s with dmem := Mem.storeBytes s.dmem addr bs,
            unknownMem := (List.range bs.length).foldl (fun m i => m.erase (addr + .ofNat 64 i)) s.unknownMem }
 
-/-- The memory a device callback (`nonmem_load`, `nonmem_store`) sees: `dmem`, with each UNKNOWN byte
-present, holding its value in `unknownMem`. -/
-def MachineData.deviceView (s : MachineData) : DataMem := s.dmem.union s.unknownMem
+/-- An UNKNOWN value of each byte of memory, by address. As for `BitVec 8`, hash 0 and hash -1 make every
+byte all zeros and all ones. -/
+instance : NondetSupportingType (BitVec 64 → BitVec 8) where
+  from_hash h _ := h.toBitVec.setWidth 8
 
-/-- `s` after a device callback that saw `deviceView` and returned `dmem`. An UNKNOWN byte that the
-callback changed or removed is no longer UNKNOWN; one it left with its value stays UNKNOWN, which that
-value is one of. -/
-def MachineData.afterDevice (s : MachineData) (dmem : DataMem) : MachineData :=
-  let unknownMem := s.unknownMem.filter fun a b => dmem.get? a == some b
+/-- The memory `k`, a device callback (`nonmem_load`, `nonmem_store`), sees: `dmem`, with each UNKNOWN
+byte present at a fresh UNKNOWN value, an `undefined` choice on each callback, as each load of the byte
+takes one (`readBytes`). -/
+@[kstep] def MachineData.deviceView (s : MachineData) (k : DataMem → Effects) : Effects :=
+  if s.unknownMem.isEmpty then k s.dmem
+  else .undefined fun v : BitVec 64 → BitVec 8 => k (s.dmem.union (s.unknownMem.map fun a _ => ⟨v a⟩))
+
+/-- `s` after a device callback that saw `view` (`deviceView`) and returned `dmem`. An UNKNOWN byte that
+the callback changed or removed is no longer UNKNOWN. One it returned with the value it saw stays UNKNOWN,
+even if the device wrote that value: the interface does not say which bytes a callback wrote, and staying
+UNKNOWN, a set of values that includes this one, is a sound over-approximation. -/
+def MachineData.afterDevice (s : MachineData) (view dmem : DataMem) : MachineData :=
+  let unknownMem := s.unknownMem.filter fun a _ => dmem.get? a == view.get? a
   { s with dmem := dmem.filter (fun a _ => !unknownMem.contains a), unknownMem }
 
 -- Since MMIO can cause devices to do arbitrary actions, a load might actually
@@ -334,7 +343,7 @@ def MachineData.load
     | .some i => ret (.ofInt _ i) s
     | .none =>
       if s.mapped addr w.bytes then s.readBytes addr w.bytes fun bs => ret (.ofInt _ (Int.ofBytes bs)) s
-      else nonmem_load s.deviceView addr w.bits (fun v dmem => ret v (s.afterDevice dmem)))
+      else s.deviceView fun view => nonmem_load view addr w.bits (fun v dmem => ret v (s.afterDevice view dmem)))
 
 def MachineData.store (s : MachineData) (addr : BitVec 64) {w : MemWidth} (v : w.type) (ret: MachineData → Effects) : Effects :=
   require_access require_write_access addr (UInt64.ofNat w.bytes) (fun _unit =>
@@ -343,7 +352,7 @@ def MachineData.store (s : MachineData) (addr : BitVec 64) {w : MemWidth} (v : w
         ret { s with dmem := Mem.storeInt s.dmem addr w.bytes v.toInt }
     | .none =>
       if s.mapped addr w.bytes then ret (s.write addr (Int.toBytes w.bytes v.toInt))
-      else nonmem_store s.deviceView addr v (fun dmem => ret (s.afterDevice dmem)))
+      else s.deviceView fun view => nonmem_store view addr v (fun dmem => ret (s.afterDevice view dmem)))
 
 open Kraken (Labels label!)
 @[kstep] def ConstExpr.interp! [Labels] : ConstExpr → Std.Rco Int64 → Int64

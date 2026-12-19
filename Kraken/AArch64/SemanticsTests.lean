@@ -467,20 +467,23 @@ private def mismatched : MachineData :=
     | _ => false
   | .error _ => false
 
-/-! A device callback sees the UNKNOWN bytes of memory with their values (`MachineData.deviceView`). One it
-writes is known after it; one it leaves stays UNKNOWN. -/
+/-! A device callback sees the UNKNOWN bytes of memory at fresh UNKNOWN values (`MachineData.deviceView`),
+here all zeros and all ones, whatever value the state holds for them. One it writes with another value is
+known after it; one it returns with the value it saw stays UNKNOWN, written or not. -/
 
-#guard
+#guard [((0 : UInt64), (0 : UInt8)), (-1, 0xff)].all fun (u, b) =>
   let s : MachineData := { regs.X1 := 0x1004, dmem := (List.replicate 4 0xee).At 0x1000,
-                           unknownMem := (List.replicate 4 0).At 0x1004 }
+                           unknownMem := (List.replicate 4 0x5a).At 0x1004 }
   match runOp (.LDR .X5 (.addr { base := .X1, off := 0 })) s with
   | .require_read_access _ ok => match ok () with
-    | .nonmem_load view 0x1004 64 ret =>
-      view.get? 0x1000 == some 0xee && view.get? 0x1005 == some 0 &&
-      match ret 0 (view.insert 0x1004 0x77) with
-      | .done st =>
-        st.data.dmem.get? 0x1004 == some 0x77 && !st.data.unknownMem.contains 0x1004 &&
-        st.data.unknownMem.get? 0x1005 == some 0 && !st.data.dmem.contains 0x1005
+    | @Kraken.Effects.undefined _ α _ k => match k (Kraken.NondetSupportingType.from_hash (α := α) u) with
+      | .nonmem_load view 0x1004 64 ret =>
+        view.get? 0x1000 == some 0xee && view.get? 0x1005 == some b &&
+        match ret 0 ((view.insert 0x1004 0x77).insert 0x1006 b) with
+        | .done st =>
+          st.data.dmem.get? 0x1004 == some 0x77 && !st.data.unknownMem.contains 0x1004 &&
+          [0x1005, 0x1006].all fun a => st.data.unknownMem.get? a == some 0x5a && !st.data.dmem.contains a
+        | _ => false
       | _ => false
     | _ => false
   | _ => false
