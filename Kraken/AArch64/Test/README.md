@@ -22,7 +22,8 @@ add x1, x1, #10
 ### Expected Faults
 
 A test can instead expect to end in a fault, on QEMU and in Kraken alike, with `# Expected fault:
-alignment` (QEMU raises `SIGBUS`, and Kraken an Alignment fault). `# QEMU CPU: <cpu>` runs a test on
+alignment` (QEMU raises `SIGBUS` with `si_code` `BUS_ADRALN`, which `qemu-aarch64 -strace` reports, and
+Kraken an Alignment fault). `# QEMU CPU: <cpu>` runs a test on
 a given QEMU CPU model: the alignment tests use `cortex-a76`, which implements FEAT_LRCPC but not
 FEAT_LSE2, as Kraken models. The `#` lines at the top of a test, up to its first instruction, form its preamble; other `#` lines
 there are plain comments:
@@ -46,7 +47,9 @@ a listed state wherever the two resolutions agree. That is sound only if no inst
 value, so an instruction that names a register holding one, or loads a byte holding one, is an error
 of the whole test ("The outcome depends on an UNKNOWN value"); so are more than 12 choices, more than
 1000 instructions, and, as in the fuzzer, any access outside the stack mapping. A test must therefore
-not use a mismatched store-exclusive's status or data. `# QEMU CPU:` may
+not use a mismatched store-exclusive's status or data. A fault QEMU raises is an Alignment fault for a
+`SIGBUS` with `si_code` `BUS_ADRALN`, and a Data Abort (`Effects.data_abort`) for one with any other.
+`# QEMU CPU:` may
 then list several CPU models, and the test runs on each: the misaligned store-exclusives run on every
 QEMU model that implements the exclusives but not FEAT_LSE2.
 ```assembly
