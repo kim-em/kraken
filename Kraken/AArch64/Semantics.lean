@@ -320,8 +320,9 @@ the callback changed or removed is no longer UNKNOWN. One it returned with the v
 even if the device wrote that value: the interface does not say which bytes a callback wrote, and staying
 UNKNOWN, a set of values that includes this one, is a sound over-approximation. -/
 def MachineData.afterDevice (s : MachineData) (view dmem : DataMem) : MachineData :=
+  if s.unknownMem.isEmpty then { s with dmem } else
   let unknownMem := s.unknownMem.filter fun a _ => dmem.get? a == view.get? a
-  { s with dmem := dmem.filter (fun a _ => !unknownMem.contains a), unknownMem }
+  { s with dmem := dmem.diff unknownMem, unknownMem }
 
 -- Since MMIO can cause devices to do arbitrary actions, a load might actually
 -- *modify* memory. For instance:
