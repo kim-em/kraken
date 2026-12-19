@@ -15,7 +15,7 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 BIN_DIR = Path(__file__).resolve().parent.parent.parent.parent / ".lake/build/bin"
 KRAKEN_RUNNER_AARCH64 = BIN_DIR / "krakenrunner_aarch64"
@@ -288,11 +288,11 @@ def run_qemu(bin_file: Path, qemu_bin: str, init_regs: Dict[str, int], cpu: Opti
     return subprocess.run([qemu_bin, *cpu_args, *strace_args, str(bin_file)], input=raw_input,
                           capture_output=True, timeout=TIMEOUT_SECONDS, preexec_fn=no_core_dump)
 
-def qemu_signal(bin_file: Path, qemu_bin: str, init_regs: Dict[str, int], cpu: Optional[str]) -> Tuple[int, int]:
-    """The `si_code` and `si_addr` of the signal that ends QEMU's run, which QEMU's `-strace` reports, as in
+def qemu_signal(res: subprocess.CompletedProcess) -> Tuple[int, int]:
+    """The `si_code` and `si_addr` of the signal that ends QEMU's run `res`, traced (`run_qemu`'s
+    `strace`), which `-strace` reports, as in
     `--- SIGBUS {si_signo=SIGBUS, si_code=1, si_addr=0x000000000cafe1f4} ---`. Neither `-strace` nor
     `-d int` reports the faulting PC in user mode."""
-    res = run_qemu(bin_file, qemu_bin, init_regs, cpu, strace=True)
     code, addr = re.findall(r"si_code=(\d+), si_addr=(0x[0-9a-f]+)", res.stderr.decode(errors="replace"))[-1]
     return int(code), int(addr, 16)
 
@@ -374,14 +374,13 @@ def kraken_fault_address(error: str) -> Optional[int]:
     m = re.search(r"access at (0x[0-9a-f]+)", error)
     return int(m.group(1), 16) if m else None
 
-def qemu_faults(res: subprocess.CompletedProcess, qemu_sig: Callable[[], Tuple[int, int]],
-                errors: List[str]) -> List[str]:
-    """The faults (`FAULTS`) that end QEMU's run `res`, with its signal's `si_code` and `si_addr` being
-    `qemu_sig()`, that one of Kraken's `errors` names, at the same address if it names one. (An Alignment
-    fault on the PC also raises SIGBUS with `BUS_ADRALN`, at the PC.)"""
+def qemu_faults(res: subprocess.CompletedProcess, errors: List[str]) -> List[str]:
+    """The faults (`FAULTS`) that end QEMU's traced run `res`, by its exit status and its signal's
+    `si_code` and `si_addr` (`qemu_signal`), that one of Kraken's `errors` names, at the same address if it
+    names one. (An Alignment fault on the PC also raises SIGBUS with `BUS_ADRALN`, at the PC.)"""
     if res.returncode >= 0:
         return []
-    code, addr = qemu_sig()
+    code, addr = qemu_signal(res)
     return [f for f, (sig, fits, msg, located) in FAULTS.items() if res.returncode == -sig and fits(code) and
             any(msg in e and (not located or kraken_fault_address(e) == addr) for e in errors)]
 
@@ -392,12 +391,12 @@ def test_file_fault(path: Path, fault: str, cpu: Optional[str], bin_file: Path, 
     rng = random.Random(base_seed)
     for iter_idx in range(1, iterations + 1):
         init_regs = generate_random_regs(rng)
-        res = run_qemu(bin_file, qemu_bin, init_regs, cpu)
+        res = run_qemu(bin_file, qemu_bin, init_regs, cpu, strace=True)
         kraken, kraken_err = run_kraken_aarch64(path, init_regs, tmp_dir)
         problems = []
         if kraken is not None or kraken_msg not in (kraken_err or ""):
             problems.append(f"Kraken did not report '{kraken_msg}': {kraken_err or 'it completed'}")
-        elif fault not in qemu_faults(res, lambda: qemu_signal(bin_file, qemu_bin, init_regs, cpu), [kraken_err]):
+        elif fault not in qemu_faults(res, [kraken_err]):
             problems.append(f"QEMU exited with {res.returncode}, expected the {fault} fault (signal {sig.name}) "
                             f"at Kraken's address: {kraken_err}")
         if problems:
@@ -426,7 +425,7 @@ def outcome_problem(path: Path, bin_file: Path, qemu_bin: str, init_regs: Dict[s
     """Why QEMU's outcome of the test `path` (compiled to `bin_file`) from `init_regs` on `cpu` is not one
     of Kraken's, or `None` if it is: a final state Kraken allows, or a fault among Kraken's errors
     (`FAULTS`)."""
-    res = run_qemu(bin_file, qemu_bin, init_regs, cpu)
+    res = run_qemu(bin_file, qemu_bin, init_regs, cpu, strace=True)
     allowed, kraken_err = run_kraken_aarch64_outcomes(path, init_regs, tmp_dir)
     if kraken_err:
         return kraken_err
@@ -437,7 +436,7 @@ def outcome_problem(path: Path, bin_file: Path, qemu_bin: str, init_regs: Dict[s
         return None if any(not d for d in diffs) else (
             f"QEMU's final state is none of Kraken's {len(states)} (errors: {errors}):\n" +
             "\n--\n".join("\n".join(d) for d in diffs))
-    if qemu_faults(res, lambda: qemu_signal(bin_file, qemu_bin, init_regs, cpu), errors):
+    if qemu_faults(res, errors):
         return None
     return f"QEMU exited with {res.returncode}, and Kraken's errors are {errors}"
 
