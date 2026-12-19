@@ -155,6 +155,9 @@ def write_and_exit(buf: str, nbytes: int) -> str:
     svc #0
 """
 
+# The label at the test's first instruction in the hardware binary.
+TEST_START = "_kraken_test_start"
+
 def get_boilerplate(instruction_text: str) -> str:
     load_gprs = "\n    ".join(f"ldr x{i}, [x0, #{i * 8}]" for i in range(1, 31))
     return f"""
@@ -180,6 +183,7 @@ _start:
     {load_gprs}
     ldr x0, [x0, #0]
 
+{TEST_START}:
 # --- Test Code Start ---
 {instruction_text}
 # --- Test Code End ---
@@ -356,38 +360,62 @@ def get_undefined_flags(path: Path) -> List[str]:
 # `si_code` of a misaligned access's SIGBUS (`<asm-generic/siginfo.h>`). QEMU reports it for an Alignment
 # fault, as for test_align_ldxr on cortex-a76.
 BUS_ADRALN = 1
-# `si_code` of an illegal opcode's SIGILL, which QEMU reports for `udf`.
+# `si_code`s of an illegal instruction's SIGILL (`<asm-generic/siginfo.h>`), which QEMU reports for `udf`:
+# `ILL_ILLOPC` on QEMU 10.2.1, which these tests run on, and `ILL_ILLOPN` on QEMU 7.2 to 10.1 (as on
+# 7.2.22).
 ILL_ILLOPC = 1
+ILL_ILLOPN = 2
 
 # The faults a test may expect (`# Expected fault: <kind>`): QEMU's signal, which values of its `si_code`
-# fit, the start of Kraken's error, and whether that error names the access at QEMU's `si_addr`.
-FAULTS = {"alignment": (signal.SIGBUS, lambda code: code == BUS_ADRALN, "Data Abort: Alignment fault", True),
+# fit, and the start of Kraken's error, which names the address that QEMU's `si_addr` must be
+# (`kraken_fault_address`).
+FAULTS = {"alignment": (signal.SIGBUS, lambda code: code == BUS_ADRALN, "Data Abort: Alignment fault"),
           # An external abort or an IMPLEMENTATION DEFINED MMU fault (`Effects.data_abort`), a SIGBUS
           # with any other `si_code`. QEMU has not been seen to raise one in these tests.
-          "data abort": (signal.SIGBUS, lambda code: code != BUS_ADRALN, "Data Abort on ", True),
-          # An UNDEFINED instruction (`Effects.invalid_opcode`). Its `si_addr` is the PC, which Kraken's
-          # error does not name.
-          "undefined": (signal.SIGILL, lambda code: code == ILL_ILLOPC, "#UD: Invalid opcode", False)}
+          "data abort": (signal.SIGBUS, lambda code: code != BUS_ADRALN, "Data Abort on "),
+          # An UNDEFINED instruction (`Effects.invalid_opcode`), whose `si_addr` is its PC.
+          "undefined": (signal.SIGILL, lambda code: code in (ILL_ILLOPC, ILL_ILLOPN), "#UD: Invalid opcode")}
 
-def kraken_fault_address(error: str) -> Optional[int]:
-    """The address of the access that Kraken's fault `error` names (`... access at 0x...`)."""
-    m = re.search(r"access at (0x[0-9a-f]+)", error)
-    return int(m.group(1), 16) if m else None
+def symbol_address(elf: Path, name: str) -> int:
+    """The value of the symbol `name` in the symbol table of the ELF64 little-endian file `elf`."""
+    data = elf.read_bytes()
+    (shoff,) = struct.unpack_from("<Q", data, 0x28)
+    shentsize, shnum = struct.unpack_from("<HH", data, 0x3a)
+    sections = [struct.unpack_from("<IIQQQQIIQQ", data, shoff + i * shentsize) for i in range(shnum)]
+    for _, sh_type, _, _, offset, size, link, _, _, entsize in sections:
+        if sh_type == 2:  # SHT_SYMTAB
+            strtab = sections[link][4]
+            for entry in range(offset, offset + size, entsize):
+                st_name, _, _, _, value, _ = struct.unpack_from("<IBBHQQ", data, entry)
+                if data[strtab + st_name:data.index(b"\0", strtab + st_name)] == name.encode():
+                    return value
+    raise KeyError(name)
 
-def qemu_faults(res: subprocess.CompletedProcess, errors: List[str]) -> List[str]:
-    """The faults (`FAULTS`) that end QEMU's traced run `res`, by its exit status and its signal's
-    `si_code` and `si_addr` (`qemu_signal`), that one of Kraken's `errors` names, at the same address if it
-    names one. (An Alignment fault on the PC also raises SIGBUS with `BUS_ADRALN`, at the PC.)"""
+def kraken_fault_address(error: str, test_start: int) -> Optional[int]:
+    """The address that Kraken's fault `error` names: an access's (`... access at 0x...`), or an UNDEFINED
+    instruction's, by its offset from the test's first instruction, at `test_start` in the hardware binary
+    (`... at offset <n>`, as all of a test's directives are instructions of 4 bytes)."""
+    if m := re.search(r"access at (0x[0-9a-f]+)", error):
+        return int(m.group(1), 16)
+    if m := re.search(r"at offset (-?\d+)$", error):
+        return test_start + int(m.group(1))
+    return None
+
+def qemu_faults(res: subprocess.CompletedProcess, bin_file: Path, errors: List[str]) -> List[str]:
+    """The faults (`FAULTS`) that end QEMU's traced run `res` of `bin_file`, by its exit status and its
+    signal's `si_code` and `si_addr` (`qemu_signal`), that one of Kraken's `errors` names, at that address.
+    (An Alignment fault on the PC also raises SIGBUS with `BUS_ADRALN`, at the PC.)"""
     if res.returncode >= 0:
         return []
     code, addr = qemu_signal(res)
-    return [f for f, (sig, fits, msg, located) in FAULTS.items() if res.returncode == -sig and fits(code) and
-            any(msg in e and (not located or kraken_fault_address(e) == addr) for e in errors)]
+    test_start = symbol_address(bin_file, TEST_START)
+    return [f for f, (sig, fits, msg) in FAULTS.items() if res.returncode == -sig and fits(code) and
+            any(msg in e and kraken_fault_address(e, test_start) == addr for e in errors)]
 
 def test_file_fault(path: Path, fault: str, cpu: Optional[str], bin_file: Path, qemu_bin: str,
                     tmp_dir: Path, iterations: int, base_seed: int) -> Tuple[bool, str]:
     """Checks that QEMU and Kraken both end the test in the fault `fault`."""
-    sig, _, kraken_msg, _ = FAULTS[fault]
+    sig, _, kraken_msg = FAULTS[fault]
     rng = random.Random(base_seed)
     for iter_idx in range(1, iterations + 1):
         init_regs = generate_random_regs(rng)
@@ -396,7 +424,7 @@ def test_file_fault(path: Path, fault: str, cpu: Optional[str], bin_file: Path, 
         problems = []
         if kraken is not None or kraken_msg not in (kraken_err or ""):
             problems.append(f"Kraken did not report '{kraken_msg}': {kraken_err or 'it completed'}")
-        elif fault not in qemu_faults(res, [kraken_err]):
+        elif fault not in qemu_faults(res, bin_file, [kraken_err]):
             problems.append(f"QEMU exited with {res.returncode}, expected the {fault} fault (signal {sig.name}) "
                             f"at Kraken's address: {kraken_err}")
         if problems:
@@ -436,7 +464,7 @@ def outcome_problem(path: Path, bin_file: Path, qemu_bin: str, init_regs: Dict[s
         return None if any(not d for d in diffs) else (
             f"QEMU's final state is none of Kraken's {len(states)} (errors: {errors}):\n" +
             "\n--\n".join("\n".join(d) for d in diffs))
-    if qemu_faults(res, errors):
+    if qemu_faults(res, bin_file, errors):
         return None
     return f"QEMU exited with {res.returncode}, and Kraken's errors are {errors}"
 

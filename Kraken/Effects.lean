@@ -65,13 +65,16 @@ def require_access {Data : Type}
     access ⟨start, Fin.last UInt64.size⟩ fun () =>
       access ⟨0, ⟨stop - UInt64.size, by have := bytes.toNat_lt_size; omega⟩⟩ ok
 
+/-- The error of `Effects.invalid_opcode` (`Effects.run`). -/
+def Effects.invalidOpcodeError : String := "#UD: Invalid opcode"
+
 def Effects.run {Data : Type} (h : UInt64) : Effects Data → Except String (MachineState Data)
   | .done s => .ok s
   | .unimplemented msg => .error msg
   | .gp_unaligned addr w =>
     .error s!"#GP: Memory op at {repr addr} did not have mandatory alignment of {w}"
   | .divide_error => .error "#DE: Divide error"
-  | .invalid_opcode => .error "#UD: Invalid opcode"
+  | .invalid_opcode => .error invalidOpcodeError
   | .halt => .error "Processor halted"
   | .unaligned_sp sp => .error s!"SP={sp} (is not 16-byte aligned)"
   | .alignment_fault addr bytes =>

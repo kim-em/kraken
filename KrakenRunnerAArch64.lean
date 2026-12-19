@@ -94,11 +94,25 @@ def parseProgram (asmCode : String) (initRegs : Reg64s) :
   let endPc := exe.labels.label? _end
   return (exe, ⟨{regs := initRegs, dmem := initStack stackLocation}, start⟩, fun s => some s.pc == endPc)
 
+/-- The error `e` of a run from `start` that ended at the instruction at `pc`. An UNDEFINED instruction's
+names its offset from `start`, for the harness to compare with the PC of the hardware's SIGILL, as it
+compares the address that a Data Abort's error names with its SIGBUS. -/
+def located (start pc : Int64) (e : String) : String :=
+  if e == Kraken.Effects.invalidOpcodeError then s!"{e} at offset {(pc - start).toInt}" else e
+
+/-- `Executable.eval` from `s`, in a run from `start`, with its error `located`. -/
+partial def evalLocated (exe : Executable) (start : Int64) (s : MachineState) (until_ : MachineState → Bool) :
+    Except String MachineState :=
+  if until_ s then .ok s else
+    match (Executable.step exe s .done).run (hash s.1.regs) with
+    | .ok s' => evalLocated exe start s' until_
+    | .error e => .error (located start s.pc e)
+
 def runKraken (asmCode : String) (initRegs : Reg64s := initData.regs)
     : IO (Except String MachineState) := do
   try
     let (exe, init, until_) ← parseProgram asmCode initRegs
-    return exe.eval init until_
+    return evalLocated exe init.pc init until_
   catch e =>
     return .error e.toString
 
@@ -236,7 +250,7 @@ def runPair (exe : Executable) (labelled branches : List Bool) (init : MachineSt
     | .ok (lo', rlo', reads), .ok (hi', rhi', _) =>
       if reads.any fun (a, b) => bytes.any fun x => a ≤ x ∧ x < b then throw readsUnknown
       (lo, hi, rlo, rhi) := (lo', hi', rlo', rhi')
-    | .error e, .error e' => throw (if e == e' then e else readsUnknown)
+    | .error e, .error e' => throw (if e == e' then located init.pc lo.pc e else readsUnknown)
     | _, _ => throw readsUnknown
   throw s!"more than {maxSteps} instructions in a run"
 

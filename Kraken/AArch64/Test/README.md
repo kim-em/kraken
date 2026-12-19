@@ -53,9 +53,11 @@ instruction reads are those it names, except those it only writes, and its impli
 semantics). A fault QEMU raises is an Alignment fault for a `SIGBUS` with `si_code` `BUS_ADRALN`, and a
 Data Abort (`Effects.data_abort`) for one with any other, and either only at the address Kraken's fault
 names (`si_addr`): an Alignment fault on the PC also raises `SIGBUS` with `BUS_ADRALN`. A `SIGILL` with
-`si_code` `ILL_ILLOPC` is an UNDEFINED instruction (`Effects.invalid_opcode`, `# Expected fault:
-undefined`), whose error names no address. QEMU does not
-report the faulting PC in user mode. `# QEMU CPU:` may
+`si_code` `ILL_ILLOPC` (QEMU 10.2.1) or `ILL_ILLOPN` (QEMU 7.2 to 10.1) is an UNDEFINED instruction
+(`Effects.invalid_opcode`, `# Expected fault: undefined`), only at the instruction where Kraken's
+error is: its `si_addr` is the PC, and the error names the instruction's offset from the test's first,
+which the harness's binary labels `_kraken_test_start`. QEMU does not otherwise report the faulting PC in
+user mode. `# QEMU CPU:` may
 then list several CPU models, and the test runs on each: the misaligned store-exclusives run on every
 QEMU model that implements the exclusives but not FEAT_LSE2.
 ```assembly
