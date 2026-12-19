@@ -245,10 +245,10 @@ def get_linker() -> Optional[List[str]]:
         return [elan_lld]
     return None
 
-# A line `<instruction> // .inst 0x<encoding>` is assembled as `.inst 0x<encoding>` for QEMU, and read
-# by Kraken as `<instruction>`: for a CONSTRAINED UNPREDICTABLE form that GNU as assembles (with a warning)
-# but Clang rejects.
-HARDWARE_ENCODING = re.compile(r"^.*//\s*(\.inst\s+0x[0-9a-f]+)\s*$", re.MULTILINE)
+# A line `<labels> <instruction> // .inst 0x<encoding>` is assembled as `<labels> .inst 0x<encoding>` for
+# QEMU, and read by Kraken as `<labels> <instruction>`: for a CONSTRAINED UNPREDICTABLE form that GNU as
+# assembles (with a warning) but Clang rejects.
+HARDWARE_ENCODING = re.compile(r"^(\s*(?:[\w.$]+:\s*)*)[^/\n]*//\s*(\.inst\s+0x[0-9a-f]+)\s*$", re.MULTILINE)
 
 def compile_test_binary(asm_path: Path, tmp_dir: Path) -> Tuple[Optional[Path], Optional[str]]:
     as_cmd = get_assembler()
@@ -261,7 +261,7 @@ def compile_test_binary(asm_path: Path, tmp_dir: Path) -> Tuple[Optional[Path], 
     obj_file = tmp_dir / f"{asm_path.stem}.o"
     bin_file = tmp_dir / f"{asm_path.stem}.bin"
 
-    full_source = get_boilerplate(HARDWARE_ENCODING.sub(r"    \1", asm_path.read_text()))
+    full_source = get_boilerplate(HARDWARE_ENCODING.sub(r"\1\2", asm_path.read_text()))
     s_file.write_text(full_source)
 
     try:
