@@ -260,7 +260,7 @@ theorem test_atomic :
     swpal xzr, x9, [sp]
     casa x10, x11, [x12]
     caslb w13, w14, [sp]
-    cash w15, w16, [x17, #0]
+    cash w15, w16, [x17, 0]
     casp x0, x1, x2, x3, [x4]
     caspal w30, wzr, w6, w7, [sp]
   ⸩ = [.instr ⟨.W64, .ATOMIC .ADD .plain .X0 .X1 ⟨.X2⟩⟩,
@@ -293,6 +293,14 @@ theorem test_atomic :
 /-- error: expected #0 offset -/
 #guard_msgs in
 #check ⸨prog| ldadd x0, x1, [x2, #8] ⸩
+
+/-- error: expected #0 offset -/
+#guard_msgs in
+#check ⸨prog| ldadd x0, x1, [sp, #+0] ⸩
+
+/-- error: expected #0 offset -/
+#guard_msgs in
+#check ⸨prog| cas x0, x1, [x2, #0x0] ⸩
 
 -- Every atomic memory operation mnemonic, at every ordering and size, parses to its operation.
 run_meta do
@@ -335,7 +343,7 @@ theorem test_ldar_stlr :
     ldar w2, [sp, #0]
     ldarb w3, [x4]
     ldarh wzr, [sp]
-    stlr xzr, [x5, #0]
+    stlr xzr, [x5, 0]
     stlr w6, [sp]
     stlrb w7, [x8]
     stlrh w9, [x30]
@@ -354,6 +362,10 @@ theorem test_ldar_stlr :
 /-- error: expected #0 offset -/
 #guard_msgs in
 #check ⸨prog| ldar x0, [x1, #8] ⸩
+
+/-- error: expected #0 offset -/
+#guard_msgs in
+#check ⸨prog| stlr x0, [x1, #-0] ⸩
 
 /-- error: expected base register address [Xn|SP] -/
 #guard_msgs in
