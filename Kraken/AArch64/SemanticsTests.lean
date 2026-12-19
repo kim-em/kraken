@@ -215,36 +215,105 @@ private def rest : List UInt8 := [0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x00
   | .ok st => st.data.regs == ordered.regs
   | .error _ => false
 
-/-! Every atomic access requires read and write permission for all its bytes before it reads. Then its
-load requires read permission, and its store requires write permission immediately before it. -/
+/-! Compare and swap loads the old value into `Rs`, zero-extended, and stores `Rt` if the old value
+equals the low bits of `Rs`. Whether a failed comparison writes the old value back is an unlabelled
+choice, and both choices leave the same state. -/
 
-/-- The permission requirements of `e`, in order (`'r'` read, `'w'` write). -/
-private partial def accessTrace : Effects → Option (List (Char × Nat × Nat))
+private def matching : MachineData := { ordered with regs.X0 := 0x8877665544332211 }
+
+#guard
+  let e := runOp (.CAS .plain .X0 .X2 ⟨.X1⟩) matching
+  loaded e == some 0x8877665544332211 &&
+    stored e == some ([0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01] ++ rest)
+#guard
+  let e := runOp (.CAS .acquire .W0 .W2 ⟨.SP⟩) { ordered with regs.X0 := 0x44332211 }
+  loaded e == some 0x44332211 && stored e == some ([0x08, 0x07, 0x06, 0x05, 0x55, 0x66, 0x77, 0x88] ++ rest)
+#guard
+  let e := runOp (.CASB .release .W0 .W2 ⟨.X1⟩) { ordered with regs.X0 := 0xffffff11 }
+  loaded e == some 0x11 && stored e == some ([0x08, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88] ++ rest)
+#guard
+  let e := runOp (.CASH .acquireRelease .W0 .W2 ⟨.X1⟩) { ordered with regs.X0 := 0x2211 }
+  loaded e == some 0x2211 && stored e == some ([0x08, 0x07, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88] ++ rest)
+
+/-- The states `e` ends in under each resolution of its unlabelled choices (`writeFailedCAS`'s write is
+`false` under hash 0 and `true` under hash 1). -/
+private def bothRuns (e : Effects) : List (Option MachineData) :=
+  [0, 1].map fun h => (e.run h).toOption.map (·.data)
+
+#guard bothRuns (runOp (.CAS .plain .X0 .X2 ⟨.X1⟩) ordered) == [some matching, some matching]
+#guard bothRuns (runOp (.CASH .plain .W0 .W2 ⟨.X1⟩) { ordered with regs.X0 := 0xffff2212 }) ==
+  [some { ordered with regs.X0 := 0x2211 }, some { ordered with regs.X0 := 0x2211 }]
+#guard !(runOp (.CAS .plain .X0 .X2 ⟨.X1⟩) ordered).deterministic &&
+  (runOp (.CAS .plain .X0 .X2 ⟨.X1⟩) matching).deterministic
+
+/-! Compare and swap pair compares the pair at `[Xn|SP]`, the first register at the lower address, with
+`Rs` and `R(s+1)`, stores `Rt` and `R(t+1)` if both are equal, and loads the pair into `Rs` and `R(s+1)`. -/
+
+private def pairs : MachineData := { ordered with regs := { ordered.regs with
+  X4 := 0x8877665544332211, X5 := 0x00ffeeddccbbaa99, X6 := 0x0102030405060708, X7 := 0x1112131415161718 } }
+
+#guard match (runOp (.CASP .plain .X4 .X5 .X6 .X7 ⟨.X1⟩) pairs).run 0 with
+  | .ok st => st.data.regs == pairs.regs && Mem.loadBytes st.data.dmem 0x1000 16 == some
+    [0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01, 0x18, 0x17, 0x16, 0x15, 0x14, 0x13, 0x12, 0x11]
+  | .error _ => false
+#guard match (runOp (.CASP .acquire .W4 .W5 .W6 .W7 ⟨.SP⟩) { pairs with regs.X5 := 0x88776655 }).run 0 with
+  | .ok st => st.data.regs.X4 == 0x44332211 && st.data.regs.X5 == 0x88776655 &&
+    Mem.loadBytes st.data.dmem 0x1000 16 == some ([0x08, 0x07, 0x06, 0x05, 0x18, 0x17, 0x16, 0x15] ++ rest)
+  | .error _ => false
+#guard bothRuns (runOp (.CASP .release .X4 .X5 .X6 .X7 ⟨.X1⟩) { pairs with regs.X5 := 0 }) ==
+  [some pairs, some pairs]
+
+/-! Every atomic access requires read and write permission for all its bytes before it reads, on every
+continuation. Then its load requires read permission, and each store that it performs requires write
+permission immediately before it: a failed compare and swap writes back only under one of its two
+choices. -/
+
+/-- The permission requirements of `e`, in order (`'r'` read, `'w'` write), resolving its unlabelled
+choices with `h`. -/
+private partial def accessTrace (h : UInt64) : Effects → Option (List (Char × Nat × Nat))
   | .done _ => some []
-  | .require_read_access p ok => (('r', p.lower.val, p.upper.val) :: ·) <$> accessTrace (ok ())
-  | .require_write_access p ok => (('w', p.lower.val, p.upper.val) :: ·) <$> accessTrace (ok ())
+  | .require_read_access p ok => (('r', p.lower.val, p.upper.val) :: ·) <$> accessTrace h (ok ())
+  | .require_write_access p ok => (('w', p.lower.val, p.upper.val) :: ·) <$> accessTrace h (ok ())
+  | @Kraken.Effects.undefined _ _ t cont => accessTrace h (cont (t.from_hash h))
   | _ => none
 
-#guard accessTrace (runOp (.ATOMIC .ADD .plain .X2 .X0 ⟨.X1⟩) ordered) ==
+#guard accessTrace 0 (runOp (.ATOMIC .ADD .plain .X2 .X0 ⟨.X1⟩) ordered) ==
   some [('r', 0x1000, 0x1008), ('w', 0x1000, 0x1008), ('r', 0x1000, 0x1008), ('w', 0x1000, 0x1008)]
-#guard accessTrace (runOp (.ATOMICB .SWP .plain .W2 .W0 ⟨.X1⟩) ordered) ==
+#guard accessTrace 0 (runOp (.ATOMICB .SWP .plain .W2 .W0 ⟨.X1⟩) ordered) ==
   some [('r', 0x1000, 0x1001), ('w', 0x1000, 0x1001), ('r', 0x1000, 0x1001), ('w', 0x1000, 0x1001)]
+#guard accessTrace 0 (runOp (.CASH .plain .W0 .W2 ⟨.X1⟩) { ordered with regs.X0 := 0x2211 }) ==
+  some [('r', 0x1000, 0x1002), ('w', 0x1000, 0x1002), ('r', 0x1000, 0x1002), ('w', 0x1000, 0x1002)]
+#guard accessTrace 0 (runOp (.CAS .plain .X0 .X2 ⟨.X1⟩) ordered) ==
+  some [('r', 0x1000, 0x1008), ('w', 0x1000, 0x1008), ('r', 0x1000, 0x1008)]
+#guard accessTrace 1 (runOp (.CAS .plain .X0 .X2 ⟨.X1⟩) ordered) ==
+  some [('r', 0x1000, 0x1008), ('w', 0x1000, 0x1008), ('r', 0x1000, 0x1008), ('w', 0x1000, 0x1008)]
+#guard accessTrace 0 (runOp (.CASP .plain .X4 .X5 .X6 .X7 ⟨.X1⟩) { pairs with regs.X5 := 0 }) ==
+  some [('r', 0x1000, 0x1010), ('w', 0x1000, 0x1010), ('r', 0x1000, 0x1008), ('r', 0x1008, 0x1010)]
+#guard accessTrace 1 (runOp (.CASP .plain .X4 .X5 .X6 .X7 ⟨.X1⟩) { pairs with regs.X5 := 0 }) ==
+  some [('r', 0x1000, 0x1010), ('w', 0x1000, 0x1010), ('r', 0x1000, 0x1008), ('r', 0x1008, 0x1010),
+    ('w', 0x1000, 0x1008), ('w', 0x1008, 0x1010)]
+#guard accessTrace 0 (runOp (.CASP .plain .W4 .W5 .W6 .W7 ⟨.X1⟩) { pairs with regs.X5 := 0x88776655 }) ==
+  some [('r', 0x1000, 0x1008), ('w', 0x1000, 0x1008), ('r', 0x1000, 0x1004), ('r', 0x1004, 0x1008),
+    ('w', 0x1000, 0x1004), ('w', 0x1004, 0x1008)]
 
-/-! An atomic access at an address that is not a multiple of its size raises an Alignment fault, before
-any access. With `sp` as the base, `sp`'s own alignment is checked
+/-! An atomic access at an address that is not a multiple of its size (twice the register size for a
+pair) raises an Alignment fault, before any access. With `sp` as the base, `sp`'s own alignment is checked
 first. -/
 
 #guard [(runOp (.ATOMIC .ADD .plain .X2 .X0 ⟨.X1⟩) { ordered with regs.X1 := 0x1004 }, 0x1004#64, 8),
-    (runOp (.ATOMIC .CLR .plain .W2 .W0 ⟨.X1⟩) { ordered with regs.X1 := 0x1002 }, 0x1002#64, 4),
-    (runOp (.ATOMICH .SWP .plain .W2 .W0 ⟨.X1⟩) { ordered with regs.X1 := 0x1001 }, 0x1001#64, 2)].all fun
+    (runOp (.ATOMICH .SWP .plain .W2 .W0 ⟨.X1⟩) { ordered with regs.X1 := 0x1001 }, 0x1001#64, 2),
+    (runOp (.CAS .plain .W0 .W2 ⟨.X1⟩) { ordered with regs.X1 := 0x1002 }, 0x1002#64, 4),
+    (runOp (.CASP .plain .X4 .X5 .X6 .X7 ⟨.X1⟩) { pairs with regs.X1 := 0x1008 }, 0x1008#64, 16),
+    (runOp (.CASP .plain .W4 .W5 .W6 .W7 ⟨.X1⟩) { pairs with regs.X1 := 0x1004 }, 0x1004#64, 8)].all fun
   | (.alignment_fault addr bytes, addr', bytes') => addr == addr' && bytes == bytes'
   | _ => false
 
 #guard [runOp (.ATOMICB .SET .plain .W2 .W0 ⟨.X1⟩) { ordered with regs.X1 := 0x1003 },
-    runOp (.ATOMICH .EOR .plain .W2 .W0 ⟨.X1⟩) { ordered with regs.X1 := 0x1006 }].all fun e =>
+    runOp (.CASH .plain .W0 .W2 ⟨.X1⟩) { ordered with regs.X1 := 0x1006 },
+    runOp (.CASP .plain .W4 .W5 .W6 .W7 ⟨.X1⟩) { pairs with regs.X1 := 0x1008 }].all fun e =>
   (e.run 0).toOption.isSome
 
-#guard [runOp (.ATOMIC .ADD .plain .X2 .X0 ⟨.SP⟩) { ordered with regs.SP := 0x1008 },
+#guard [runOp (.CASP .plain .X4 .X5 .X6 .X7 ⟨.SP⟩) { pairs with regs.SP := 0x1008 },
     runOp (.ATOMICB .ADD .plain .W2 .W0 ⟨.SP⟩) { ordered with regs.SP := 0x1001 }].all fun
   | .unaligned_sp sp => sp == 0x1008#64 || sp == 0x1001#64
   | _ => false

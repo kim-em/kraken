@@ -465,12 +465,42 @@ permission, as Kraken's loads and stores do. -/
         require_access require_write_access addr (UInt64.ofNat bytes) (fun _unit =>
           body addr))))
 
+/-- A compare and swap whose comparison fails may or may not write back the value it read (Arm ARM
+`MemAtomic`, `Unpredictable_WRITEFAILEDCAS`), which leaves the same bytes either way. The choice is
+unlabelled. Only the write requires write permission of its own. -/
+@[kstep] def writeFailedCAS (s : MachineData) (write : (MachineData → Effects) → Effects)
+    (ret : MachineData → Effects) : Effects :=
+  .undefined fun written : Bool => if written then write ret else ret s
+
 /-- `ld<op>` and `swp` on `w` at `[Xn|SP]`: reads `old`, stores `op.apply old v`, and returns `old`. -/
 @[kstep] def BaseAddrExpr.interpAtomicOp {w : MemWidth} (mem : BaseAddrExpr) (s : MachineData) (op : AtomicOp)
     (v : w.type) (ret : w.type → MachineData → Effects) : Effects :=
   mem.interpAtomic s w.bytes (fun addr =>
     s.load addr w (fun old s' =>
       s'.store addr (w := w) (op.apply old v) (ret old)))
+
+/-- Compare and swap on `w` at `[Xn|SP]`: reads `old`, stores `new` if `old = cmp`, and returns `old`. -/
+@[kstep] def BaseAddrExpr.interpCAS {w : MemWidth} (mem : BaseAddrExpr) (s : MachineData) (cmp new : w.type)
+    (ret : w.type → MachineData → Effects) : Effects :=
+  mem.interpAtomic s w.bytes (fun addr =>
+    s.load addr w (fun old s' =>
+      if old == cmp then s'.store addr (w := w) new (ret old)
+      else writeFailedCAS s' (s'.store addr (w := w) old) (ret old)))
+
+/-- Compare and swap pair on two `w` values at `[Xn|SP]`, a single access of twice their size: reads
+`old1` and `old2` (at the higher address), stores `new1` and `new2` if they equal `cmp1` and `cmp2`,
+and returns them. -/
+@[kstep] def BaseAddrExpr.interpCASP {w : MemWidth} (mem : BaseAddrExpr) (s : MachineData)
+    (cmp1 cmp2 new1 new2 : w.type) (ret : w.type → w.type → MachineData → Effects) : Effects :=
+  mem.interpAtomic s (2 * w.bytes) (fun addr =>
+    let addr2 := addr + w.bytesv
+    s.load addr w (fun old1 s' =>
+      s'.load addr2 w (fun old2 s'' =>
+        if old1 == cmp1 && old2 == cmp2 then
+          s''.store addr (w := w) new1 (fun s''' => s'''.store addr2 (w := w) new2 (ret old1 old2))
+        else
+          writeFailedCAS s'' (fun k => s''.store addr (w := w) old1 (fun s''' => s'''.store addr2 (w := w) old2 k))
+            (ret old1 old2))))
 
 @[kstep] def Literal.interpLoad [Labels] {w : MemWidth} (expr : Literal) (s : MachineData) (p : Std.Rco Int64) (ret : w.type → MachineData → Effects) : Effects :=
   match expr with
@@ -667,6 +697,21 @@ set_option maxHeartbeats 1000000
   | .ATOMICH op _ src dst mem =>
     mem.interpAtomicOp (w := .W16) s op ((s.regs.getRegOrZr src).take MemWidth.W16.bits) (fun old s' =>
       s'.setRegOrZr dst (old.zeroExtend RegWidth.W32.bits) next)
+  | .CAS _ cmp new mem =>
+    mem.interpCAS (w := w) s (s.regs.getRegOrZr cmp) (s.regs.getRegOrZr new) (fun old s' =>
+      s'.setRegOrZr cmp old next)
+  | .CASB _ cmp new mem =>
+    mem.interpCAS (w := .W8) s ((s.regs.getRegOrZr cmp).take MemWidth.W8.bits)
+      ((s.regs.getRegOrZr new).take MemWidth.W8.bits) (fun old s' =>
+        s'.setRegOrZr cmp (old.zeroExtend RegWidth.W32.bits) next)
+  | .CASH _ cmp new mem =>
+    mem.interpCAS (w := .W16) s ((s.regs.getRegOrZr cmp).take MemWidth.W16.bits)
+      ((s.regs.getRegOrZr new).take MemWidth.W16.bits) (fun old s' =>
+        s'.setRegOrZr cmp (old.zeroExtend RegWidth.W32.bits) next)
+  | .CASP _ cmp1 cmp2 new1 new2 mem =>
+    mem.interpCASP (w := w) s (s.regs.getRegOrZr cmp1) (s.regs.getRegOrZr cmp2)
+      (s.regs.getRegOrZr new1) (s.regs.getRegOrZr new2) (fun old1 old2 s' =>
+        s'.setRegOrZr cmp1 old1 (fun s'' => s''.setRegOrZr cmp2 old2 next))
   | .LDAR dst src | .LDAPR dst src =>
     src.interpLoad (w := w) s (fun val s' => s'.setRegOrZr dst val next)
   | .LDARB dst src | .LDAPRB dst src =>

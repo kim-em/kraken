@@ -1185,12 +1185,23 @@ def elabAtomicOp (stx : TSyntax `aarch64_atomic_op) : AArch64ElabM Expr := withR
   let (stem, sfx) ← splitSuffixed stx
   let some (order, size) := splitAtomicSuffix? sfx | throwError "invalid atomic memory operation mnemonic"
   let order := toExpr order
+  if stem == "cas" then
+    match size with
+    | "" => return mkApp (← mkAppWidth (mkConst ``Operation.CAS)) order
+    | "b" => requireWidth .W32; return mkApp (mkConst ``Operation.CASB) order
+    | _ => requireWidth .W32; return mkApp (mkConst ``Operation.CASH) order
   let some op := [AtomicOp.ADD, .CLR, .EOR, .SET, .SWP].find? (toString · == stem)
     | throwError "invalid atomic memory operation mnemonic"
   match size with
   | "" => return mkApp2 (← mkAppWidth (mkConst ``Operation.ATOMIC)) (toExpr op) order
   | "b" => requireWidth .W32; return mkApp2 (mkConst ``Operation.ATOMICB) (toExpr op) order
   | _ => requireWidth .W32; return mkApp2 (mkConst ``Operation.ATOMICH) (toExpr op) order
+
+/-- The ordering of an `aarch64_casp_op`. -/
+def elabCaspOrder (stx : TSyntax `aarch64_casp_op) : AArch64ElabM Expr := withRef stx do
+  let some (order, "") := splitAtomicSuffix? (← splitSuffixed stx).2
+    | throwError "invalid compare and swap pair mnemonic"
+  return toExpr order
 
 /-- The `Operation` constructor of an `aarch64_pair_op`, applied to the operand width when it takes one,
     together with the width of each memory access (if determined) and whether it is a load. -/
@@ -1733,6 +1744,10 @@ def elabInstr (stx : TSyntax `aarch64_instr) : AArch64ElabM Expr := withRef stx 
     let rt ← elabRegOrZr rt
     let mk ← elabAtomicOp op
     mkInstr (mkApp3 mk rs rt (← elabBaseMem m))
+  | `(aarch64_instr| $op:aarch64_casp_op $rs1:aarch64_reg, $rs2:aarch64_reg, $rt1:aarch64_reg, $rt2:aarch64_reg, $m:aarch64_mem) =>
+    let regs ← #[rs1, rs2, rt1, rt2].mapM elabRegOrZr
+    let order ← elabCaspOrder op
+    mkInstr (mkAppN (← mkAppWidth (mkConst ``Operation.CASP)) (#[order] ++ regs ++ #[← elabBaseMem m]))
   | `(aarch64_instr| mov $rd:aarch64_reg, $rn:aarch64_reg) =>
     elabMovReg rd rn
   | `(aarch64_instr| mov $rd:aarch64_reg, $i:aarch64_imm) =>

@@ -818,7 +818,7 @@ private def delabAtomic (stem : String) (orderIdx : Nat) (size : String) (rsIdx 
   let m ← withNaryArg (rsIdx + 2) delabBaseAddr
   `(aarch64_instr| $op:aarch64_atomic_op $rs:aarch64_reg, $rt:aarch64_reg, $m:aarch64_mem)
 
-/-- Delaborate an atomic memory operation (`ld<op>` or `swp`) into an `aarch64_instr`. -/
+/-- Delaborate an atomic memory operation (`ld<op>`, `swp`, `cas` or `casp`) into an `aarch64_instr`. -/
 private def delabAtomicOp : DelabM (TSyntax `aarch64_instr) := do
   match_expr ← getExpr with
   | Operation.ATOMIC _ op _ _ _ _ =>
@@ -830,6 +830,18 @@ private def delabAtomicOp : DelabM (TSyntax `aarch64_instr) := do
   | Operation.ATOMICH op _ _ _ _ =>
     let some op := evalAtomicOp? op | failure
     delabAtomic (toString op) 1 "h" 2
+  | Operation.CAS _ _ _ _ _ => delabAtomic "cas" 1 "" 2
+  | Operation.CASB _ _ _ _  => delabAtomic "cas" 0 "b" 1
+  | Operation.CASH _ _ _ _  => delabAtomic "cas" 0 "h" 1
+  | Operation.CASP _ order _ _ _ _ _ =>
+    let some order := evalAtomicOrder? order | failure
+    let op := mkSuffixed `aarch64_casp_op "casp" (toString order)
+    let rs1 ← withNaryArg 2 delabRegOrZr
+    let rs2 ← withNaryArg 3 delabRegOrZr
+    let rt1 ← withNaryArg 4 delabRegOrZr
+    let rt2 ← withNaryArg 5 delabRegOrZr
+    let m ← withNaryArg 6 delabBaseAddr
+    `(aarch64_instr| $op:aarch64_casp_op $rs1:aarch64_reg, $rs2:aarch64_reg, $rt1:aarch64_reg, $rt2:aarch64_reg, $m:aarch64_mem)
   | _ => failure
 
 /-- Delaborate an arithmetic, multiply, division or variable-shift `Operation` constructor. -/

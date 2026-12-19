@@ -250,7 +250,7 @@ info: ⸨prog|
 #guard_msgs (whitespace := lax) in
 #check ⸨prog| ldpsw x0, x1, [sp, #8] ⸩
 
--- Test: atomic memory operations (FEAT_LSE)
+-- Test: atomic memory operations, compare and swap, and compare and swap pair (FEAT_LSE)
 theorem test_atomic :
   ⸨prog|
     ldadd x0, x1, [x2]
@@ -258,19 +258,29 @@ theorem test_atomic :
     ldeorlb w5, wzr, [x6]
     ldsetalh wzr, w7, [x8]
     swpal xzr, x9, [sp]
+    casa x10, x11, [x12]
+    caslb w13, w14, [sp]
+    cash w15, w16, [x17, #0]
+    casp x0, x1, x2, x3, [x4]
+    caspal w30, wzr, w6, w7, [sp]
   ⸩ = [.instr ⟨.W64, .ATOMIC .ADD .plain .X0 .X1 ⟨.X2⟩⟩,
        .instr ⟨.W32, .ATOMIC .CLR .acquire .W3 .W4 ⟨.SP⟩⟩,
        .instr ⟨.W32, .ATOMICB .EOR .release .W5 .WZR ⟨.X6⟩⟩,
        .instr ⟨.W32, .ATOMICH .SET .acquireRelease .WZR .W7 ⟨.X8⟩⟩,
-       .instr ⟨.W64, .ATOMIC .SWP .acquireRelease .XZR .X9 ⟨.SP⟩⟩] := rfl
+       .instr ⟨.W64, .ATOMIC .SWP .acquireRelease .XZR .X9 ⟨.SP⟩⟩,
+       .instr ⟨.W64, .CAS .acquire .X10 .X11 ⟨.X12⟩⟩,
+       .instr ⟨.W32, .CASB .release .W13 .W14 ⟨.SP⟩⟩,
+       .instr ⟨.W32, .CASH .plain .W15 .W16 ⟨.X17⟩⟩,
+       .instr ⟨.W64, .CASP .plain .X0 .X1 .X2 .X3 ⟨.X4⟩⟩,
+       .instr ⟨.W32, .CASP .acquireRelease .W30 .WZR .W6 .W7 ⟨.SP⟩⟩] := rfl
 
 /-- info: fun a =>
   ⸨prog|
     ldsetlb w0, w1, [x2]
-    ldeora x4, x5, ❰a❱⸩ : BaseAddrExpr → List Directive -/
+    caspa x4, x5, x6, x7, ❰a❱⸩ : BaseAddrExpr → List Directive -/
 #guard_msgs (whitespace := lax) in
 #check fun a => ([.instr ⟨.W32, .ATOMICB .SET .release .W0 .W1 ⟨.X2⟩⟩,
-  .instr ⟨.W64, .ATOMIC .EOR .acquire .X4 .X5 a⟩] : List Directive)
+  .instr ⟨.W64, .CASP .acquire .X4 .X5 .X6 .X7 a⟩] : List Directive)
 
 /-- error: requires 32-bit registers (got 64-bit) -/
 #guard_msgs in
@@ -278,7 +288,7 @@ theorem test_atomic :
 
 /-- error: expected w64 register, got w32 -/
 #guard_msgs in
-#check ⸨prog| ldclr x0, w1, [x2] ⸩
+#check ⸨prog| cas x0, w1, [x2] ⸩
 
 /-- error: expected #0 offset -/
 #guard_msgs in
@@ -293,7 +303,13 @@ run_meta do
       (s!"{mn}{sfx} x0, x1, [x2]", ⟨.W64, .ATOMIC op o .X0 .X1 ⟨.X2⟩⟩),
       (s!"{mn}{sfx} w0, w1, [x2]", ⟨.W32, .ATOMIC op o .W0 .W1 ⟨.X2⟩⟩),
       (s!"{mn}{sfx}b w0, w1, [x2]", ⟨.W32, .ATOMICB op o .W0 .W1 ⟨.X2⟩⟩),
-      (s!"{mn}{sfx}h w0, w1, [x2]", ⟨.W32, .ATOMICH op o .W0 .W1 ⟨.X2⟩⟩)])
+      (s!"{mn}{sfx}h w0, w1, [x2]", ⟨.W32, .ATOMICH op o .W0 .W1 ⟨.X2⟩⟩)]) ++ [
+      (s!"cas{sfx} x0, x1, [x2]", ⟨.W64, .CAS o .X0 .X1 ⟨.X2⟩⟩),
+      (s!"cas{sfx} w0, w1, [x2]", ⟨.W32, .CAS o .W0 .W1 ⟨.X2⟩⟩),
+      (s!"cas{sfx}b w0, w1, [x2]", ⟨.W32, .CASB o .W0 .W1 ⟨.X2⟩⟩),
+      (s!"cas{sfx}h w0, w1, [x2]", ⟨.W32, .CASH o .W0 .W1 ⟨.X2⟩⟩),
+      (s!"casp{sfx} x0, x1, x2, x3, [x4]", ⟨.W64, .CASP o .X0 .X1 .X2 .X3 ⟨.X4⟩⟩),
+      (s!"casp{sfx} w0, w1, w2, w3, [x4]", ⟨.W32, .CASP o .W0 .W1 .W2 .W3 ⟨.X4⟩⟩)]
   for (s, i) in cases do
     unless (← Meta.parse s) == [.instr i] do throwError s!"`{s}` does not parse to {repr i}"
 

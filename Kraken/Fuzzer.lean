@@ -127,7 +127,8 @@ across all runs; returns the resulting state and the flags that disagree.
 
 Resolving to all-zeros and all-ones makes every bit of an `undefined` value differ between the two
 runs. That suffices to expose any dependence on it because `Semantics.lean` only ever stores an
-undefined choice directly into a flag, all flags, or a register, never computes with it. -/
+undefined choice directly into a flag, all flags, or a register, or branches on an undefined `Bool`
+(which the two runs resolve to `false` and `true`), and never computes with it. -/
 def FuzzConfig.stepDeterministic (cfg : FuzzConfig MachineData StatusFlags StateSummary)
     (d : MachineData) (u : UndefFlags) (asmCode : String) : OptionT IO (MachineData × UndefFlags) := do
   let steps ← cfg.parseSteps asmCode

@@ -420,7 +420,7 @@ inductive AtomicOp | ADD | CLR | EOR | SET | SWP
 instance : ToString AtomicOp where
   toString | .ADD => "ldadd" | .CLR => "ldclr" | .EOR => "ldeor" | .SET => "ldset" | .SWP => "swp"
 
-/-- Memory ordering of an atomic memory operation: none, acquire (suffix `a`),
+/-- Memory ordering of an atomic memory operation or compare and swap: none, acquire (suffix `a`),
 release (`l`), or both (`al`). -/
 inductive AtomicOrder | plain | acquire | release | acquireRelease
   deriving Repr, BEq, DecidableEq, Hashable, Lean.ToExpr
@@ -453,11 +453,16 @@ inductive Operation : RegWidth → Type
   | LDURSW (dst : RegOrZr .W64) (src : UnscaledAddrExpr) : Operation .W64
   | LDPSW (dst1 : RegOrZr .W64) (dst2 : RegOrZr .W64) (src : AddrExpr) : Operation .W64
   --
-  -- Atomic memory operations (FEAT_LSE) `ld<op>` and `swp` at `[Xn|SP]` (`src` is `Rs`, `dst` is `Rt`),
-  -- whose ordering has no effect in Kraken's sequential model.
+  -- Atomic memory operations (FEAT_LSE) at `[Xn|SP]`, whose ordering has no effect in Kraken's
+  -- sequential model: `ld<op>` and `swp` (`src` is `Rs`, `dst` is `Rt`), compare and swap (`cmp` is
+  -- `Rs`, `new` is `Rt`), and compare and swap pair (`Rs`, `R(s+1)`, `Rt`, `R(t+1)`).
   | ATOMIC {w} (op : AtomicOp) (order : AtomicOrder) (src : RegOrZr w) (dst : RegOrZr w) (addr : BaseAddrExpr) : Operation w
   | ATOMICB (op : AtomicOp) (order : AtomicOrder) (src : RegOrZr .W32) (dst : RegOrZr .W32) (addr : BaseAddrExpr) : Operation .W32
   | ATOMICH (op : AtomicOp) (order : AtomicOrder) (src : RegOrZr .W32) (dst : RegOrZr .W32) (addr : BaseAddrExpr) : Operation .W32
+  | CAS {w} (order : AtomicOrder) (cmp : RegOrZr w) (new : RegOrZr w) (addr : BaseAddrExpr) : Operation w
+  | CASB (order : AtomicOrder) (cmp : RegOrZr .W32) (new : RegOrZr .W32) (addr : BaseAddrExpr) : Operation .W32
+  | CASH (order : AtomicOrder) (cmp : RegOrZr .W32) (new : RegOrZr .W32) (addr : BaseAddrExpr) : Operation .W32
+  | CASP {w} (order : AtomicOrder) (cmp1 cmp2 new1 new2 : RegOrZr w) (addr : BaseAddrExpr) : Operation w
   --
   -- Load-acquire, load-acquire RCpc (FEAT_LRCPC) and store-release (ordinary accesses in Kraken's
   -- sequential model).

@@ -54,9 +54,10 @@ memory operations (FEAT_LSE), which `qemu-aarch64`'s default CPU implements. The
 `QEMU_CPU=cortex-a55`, which implements both but not FEAT_LSE2, as Kraken models. The alignment tests of the
 atomic memory operations run on `cortex-a55`.
 
-The fuzzer's initial state (zero registers, `0xff` memory) would leave some atomic operations
-byte-identical, so `test_*_readback.S` seed their operands: each atomic operation changes every byte it
-stores.
+The fuzzer's initial state (zero registers, `0xff` memory) would send nearly every compare and swap down
+its failed-comparison path, and leave some atomic operations byte-identical, so `test_*_readback.S` seed
+their operands: each atomic operation changes every byte it stores, and each compare and swap whose
+comparison succeeds checks that it stored the new value, reaching `udf` otherwise.
 
 Kraken's initial state has no pointer authentication (`MachineData.pauth = none`), like
 `qemu-aarch64`'s default CPU, on which `paciasp`/`autiasp` are `nop`s. `test_pac_hints.S` only

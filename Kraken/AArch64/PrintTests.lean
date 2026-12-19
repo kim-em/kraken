@@ -28,6 +28,8 @@ def corpus : List String := [
   "ldur x0, [x1, #-8]", "stur w2, [x3, #13]",
   "ldp x0, x1, [sp, #16]", "ldp w2, w3, [x4, #-16]!", "stp x5, x6, [sp], #32",
   "ldadd x0, x1, [x2]", "ldclra w3, w4, [sp]", "ldeoralb w5, wzr, [x6]", "swplh w7, w8, [x9]",
+  "cas xzr, x0, [x1]", "casal w2, w3, [sp]", "casab w4, w5, [x6]", "caslh w7, w8, [x9]",
+  "casp x0, x1, x2, x3, [x4]", "caspl w30, wzr, w6, w7, [sp]",
   "ldar x0, [sp]", "ldar w1, [x2]", "ldarb w3, [x4]", "ldarh w5, [sp]",
   "ldapr x0, [x1]", "ldapr w2, [sp]", "ldaprb w3, [x4]", "ldaprh w5, [sp]",
   "stlr xzr, [x6]", "stlr w7, [sp]", "stlrb w8, [x9]", "stlrh w10, [x11]",
@@ -102,7 +104,8 @@ run_meta do
 -- Every atomic memory operation mnemonic, at every ordering and size, prints as written.
 run_meta do
   for o in ["", "a", "l", "al"] do
-    let lines := ["ldadd", "ldclr", "ldeor", "ldset", "swp"].flatMap fun mn =>
-      [s!"{mn}{o} x0, x1, [x2]", s!"{mn}{o} w0, w1, [sp]", s!"{mn}{o}b w0, wzr, [x2]", s!"{mn}{o}h wzr, w1, [x2]"]
+    let lines := ["ldadd", "ldclr", "ldeor", "ldset", "swp", "cas"].flatMap (fun mn =>
+      [s!"{mn}{o} x0, x1, [x2]", s!"{mn}{o} w0, w1, [sp]", s!"{mn}{o}b w0, wzr, [x2]", s!"{mn}{o}h wzr, w1, [x2]"]) ++
+      [s!"casp{o} x0, x1, x2, x3, [x4]", s!"casp{o} w30, wzr, w2, w3, [sp]"]
     for s in lines do
       unless print (← Meta.parse s) == s do throwError s!"`{s}` prints as `{print (← Meta.parse s)}`"
