@@ -44,12 +44,14 @@ Kraken's: a final state among those `krakenrunner_aarch64 --outcomes` lists, or 
 `--outcomes` follows every resolution of the labelled outcomes and of the choices of a `Bool`, up to 12 in
 a run, and resolves the UNKNOWN values to all zeros and to all ones (`alt`): QEMU's state must agree with
 a listed state wherever the two resolutions agree. That is sound only if no instruction reads an UNKNOWN
-value, so an instruction that names a register holding one, or loads a byte holding one, is an error
+value, so an instruction that reads a register holding one, or loads a byte holding one, is an error
 of the whole test ("The outcome depends on an UNKNOWN value"); so are more than 12 choices, more than
 1000 instructions, and, as in the fuzzer, any access outside the stack mapping. A test must therefore
-not use a mismatched store-exclusive's status or data. A fault QEMU raises is an Alignment fault for a
-`SIGBUS` with `si_code` `BUS_ADRALN`, and a Data Abort (`Effects.data_abort`) for one with any other.
-`# QEMU CPU:` may
+not use a mismatched store-exclusive's status or data, though it may overwrite them. The registers an
+instruction reads are those it names, except those it only writes, and its implicit ones
+(`krakenrunner_aarch64 --check-reads`, which `fuzz_aarch64.py` runs first, checks them against the
+semantics). A fault QEMU raises is an Alignment fault for a `SIGBUS` with `si_code` `BUS_ADRALN`, and a
+Data Abort (`Effects.data_abort`) for one with any other. `# QEMU CPU:` may
 then list several CPU models, and the test runs on each: the misaligned store-exclusives run on every
 QEMU model that implements the exclusives but not FEAT_LSE2.
 ```assembly

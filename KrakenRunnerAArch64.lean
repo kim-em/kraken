@@ -7,6 +7,7 @@ Usage: krakenrunner_aarch64 <assembly.S> [init_regs.json]
        krakenrunner_aarch64 --outcomes <assembly.S> [init_regs.json]  (every outcome of a run with choices)
        krakenrunner_aarch64 --generate < request.json         (random sequences that Kraken deems deterministic)
        krakenrunner_aarch64 --batch < sequences.json            (predict final states for a JSON array of sequences)
+       krakenrunner_aarch64 --check-reads <seed> <count>        (check the registers each instruction reads)
 
 Arguments:
 - assembly.S: Assembly source file
@@ -23,6 +24,7 @@ import Kraken.AArch64.Print
 import Kraken.AArch64.Semantics
 import Kraken.Fuzzer
 meta import Kraken.Fuzzer
+public meta import Lean.Elab.Term
 
 open Lean Kraken.Fuzzer Kraken.AArch64
 
@@ -156,11 +158,47 @@ def Resolution.run (r : Resolution) (reads : List (Nat × Nat)) :
 /-- The error of a run in which an instruction may read an UNKNOWN value. -/
 def readsUnknown : String := "The outcome depends on an UNKNOWN value"
 
-/-- The general-purpose registers that `text` names, `x<n>` or `w<n>`, by number. -/
+/-- The general-purpose registers that `text` names, `x<n>` or `w<n>`, by number, and `sp` or `wsp` as 31. -/
 def namedRegs (text : String) : List Nat :=
   (text.split (fun c => !c.isAlphanum)).toList.filterMap fun tok =>
     let tok := tok.toString
-    if tok.startsWith "x" || tok.startsWith "w" then (tok.drop 1).toString.toNat? else none
+    if tok == "sp" || tok == "wsp" then some 31
+    else if tok.startsWith "x" || tok.startsWith "w" then (tok.drop 1).toString.toNat? else none
+
+open Elab Term in
+/-- `op`, an `Operation`, with each register it only writes replaced by `zr _` in a `RegOrZr` and by
+`sp _` in a `RegOrSp`. Those are its fields named `dst`, `dst1`, `dst2` and `status`, except in `bfm` and
+`movk`, which also read `dst`. -/
+elab "replace_dsts% " zr:term:max sp:term:max op:term:max : term <= ty => do
+  let alts ← (← getConstInfoInduct ``Operation).ctors.toArray.mapM fun c => do
+    let fields ← Meta.forallTelescope (← getConstInfoCtor c).type fun xs _ => xs.mapM fun x => do
+      let d ← x.fvarId!.getDecl
+      return (d.userName, d.type.getAppFn.constName?)
+    let vars : Array Term := fields.mapIdx fun i _ => mkIdent (.mkSimple s!"x{i}")
+    let args ← (fields.zip vars).mapM fun ((n, ty), v) =>
+      if c == ``Operation.BFM || c == ``Operation.MOVK || ![`dst, `dst1, `dst2, `status].contains n then pure v
+      else if ty == some ``RegOrZr then `($zr _)
+      else if ty == some ``RegOrSp then `($sp _)
+      else pure v
+    `(Lean.Parser.Term.matchAltExpr| | @$(mkIdent c):ident $vars* => @$(mkIdent c):ident $args*)
+  elabTerm (← `(match $op:term with $alts:matchAlt*)) ty
+
+/-- `op` with each register it only writes replaced by `zr _` or `sp _` (`replace_dsts%`). -/
+def Kraken.AArch64.Operation.replaceDsts (zr : ∀ w, RegOrZr w) (sp : ∀ w, RegOrSp w) {w} (op : Operation w) : Operation w :=
+  replace_dsts% zr sp op
+
+/-- The general-purpose registers `i` reads, by number (31 for `sp`): those it names, other than those it
+only writes, and the implicit ones, `x30` of `ret`, and `x30` and `sp` of the pointer authentication of
+`x30`. The registers it names that it only writes are those it names with them replaced by `xzr` and
+`sp`, but not with them replaced by `x0`. -/
+def Kraken.AArch64.Instr.reads (i : Instr) : List Nat :=
+  let named (zr : ∀ w, RegOrZr w) (sp : ∀ w, RegOrSp w) :=
+    namedRegs (Print.operation (i.operation.replaceDsts zr sp))
+  let implicit := match i with
+    | ⟨_, .RET t⟩ => if t == .X30 then [30] else []
+    | ⟨_, .RETA _⟩ | ⟨_, .PACISP _⟩ | ⟨_, .AUTISP _⟩ => [30, 31]
+    | _ => []
+  (named (.low .XZR) (.low .SP)).filter (named (.low (.reg .X0)) (.low (.reg .X0))).contains ++ implicit
 
 /-- Where `lo` and `hi` differ: the registers, by number (31 for `sp`), the stack bytes, by address, and
 whether the flags do. -/
@@ -176,7 +214,7 @@ def maxSteps : Nat := 1000
 
 /-- `Executable.eval` from `init`, twice in step, resolving the choices by `labelled` and `branches`, and
 the UNKNOWN values to all zeros (`lo`) and to all ones (`hi`). Where the two states differ, they hold
-UNKNOWN values. So it is an error, `readsUnknown`, for an instruction to name a register that differs,
+UNKNOWN values. So it is an error, `readsUnknown`, for an instruction to read a register that differs,
 to read a byte that differs, or to run while the flags differ, and for the two runs to go different
 ways: Kraken's outcomes are only those in which no instruction reads an UNKNOWN value. -/
 def runPair (exe : Executable) (labelled branches : List Bool) (init : MachineState)
@@ -187,8 +225,10 @@ def runPair (exe : Executable) (labelled branches : List Bool) (init : MachineSt
     if lo.pc != hi.pc then throw readsUnknown
     if until_ lo then return (lo, hi)
     let (regs, bytes, flags) := if lo.data == hi.data then ([], [], false) else differing lo.data hi.data
-    let text := " ".intercalate ((exe.directivesAtAddress lo.pc).map (Print.directive ·.directive))
-    if flags || (namedRegs text).any regs.contains then throw readsUnknown
+    let reads := (exe.directivesAtAddress lo.pc).flatMap fun d => match d.directive with
+      | Kraken.Directive.instr i => i.reads
+      | _ => []
+    if flags || reads.any regs.contains then throw readsUnknown
     match rlo.run [] (Executable.step exe lo .done), rhi.run [] (Executable.step exe hi .done) with
     | .ok (lo', rlo', reads), .ok (hi', rhi', _) =>
       if reads.any fun (a, b) => bytes.any fun x => a ≤ x ∧ x < b then throw readsUnknown
@@ -317,6 +357,43 @@ def runAssembler (path : System.FilePath) : IO IO.Process.Output := do
       return ← IO.Process.output { cmd, args := args ++ #["-o", "/dev/null", path.toString] }
   throw (.userError "no AArch64 assembler found")
 
+/-- The register numbered `i` as in `Instr.reads`. -/
+def regNumbered (i : Nat) : XRegOrSp := if i < 31 then .reg (XReg.ofNat i) else .SP
+
+/-- Checks `Instr.reads` against the semantics, on `count` random instructions from random states, from
+`seed`: setting a register an instruction does not read to another value changes nothing in the outcome
+of its step, with its choices resolved to all zeros and to all ones, but that register, where the
+instruction does not write it. Only the instructions that assemble are checked, as only those are fuzzed.
+The number checked, and those for which that fails, with what they read. -/
+def checkReads (seed count : Nat) : IO (Nat × List String) := do
+  let gen : GenM (Instr × MachineData) := do
+    let i : Instr ← gen
+    let regs ← (List.range 31).foldlM (init := initData.regs) fun regs r => do
+      return regs.setXReg (XReg.ofNat r) (← genInt64 #[8, 16, 32, 64]).toUInt64.toBitVec
+    let sp := stackLocation - 16 * (← nextNat 25).toUInt64
+    return (i, { initData with regs := { regs with SP := sp }, status := StatusFlagBits.ofBits (← nextNat 16).toUInt64 })
+  -- A draw fails where an operand has no generator, as a label.
+  let draws := ((List.range count).foldl (init := ([], mkStdGen seed)) fun (acc, g) _ =>
+    let (x, g) := gen.run.run g
+    (x.toList ++ acc, g)).1
+  let assembled ← filterAssemblable runAssembler (draws.map (Print.instr ·.1)).toArray
+  let draws := draws.filter (assembled.contains <| Print.instr ·.1)
+  letI : Kraken.Labels := ⟨fun _ => none⟩
+  let step (i : Instr) (s : MachineData) (h : UInt64) :=
+    (Directive.interp (.instr i) s ⟨0, 4⟩ (fun s => .done ⟨s, 4⟩) (fun a s => .done ⟨s, a⟩)).run h
+  return (draws.length, draws.filterMap fun (i, s) =>
+    let ok := (List.range 32).all fun r =>
+      i.reads.contains r ||
+      let reg := regNumbered r
+      let v := ~~~(s.regs.getRegOrSp64 reg)
+      [0, -1].all fun h => match step i s h, step i { s with regs := s.regs.setRegOrSp64 reg v } h with
+        | .ok a, .ok b =>
+          a.pc == b.pc && { b.data with regs := b.data.regs.setRegOrSp64 reg (a.data.regs.getRegOrSp64 reg) } == a.data &&
+          (b.data.regs.getRegOrSp64 reg == a.data.regs.getRegOrSp64 reg || b.data.regs.getRegOrSp64 reg == v)
+        | .error e, .error e' => e == e'
+        | _, _ => false
+    if ok then none else some s!"{Print.instr i}: reads {i.reads}")
+
 -- Loads a random 64-bit value into a general-purpose register.
 def genSeed : GenM String := do
   let r := Kraken.AArch64.Print.xreg .W64 (← gen)
@@ -381,6 +458,12 @@ def fuzzConfig : FuzzConfig MachineData StatusFlags StateSummary where
 
 public def main (args : List String) : IO UInt32 := do
   if let some code ← fuzzConfig.handleCli? args then return code
+  if let ["--check-reads", seed, count] := args then
+    let some (seed, count) := (·, ·) <$> seed.toNat? <*> count.toNat? | return 1
+    let (checked, problems) ← checkReads seed count
+    IO.println s!"checked the registers {checked} instructions read"
+    problems.forM IO.eprintln
+    return if problems.isEmpty then 0 else 1
 
   let (allOutcomes, args) := match args with
     | "--outcomes" :: args => (true, args)
