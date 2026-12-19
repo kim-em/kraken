@@ -1845,30 +1845,59 @@ def elabProgram (stx : TSyntax `aarch64_prog) : TermElabM Expr := withRef stx do
 -- Public String Parser/Elaborator & Macros
 -- ============================================================================
 
-/-- Replace AArch64 `// ...` line comments and line-leading `# ...` comments with Lean `--` comments
-    (elsewhere `#` prefixes immediates). -/
-private def replaceAArch64Comments (input : String) : String :=
-  "\n".intercalate <| (replaceLineComments "//" input).splitOn "\n" |>.map fun line =>
-    let code := line.trimAsciiStart.toString
-    if code.startsWith "#" then (line.take (line.length - code.length)).toString ++ "--" ++ (code.drop 1).toString
-    else line
+/-- Replace the AArch64 `// ...` line comment or line-leading `# ...` comment of one line with a Lean `--`
+    comment (elsewhere `#` prefixes immediates). Also the column of the `--` it writes, if any. -/
+private def replaceAArch64LineComment (line : String) : String × Option Nat :=
+  let line' := replaceLineComments "//" line
+  let code := line'.trimAsciiStart.toString
+  if code.startsWith "#" then
+    let ws := line'.length - code.length
+    ((line'.take ws).toString ++ "--" ++ (code.drop 1).toString, some ws)
+  else (line', if line' == line then none else some ((line.splitOn "//").headD "").length)
 
-/-- Whether the assembly code `code` has a Lean comment opener (two minus signs, or a slash and a minus
-    sign) outside antiquotations (`❰t❱`) and string literals, where GNU as and Lean both read it as
-    code. -/
-private def hasCommentOpener (code : String) : Bool :=
-  go code.toList 0 false
-where
-  /-- `depth` antiquotations are open, and a string literal is open if `str`. -/
-  go : List Char → Nat → Bool → Bool
-    | [], _, _ => false
-    | '\\' :: _ :: cs, depth, true => go cs depth true
-    | '"' :: cs, depth, str => go cs depth (!str)
-    | _ :: cs, depth, true => go cs depth true
-    | '❰' :: cs, depth, false => go cs (depth + 1) false
-    | '❱' :: cs, depth, false => go cs (depth - 1) false
-    | '-' :: '-' :: _, 0, false | '/' :: '-' :: _, 0, false => true
-    | _ :: cs, depth, false => go cs depth false
+/-- Replace AArch64 `// ...` line comments and line-leading `# ...` comments with Lean `--` comments. -/
+private def replaceAArch64Comments (input : String) : String :=
+  "\n".intercalate <| input.splitOn "\n" |>.map (replaceAArch64LineComment · |>.1)
+
+/-- Lean's lexical state in an assembly string with Lean comments: `depth` antiquotations (`❰t❱`) and
+    `block` block comments are open, and a string literal is open if `str`. -/
+private structure LexState where
+  depth : Nat := 0
+  str : Bool := false
+  block : Nat := 0
+
+/-- Scan the characters `cs` of a line, from column `j` and in state `s`, after its assembly comment has
+    been replaced with a Lean comment at column `mark`. The state at the end of the line, or `none` if a
+    Lean comment opener (two minus signs, or a slash and a minus sign) is in assembly code, where GNU
+    as reads it as arithmetic: outside antiquotations, string literals and comments. -/
+private def scanLine (mark : Option Nat) : List Char → Nat → LexState → Option LexState
+  | [], _, s => some s
+  | c :: cs, j, s =>
+    if s.block > 0 then
+      match c, cs with
+      | '/', '-' :: cs => scanLine mark cs (j + 2) { s with block := s.block + 1 }
+      | '-', '/' :: cs => scanLine mark cs (j + 2) { s with block := s.block - 1 }
+      | _, cs => scanLine mark cs (j + 1) s
+    else if s.str then
+      match c, cs with
+      | '\\', _ :: cs => scanLine mark cs (j + 2) s
+      | '"', cs => scanLine mark cs (j + 1) { s with str := false }
+      | _, cs => scanLine mark cs (j + 1) s
+    else
+      match c, cs with
+      -- A line comment, which ends the line.
+      | '-', '-' :: _ => if s.depth == 0 && mark != some j then none else some s
+      | '/', '-' :: cs => if s.depth == 0 then none else scanLine mark cs (j + 2) { s with block := 1 }
+      | '"', cs => scanLine mark cs (j + 1) { s with str := true }
+      | '❰', cs => scanLine mark cs (j + 1) { s with depth := s.depth + 1 }
+      | '❱', cs => scanLine mark cs (j + 1) { s with depth := s.depth - 1 }
+      -- Character literals in antiquotations, such as `'"'`.
+      | '\'', cs@('\\' :: _ :: '\'' :: rest) =>
+        if s.depth > 0 then scanLine mark rest (j + 4) s else scanLine mark cs (j + 1) s
+      | '\'', cs@(_ :: '\'' :: rest) =>
+        if s.depth > 0 then scanLine mark rest (j + 3) s else scanLine mark cs (j + 1) s
+      | _, cs => scanLine mark cs (j + 1) s
+termination_by cs => cs.length
 
 /-- Parse and elaborate an AArch64 assembly string into a `Lean.Expr` representing a Kraken `Program`.
     A Lean comment opener (two minus signs, or a slash and a minus sign) in the code of a line is
@@ -1876,10 +1905,12 @@ where
     sign and `1` is `tv-8`), and the Lean parser as a comment. So every Lean comment in the converted
     input is an assembly comment. -/
 public def elabAArch64 (input : String) : TermElabM Expr := do
+  let mut s : LexState := {}
   for (line, i) in (input.splitOn "\n").zipIdx 1 do
-    let code := (line.splitOn "//").headD ""
-    if !code.trimAsciiStart.toString.startsWith "#" && hasCommentOpener code then
-      throwError "line {i}: unsupported Lean comment opener (GNU as reads it as arithmetic)"
+    let (line, mark) := replaceAArch64LineComment line
+    let some s' := scanLine mark line.toList 0 s
+      | throwError "line {i}: unsupported Lean comment opener (GNU as reads it as arithmetic)"
+    s := s'
   elabCategory `aarch64_prog elabProgram (replaceAArch64Comments input)
 
 -- ============================================================================

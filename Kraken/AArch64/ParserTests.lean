@@ -1864,6 +1864,20 @@ local elab "elabAArch64% " s:str : term => elabAArch64 s.getString
 #guard (elabAArch64% "b ❰\"foo--bar\"❱" : List Directive) == [.instr ⟨.W64, .B (.label "foo--bar")⟩]
 #guard (elabAArch64% "b ❰\"a\\\"--\"❱" : List Directive) == [.instr ⟨.W64, .B (.label "a\"--")⟩]
 
+-- The state of antiquotations, string literals and comments carries across lines.
+#guard (elabAArch64% "b ❰(\n  \"tv\" -- comment\n  )❱" : List Directive) == [.instr ⟨.W64, .B (.label "tv")⟩]
+#guard (elabAArch64% "b ❰(/- c\n -- -/ \"tv\")❱" : List Directive) == [.instr ⟨.W64, .B (.label "tv")⟩]
+#guard (elabAArch64% "b ❰(if '\"' == 'a' then \"x\" else \"tv\")❱" : List Directive) ==
+  [.instr ⟨.W64, .B (.label "tv")⟩]
+
+/-- error: line 3: unsupported Lean comment opener (GNU as reads it as arithmetic) -/
+#guard_msgs in
+#check elabAArch64% "b ❰(\n  \"tv\")❱\nadd x0, x0, :tprel_lo12_nc:tv-8--1"
+
+/-- error: line 2: unsupported Lean comment opener (GNU as reads it as arithmetic) -/
+#guard_msgs in
+#check elabAArch64% "b ❰(if '\"' == 'a' then \"x\" else \"tv\")❱\nadd x0, x0, :tprel_lo12_nc:tv-8--1"
+
 -- Assembly comments may contain them.
 #guard (elabAArch64% "add x0, x0, :tprel_lo12_nc:tv+8 // -- /- c" : List Directive) ==
   ⸨prog| add x0, x0, :tprel_lo12_nc:tv+8 ⸩
