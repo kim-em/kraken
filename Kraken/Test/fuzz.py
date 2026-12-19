@@ -88,6 +88,8 @@ def run_fuzzer(asm_tests, as_cmd, ld_cmd, emu_cmd=(), description=None):
         preds = kraken(asm_tests.KRAKEN_RUNNER, "--batch", inp=json.dumps(cases).encode())
         hw_states = run_hardware(asm_tests, cases, as_cmd, ld_cmd, emu_cmd)
         for hw, k in ((hw_states.pop(0), preds.pop(0)), (hw_states.pop(), preds.pop())):
+            if not k["ok"]:
+                raise RuntimeError(f"Kraken cannot run the sentinel `{sentinel}`: {k['error']}")
             if diffs := asm_tests.compare_states(hw, asm_tests.ExecutionState(**k["state"]), []):
                 raise RuntimeError(f"the hardware harness is broken: `{sentinel}` differs from Kraken\n" + "\n".join(diffs))
         for i, (seq, hw, k) in enumerate(zip(seqs, hw_states, preds, strict=True)):
