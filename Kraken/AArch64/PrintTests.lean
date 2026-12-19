@@ -127,3 +127,9 @@ run_meta do
   "sub x0, x1, :lo12:tv@tprel"
 #guard print [.instr ⟨.W64, .LDR .X0 (.addr { base := .X1, off := .imm { imm := .lo12 (.sym .tprel "tv"), index := none } })⟩] ==
   "ldr x0, [x1, :lo12:tv@tprel]"
+
+-- GNU as keeps every character of a quoted name but NUL and newline, which it cannot carry, so a name
+-- with one prints after a backslash, which GNU as rejects.
+#guard print [.instr ⟨.W64, .B (.label "a\tz\r")⟩] == "b \"a\tz\r\""
+#guard print [.instr ⟨.W64, .B (.label "a\nz")⟩] == "b \\\"a\\nz\""
+#guard print [.label "a\x00z"] == "\\\"a\\0z\":"

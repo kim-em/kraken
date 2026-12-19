@@ -33,10 +33,17 @@ def regOrZr {w} : RegOrZr w → String
   | .low .XZR .W64 => "xzr"
 
 /-- A symbol name as GNU as reads it: as is if it is an identifier (`Kraken.Parser.isAsmIdent`), and
-otherwise quoted, with `\` and `"` escaped (`"tv+4"`, which unquoted would be `tv` plus 4). -/
+otherwise quoted, with `\` and `"` escaped (`"tv+4"`, which unquoted would be `tv` plus 4). GNU as 2.46
+keeps every other character of a quoted name except NUL and newline, and has no escape for those, so a
+name containing one is printed quoted after a backslash, with `\0` and `\n` for them, which GNU as
+rejects in every operand and label definition. -/
 def symbol (l : Label) : String :=
   if Kraken.Parser.isAsmIdent l then l else
-  "\"" ++ String.join (l.toList.map fun c => if c == '\\' || c == '"' then s!"\\{c}" else c.toString) ++ "\""
+  let esc (c : Char) : String :=
+    if c == '\\' || c == '"' then s!"\\{c}" else if c == '\n' then "\\n"
+    else if c == '\x00' then "\\0" else c.toString
+  let quoted := "\"" ++ String.join (l.toList.map esc) ++ "\""
+  if l.any (fun c => c == '\n' || c == '\x00') then "\\" ++ quoted else quoted
 
 def symModifier : SymModifier → String
   | .got => "got" | .gottprel => "gottprel" | .tlsdesc => "tlsdesc" | .tprel => "tprel"
