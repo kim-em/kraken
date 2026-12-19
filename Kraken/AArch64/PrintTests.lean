@@ -76,6 +76,8 @@ def corpus : List String := [
   "adr x0, main", "adr x1, #4096", "adrp x0, main", "adrp x0, :pg_hi21:main",
   "adrp x0, :got:foo", "ldr x0, [x0, :got_lo12:foo]", "str x1, [x0, :got_lo12:foo]",
   "add x0, x1, :tprel_hi12:tv, lsl #12", "add w0, w0, :tprel_lo12_nc:tv",
+  "add x0, x1, :tprel_hi12:tv+16, lsl #12", "add x0, x0, :tprel_lo12_nc:tv-8",
+  "add sp, sp, :tprel_lo12_nc:tv+0", "add x0, x0, :tprel_lo12_nc:tv-9223372036854775807",
   "adrp x0, :gottprel:tv", "ldr x0, [x0, :gottprel_lo12:tv]",
   "adrp x0, :tlsdesc:tv", "ldr x1, [x0, :tlsdesc_lo12:tv]", "add x0, x0, :tlsdesc_lo12:tv",
   ".tlsdesccall tv\nblr x1",
@@ -116,3 +118,37 @@ run_meta do
       [s!"casp{o} x0, x1, x2, x3, [x4]", s!"casp{o} w30, wzr, w2, w3, [sp]"]
     for s in lines do
       unless print (← Meta.parse s) == s do throwError s!"`{s}` prints as `{print (← Meta.parse s)}`"
+
+-- A symbol name that is not an identifier is quoted, as GNU as reads it: unquoted, `tv+4` would be
+-- `tv` plus 4. The parser reads only identifiers, so these programs are outside its image.
+#guard print [.label "a-b", .instr ⟨.W64, .B (.label "a-b")⟩] == "\"a-b\":\nb \"a-b\""
+#guard print [.instr ⟨.W64, .ADRP .X0 (.pg_hi21 (.sym .got "a b"))⟩] == "adrp x0, :got:\"a b\""
+#guard print [.instr ⟨.W64, .ADD_e .X0 .X0 (.imm { imm := .lo12 (.label "a-b"), shift := .S0 })⟩] ==
+  "add x0, x0, :lo12:\"a-b\""
+#guard print [.instr ⟨.W64, .ADD_e .X0 .X0
+    (.imm { imm := .lo12 (.add (.sym .tprel "tv+4") (.int64 8)), shift := .S0 })⟩] ==
+  "add x0, x0, :tprel_lo12_nc:\"tv+4\"+8"
+#guard print [.instr ⟨.W64, .BLR_tlsdesc "t-v" .X1⟩] == ".tlsdesccall \"t-v\"\nblr x1"
+#guard print [.instr ⟨.W64, .B (.label "a\"b\\c")⟩] == "b \"a\\\"b\\\\c\""
+
+-- The local-exec operators are printed only where GNU as encodes them as the AST is: in `add`, with
+-- `lsl #12` on `:tprel_hi12:` and no shift on `:tprel_lo12_nc:`. Elsewhere the printed form is one
+-- that GNU as rejects (GNU as would set the shift of an unshifted `:tprel_hi12:`, and gives a load
+-- offset a relocation that drops the low bits).
+#guard print [.instr ⟨.W64, .ADD_e .X0 .X1 (.imm { imm := .hi12 (.sym .tprel "tv"), shift := .S0 })⟩] ==
+  "add x0, x1, :hi12:tv@tprel"
+#guard print [.instr ⟨.W64, .ADD_e .X0 .X1
+    (.imm { imm := .hi12 (.add (.sym .tprel "tv") (.int64 4096)), shift := .S0 })⟩] ==
+  "add x0, x1, :hi12:(tv@tprel + 4096)"
+#guard print [.instr ⟨.W64, .ADD_e .X0 .X1 (.imm { imm := .lo12 (.sym .tprel "tv"), shift := .S12 })⟩] ==
+  "add x0, x1, :lo12:tv@tprel, lsl #12"
+#guard print [.instr ⟨.W64, .SUB_e .X0 .X1 (.imm { imm := .lo12 (.sym .tprel "tv"), shift := .S0 })⟩] ==
+  "sub x0, x1, :lo12:tv@tprel"
+#guard print [.instr ⟨.W64, .LDR .X0 (.addr { base := .X1, off := .imm { imm := .lo12 (.sym .tprel "tv"), index := none } })⟩] ==
+  "ldr x0, [x1, :lo12:tv@tprel]"
+
+-- GNU as keeps every character of a quoted name but NUL and newline, which it cannot carry, so a name
+-- with one prints after a backslash, which GNU as rejects.
+#guard print [.instr ⟨.W64, .B (.label "a\tz\r")⟩] == "b \"a\tz\r\""
+#guard print [.instr ⟨.W64, .B (.label "a\nz")⟩] == "b \\\"a\\nz\""
+#guard print [.label "a\x00z"] == "\\\"a\\0z\":"

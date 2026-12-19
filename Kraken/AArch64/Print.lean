@@ -1,6 +1,7 @@
 module
 
 public import Kraken.AArch64.Syntax
+public import Kraken.Parser
 
 public section
 /-!
@@ -31,27 +32,46 @@ def regOrZr {w} : RegOrZr w → String
   | .low .XZR .W32 => "wzr"
   | .low .XZR .W64 => "xzr"
 
+/-- A symbol name as GNU as reads it: as is if it is an identifier (`Kraken.Parser.isAsmIdent`), and
+otherwise quoted, with `\` and `"` escaped (`"tv+4"`, which unquoted would be `tv` plus 4). GNU as 2.46
+keeps every other character of a quoted name except NUL and newline, and has no escape for those, so a
+name containing one is printed quoted after a backslash, with `\0` and `\n` for them, which GNU as
+rejects in every operand and label definition. -/
+def symbol (l : Label) : String :=
+  if Kraken.Parser.isAsmIdent l then l else
+  let esc (c : Char) : String :=
+    if c == '\\' || c == '"' then s!"\\{c}" else if c == '\n' then "\\n"
+    else if c == '\x00' then "\\0" else c.toString
+  let quoted := "\"" ++ String.join (l.toList.map esc) ++ "\""
+  if l.any (fun c => c == '\n' || c == '\x00') then "\\" ++ quoted else quoted
+
 def symModifier : SymModifier → String
   | .got => "got" | .gottprel => "gottprel" | .tlsdesc => "tlsdesc" | .tprel => "tprel"
+
+/-- The operand of the local-exec operators: `sym tprel` of a symbol, with an optional addend
+(`sym+8`, `sym-8`). -/
+def tprelOperand : ConstExpr → Option String
+  | .sym .tprel l => some (symbol l)
+  | .add (.sym .tprel l) (.int64 a) => some s!"{symbol l}+{a}"
+  | .sub (.sym .tprel l) (.int64 a) => some s!"{symbol l}-{a}"
+  | _ => none
 
 /-- The GNU as relocation operators: `:got:` (`pg_hi21` of `sym got`), `:got_lo12:` (`lo12` of
 `sym got`), and so on. -/
 def symOperator : ConstExpr → Option String
-  | .pg_hi21 (.sym .got l) => some s!":got:{l}"
-  | .lo12 (.sym .got l) => some s!":got_lo12:{l}"
-  | .pg_hi21 (.sym .gottprel l) => some s!":gottprel:{l}"
-  | .lo12 (.sym .gottprel l) => some s!":gottprel_lo12:{l}"
-  | .pg_hi21 (.sym .tlsdesc l) => some s!":tlsdesc:{l}"
-  | .lo12 (.sym .tlsdesc l) => some s!":tlsdesc_lo12:{l}"
-  | .hi12 (.sym .tprel l) => some s!":tprel_hi12:{l}"
-  | .lo12 (.sym .tprel l) => some s!":tprel_lo12_nc:{l}"
+  | .pg_hi21 (.sym .got l) => some s!":got:{symbol l}"
+  | .lo12 (.sym .got l) => some s!":got_lo12:{symbol l}"
+  | .pg_hi21 (.sym .gottprel l) => some s!":gottprel:{symbol l}"
+  | .lo12 (.sym .gottprel l) => some s!":gottprel_lo12:{symbol l}"
+  | .pg_hi21 (.sym .tlsdesc l) => some s!":tlsdesc:{symbol l}"
+  | .lo12 (.sym .tlsdesc l) => some s!":tlsdesc_lo12:{symbol l}"
   | _ => none
 
 def constRaw (e : ConstExpr) : String :=
   if let some s := symOperator e then s else
   match e with
-  | .label l => l
-  | .sym m l => s!"{l}@{symModifier m}"
+  | .label l => symbol l
+  | .sym m l => s!"{symbol l}@{symModifier m}"
   | .int64 i => toString i
   | .pg_hi21 e => s!":pg_hi21:{constRaw e}"
   | .lo12 e => s!":lo12:{constRaw e}"
@@ -66,7 +86,7 @@ def const : ConstExpr → String
 
 def immConst : ConstExpr → String
   | .int64 i => s!"#{i}"
-  | .label l => s!"#{l}"
+  | .label l => s!"#{symbol l}"
   | e => constRaw e
 
 def extendType : ExtendType → String
@@ -92,6 +112,18 @@ def extOrImm : ExtOrImmReg → String
   | .ext { reg, ext := { type, amount } } => s!"{regOrZr reg.reg}, {extendType type} {extendAmount amount}"
   | .imm { imm, shift := .S0 } => immConst imm
   | .imm { imm, shift := .S12 } => s!"{immConst imm}, lsl #12"
+
+/-- The source of `add`, with the local-exec operators where GNU as encodes them as the AST is:
+`:tprel_hi12:` with `lsl #12`, which GNU as sets even when it is not written, and `:tprel_lo12_nc:`
+unshifted. Elsewhere, and in any other instruction, `hi12` and `lo12` of `sym tprel` are printed
+as `:hi12:`/`:lo12:` of `sym@tprel`, which GNU as rejects. -/
+def addSrc (s : ExtOrImmReg) : String :=
+  match s with
+  | .imm { imm := .hi12 e, shift := .S12 } =>
+    if let some o := tprelOperand e then s!":tprel_hi12:{o}, lsl #12" else extOrImm s
+  | .imm { imm := .lo12 e, shift := .S0 } =>
+    if let some o := tprelOperand e then s!":tprel_lo12_nc:{o}" else extOrImm s
+  | _ => extOrImm s
 
 def shiftReg {w} (s : ShiftRegExpr w) : String :=
   if s.shift == .LSL && s.amount == 0 then regOrZr s.reg
@@ -183,7 +215,7 @@ def operation {w} (op : Operation w) : String :=
   | .STLXRH st s d => three "stlxrh" (regOrZr st) (regOrZr s) (baseAddr d)
   | .STXP st s1 s2 d => four "stxp" (regOrZr st) (regOrZr s1) (regOrZr s2) (baseAddr d)
   | .STLXP st s1 s2 d => four "stlxp" (regOrZr st) (regOrZr s1) (regOrZr s2) (baseAddr d)
-  | .ADD_e d s1 s2 => three "add" (regOrSp d) (regOrSp s1) (extOrImm s2)
+  | .ADD_e d s1 s2 => three "add" (regOrSp d) (regOrSp s1) (addSrc s2)
   | .ADD_s d s1 s2 => three "add" (regOrZr d) (regOrZr s1) (shiftReg s2)
   | .ADDS_e d s1 s2 => three "adds" (regOrZr d) (regOrSp s1) (extOrImm s2)
   | .ADDS_s d s1 s2 => three "adds" (regOrZr d) (regOrZr s1) (shiftReg s2)
@@ -248,7 +280,7 @@ def operation {w} (op : Operation w) : String :=
   | .B_cond cc t => s!"b.{cond cc} {const t}"
   | .BL t => s!"bl {const t}"
   | .BLR t => s!"blr {regOrZr t}"
-  | .BLR_tlsdesc l t => s!".tlsdesccall {l}\nblr {regOrZr t}"
+  | .BLR_tlsdesc l t => s!".tlsdesccall {symbol l}\nblr {regOrZr t}"
   | .BR t => s!"br {regOrZr t}"
   | .RET t => if t == .X30 then "ret" else s!"ret {regOrZr t}"
   | .RETA .A => "retaa"
@@ -280,7 +312,7 @@ def dataWordDirective : Nat → String
 
 def directive : Directive → String
   | .instr i => instr i
-  | .label l => s!"{l}:"
+  | .label l => s!"{symbol l}:"
   | .byteArray bs => ".byte " ++ ", ".intercalate (bs.toList.map toString)
   | .word n e => s!"{dataWordDirective n} {constRaw e}"
 

@@ -62,6 +62,9 @@ syntax "#" "❰" term "❱" : aarch64_imm
 declare_syntax_cat aarch64_const
 syntax aarch64_imm : aarch64_const
 syntax "#"? ":" aarch64_ident ":" aarch64_label : aarch64_const
+/-- Relocation operator applied to a label with an addend (`:tprel_hi12:sym+8`, `:tprel_lo12_nc:sym-8`). -/
+syntax "#"? ":" aarch64_ident ":" aarch64_label "+" num : aarch64_const
+syntax "#"? ":" aarch64_ident ":" aarch64_label "-" num : aarch64_const
 syntax aarch64_ident : aarch64_const
 /-- Antiquotation of a constant expression (`ConstExpr`, into which a `Label` is coerced). Where a
     register may also stand (a flexible source, `[Xn, ❰t❱]`), the parse is ambiguous and the elaborator
@@ -626,7 +629,9 @@ syntax "⸨dir| " aarch64_directive " ⸩" : term
 declare_syntax_cat aarch64_prog (behavior := both)
 syntax ppDedent((ppLine aarch64_directive)*) : aarch64_prog
 
-/-- Inline unquoted AArch64 assembly block (`⸨prog| ...⸩`). -/
+/-- Inline unquoted AArch64 assembly block (`⸨prog| ...⸩`). Embedded syntax is Lean source, so `--`
+    starts a Lean comment there, as in the rest of the file; only assembly strings (`parse`) are
+    read as GNU as reads them. -/
 syntax "⸨prog|" aarch64_prog "⸩" : term
 
 /-- Embedding of instructions (`⸨instr| add x0, x1, #1 ⸩ : Instr`). -/

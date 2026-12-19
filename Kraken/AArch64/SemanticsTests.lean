@@ -54,6 +54,16 @@ private def runLinked (ops : List (Operation .W64)) (data : MachineData) : Optio
     .ADD_e .X0 .X0 (.imm { imm := .lo12 (.sym .tprel "tv"), shift := .S0 })
   ] { regs := { X1 := 0x7000_0000 } }).map (·.regs.X0) == some 0x7012_3456
 
+-- With an addend, both halves are taken of `TPREL(tv) + A`, so a carry into bit 12 reaches the
+-- `hi12` half: `0x123456 + 0xbaa = 0x124000`, and `0x123456 - 0x457 = 0x122fff`.
+#guard (runLinked [
+    .ADD_e .X0 .X1 (.imm { imm := .hi12 (.add (.sym .tprel "tv") (.int64 0xbaa)), shift := .S12 }),
+    .ADD_e .X0 .X0 (.imm { imm := .lo12 (.add (.sym .tprel "tv") (.int64 0xbaa)), shift := .S0 }),
+    .ADD_e .X2 .X1 (.imm { imm := .hi12 (.sub (.sym .tprel "tv") (.int64 0x457)), shift := .S12 }),
+    .ADD_e .X2 .X2 (.imm { imm := .lo12 (.sub (.sym .tprel "tv") (.int64 0x457)), shift := .S0 })
+  ] { regs := { X1 := 0x7000_0000 } }).map (fun d => (d.regs.X0, d.regs.X2)) ==
+    some (0x7012_4000, 0x7012_2fff)
+
 -- The `blr` of a TLS descriptor call is a `blr`.
 #guard match (letI := known
     Operation.interp (w := .W64) (.BLR_tlsdesc "tv" .X1) ⟨0, 4⟩ { regs := { X1 := 0x40 } }

@@ -1486,6 +1486,68 @@ info: ⸨prog|
 #guard ⸨instr| add x0, x0, :tprel_lo12_nc:tv ⸩ ==
   ⟨.W64, .ADD_e .X0 .X0 (.imm { imm := .lo12 (.sym .tprel "tv"), shift := .S0 })⟩
 
+-- Test: local-exec TLS with an addend, which applies to `TPREL(tv)` before either half is taken
+/--
+info: ⸨prog|
+  add x0, x1, :tprel_hi12:tv+16, lsl #12
+  add x0, x0, :tprel_lo12_nc:tv+16
+  add w2, w1, :tprel_hi12:tv-8, lsl #12
+  add w2, w2, :tprel_lo12_nc:tv-8⸩ : List Directive
+-/
+#guard_msgs (whitespace := lax) in
+#check ⸨prog|
+  add x0, x1, #:tprel_hi12:tv+0x10, lsl #12
+  add x0, x0, :tprel_lo12_nc:tv + 16
+  add w2, w1, :tprel_hi12:tv-8, lsl #12
+  add w2, w2, #:tprel_lo12_nc:tv - 010 ⸩
+
+#guard ⸨instr| add x0, x1, :tprel_hi12:tv+16, lsl #12 ⸩ ==
+  ⟨.W64, .ADD_e .X0 .X1 (.imm { imm := .hi12 (.add (.sym .tprel "tv") (.int64 16)), shift := .S12 })⟩
+#guard ⸨instr| add x0, x0, :tprel_lo12_nc:tv-8 ⸩ ==
+  ⟨.W64, .ADD_e .X0 .X0 (.imm { imm := .lo12 (.sub (.sym .tprel "tv") (.int64 8)), shift := .S0 })⟩
+#guard ⸨instr| add x0, x0, :tprel_lo12_nc:tv+0b101 ⸩ == ⸨instr| add x0, x0, :tprel_lo12_nc:tv+5 ⸩
+#guard ⸨instr| add x0, x0, :tprel_lo12_nc:tv+0X1F ⸩ == ⸨instr| add x0, x0, :tprel_lo12_nc:tv+31 ⸩
+#guard ⸨instr| add x0, x0, :tprel_lo12_nc:tv-0x7fffffffffffffff ⸩ ==
+  ⟨.W64, .ADD_e .X0 .X0 (.imm { imm := .lo12 (.sub (.sym .tprel "tv") (.int64 Int64.maxValue)), shift := .S0 })⟩
+#guard ⸨instr| add sp, sp, :tprel_lo12_nc:tv+8 ⸩ ==
+  ⟨.W64, .ADD_e .SP .SP (.imm { imm := .lo12 (.add (.sym .tprel "tv") (.int64 8)), shift := .S0 })⟩
+
+-- The local-exec operators are delaborated only in the immediate of `add`, where they parse, and only
+-- for the addends the parser produces; elsewhere the term is antiquoted.
+/-- info: ⸨instr| add x0, x0, :tprel_hi12:tv-8, lsl #12 ⸩ : Instr -/
+#guard_msgs in
+#check (⟨.W64, .ADD_e .X0 .X0 (.imm { imm := .hi12 (.sub (.sym .tprel "tv") (.int64 8)), shift := .S12 })⟩ : Instr)
+
+/--
+info: ⸨instr| sub x0, x0, ❰((ConstExpr.sym SymModifier.tprel "tv").add (⸨const| #8 ⸩)).lo12❱ ⸩ : Instr
+-/
+#guard_msgs in
+#check (⟨.W64, .SUB_e .X0 .X0 (.imm { imm := .lo12 (.add (.sym .tprel "tv") (.int64 8)), shift := .S0 })⟩ : Instr)
+
+/-- info: ⸨instr| ldr x0, [x0, ❰(ConstExpr.sym SymModifier.tprel "tv").lo12❱] ⸩ : Instr -/
+#guard_msgs in
+#check (⟨.W64, .LDR .X0 (.addr { base := .X0, off := .imm { imm := .lo12 (.sym .tprel "tv"), index := none } })⟩ : Instr)
+
+/--
+info: ⸨instr| add x0, x0, ❰((ConstExpr.sym SymModifier.tprel "tv").add (⸨const| #-3 ⸩)).lo12❱ ⸩ : Instr
+-/
+#guard_msgs in
+#check (⟨.W64, .ADD_e .X0 .X0 (.imm { imm := .lo12 (.add (.sym .tprel "tv") (.int64 (-3))), shift := .S0 })⟩ : Instr)
+
+/--
+info: ⸨instr| add x0, x0, ❰((ConstExpr.sym SymModifier.tprel "tv").add (⸨const| #8 ⸩)).hi12❱ ⸩ : Instr
+-/
+#guard_msgs in
+#check (⟨.W64, .ADD_e .X0 .X0 (.imm { imm := .hi12 (.add (.sym .tprel "tv") (.int64 8)), shift := .S0 })⟩ : Instr)
+
+/-- info: ((ConstExpr.sym SymModifier.tprel "tv").add (⸨const| #8 ⸩)).lo12 : ConstExpr -/
+#guard_msgs in
+#check (.lo12 (.add (.sym .tprel "tv") (.int64 8)) : ConstExpr)
+
+/-- info: fun k => ((ConstExpr.sym SymModifier.tprel "tv").sub ↑k).lo12 : Int64 → ConstExpr -/
+#guard_msgs in
+#check fun k : Int64 => (.lo12 (.sub (.sym .tprel "tv") (.int64 k)) : ConstExpr)
+
 -- Test: initial-exec TLS
 /--
 info: ⸨prog|
@@ -1922,6 +1984,236 @@ local elab "elabAArch64% " s:str : term => elabAArch64 s.getString
 /-- error: :tlsdesc_lo12: requires an 8-byte access -/
 #guard_msgs in
 #check ⸨prog| ldrb w1, [x0, :tlsdesc_lo12:tv] ⸩
+
+/-- error: :tprel_hi12: must be shifted with lsl #12 -/
+#guard_msgs in
+#check ⸨prog| add x1, x1, :tprel_hi12:tv+8 ⸩
+
+/-- error: addends are only supported on :tprel_hi12: and :tprel_lo12_nc:, not on :gottprel_lo12: -/
+#guard_msgs in
+#check ⸨prog| ldr x0, [x0, :gottprel_lo12:tv+8] ⸩
+
+/-- error: addends are only supported on :tprel_hi12: and :tprel_lo12_nc:, not on :tlsdesc: -/
+#guard_msgs in
+#check ⸨prog| adrp x0, :tlsdesc:tv+8 ⸩
+
+/-- error: addends are only supported on :tprel_hi12: and :tprel_lo12_nc:, not on :lo12: -/
+#guard_msgs in
+#check ⸨prog| add x0, x0, :lo12:main+8 ⸩
+
+/-- error: :tprel_hi12: must be shifted with lsl #12 -/
+#guard_msgs in
+#check ⸨prog| add x1, x1, :tprel_hi12:tv+8, lsl #0 ⸩
+
+/-- error: relocation modifiers and labels cannot be shifted with lsl in immediate operands -/
+#guard_msgs in
+#check ⸨prog| add x1, x1, :tprel_lo12_nc:tv+8, lsl #0 ⸩
+
+/-- error: relocation modifiers and labels cannot be shifted with lsl in immediate operands -/
+#guard_msgs in
+#check ⸨prog| add x1, x1, :tprel_lo12_nc:tv+8, lsl #12 ⸩
+
+/-- error: :tprel_hi12: is only supported in the immediate of add -/
+#guard_msgs in
+#check ⸨prog| adrp x0, :tprel_hi12:tv+8 ⸩
+
+/-- error: :tprel_hi12: is only supported in the immediate of add -/
+#guard_msgs in
+#check ⸨prog| adrp x0, :tprel_hi12:tv ⸩
+
+/-- error: :tprel_lo12_nc: is only supported in the immediate of add -/
+#guard_msgs in
+#check ⸨prog| sub x0, x1, :tprel_lo12_nc:tv+8 ⸩
+
+/-- error: :tprel_hi12: is only supported in the immediate of add -/
+#guard_msgs in
+#check ⸨prog| sub x0, x1, :tprel_hi12:tv, lsl #12 ⸩
+
+/-- error: :tprel_lo12_nc: is only supported in the immediate of add -/
+#guard_msgs in
+#check ⸨prog| adds x0, x1, :tprel_lo12_nc:tv ⸩
+
+/-- error: :tprel_lo12_nc: is only supported in the immediate of add -/
+#guard_msgs in
+#check ⸨prog| cmn x1, :tprel_lo12_nc:tv ⸩
+
+/-- error: :tprel_lo12_nc: is only supported in the immediate of add -/
+#guard_msgs in
+#check ⸨prog| ldr x0, [x1, :tprel_lo12_nc:tv+8] ⸩
+
+/-- error: :tprel_lo12_nc: is only supported in the immediate of add -/
+#guard_msgs in
+#check ⸨prog| ldr x0, [x1, :tprel_lo12_nc:tv] ⸩
+
+/-- error: unsupported addend literal 0x0_0_1_0: use a decimal, octal, 0x or 0b literal without `_` -/
+#guard_msgs in
+#check ⸨prog| add x0, x0, :tprel_lo12_nc:tv+0x0_0_1_0 ⸩
+
+/-- error: unsupported addend literal 1_0: use a decimal, octal, 0x or 0b literal without `_` -/
+#guard_msgs in
+#check ⸨prog| add x0, x0, :tprel_lo12_nc:tv+1_0 ⸩
+
+/-- error: unsupported addend literal 08: use a decimal, octal, 0x or 0b literal without `_` -/
+#guard_msgs in
+#check ⸨prog| add x0, x0, :tprel_lo12_nc:tv+08 ⸩
+
+/-- error: unsupported addend literal 0o17: use a decimal, octal, 0x or 0b literal without `_` -/
+#guard_msgs in
+#check ⸨prog| add x0, x0, :tprel_lo12_nc:tv+0o17 ⸩
+
+/-- error: addend 9223372036854775808 out of range: it must be below 2^63 -/
+#guard_msgs in
+#check ⸨prog| add x0, x0, :tprel_lo12_nc:tv+0x8000000000000000 ⸩
+
+/-- error: addend 9223372036854775808 out of range: it must be below 2^63 -/
+#guard_msgs in
+#check ⸨prog| add x0, x0, :tprel_lo12_nc:tv-0x8000000000000000 ⸩
+
+/-- error: addend 18446744073709551615 out of range: it must be below 2^63 -/
+#guard_msgs in
+#check ⸨prog| add x0, x0, :tprel_lo12_nc:tv+0xffffffffffffffff ⸩
+
+-- Embedded syntax is Lean source, where `--` and block comments are Lean comments.
+#guard ⸨prog| add x0, x0, :tprel_lo12_nc:tv+8 --1
+  add x0, x1, :tprel_hi12:tv+8, lsl #12 /- 1 -/
+  ret ⸩ == ⸨prog| add x0, x0, :tprel_lo12_nc:tv+8
+  add x0, x1, :tprel_hi12:tv+8, lsl #12
+  ret ⸩
+
+-- In an assembly string, a Lean comment opener outside an assembly comment is refused.
+
+/-- error: line 1: unsupported Lean comment opener (GNU as reads it as arithmetic) -/
+#guard_msgs in
+#check elabAArch64% "add x0, x0, :tprel_lo12_nc:tv-8--1"
+
+/-- error: line 1: unsupported Lean comment opener (GNU as reads it as arithmetic) -/
+#guard_msgs in
+#check elabAArch64% "add x0, x0, :tprel_lo12_nc:tv-8 --1"
+
+/-- error: line 1: unsupported Lean comment opener (GNU as reads it as arithmetic) -/
+#guard_msgs in
+#check elabAArch64% "add x0, x0, :tprel_lo12_nc:tv-8 -- 1"
+
+/-- error: line 1: unsupported Lean comment opener (GNU as reads it as arithmetic) -/
+#guard_msgs in
+#check elabAArch64% "add x0,x0,:tprel_lo12_nc:tv+8/-1 // -/"
+
+/-- error: line 1: unsupported Lean comment opener (GNU as reads it as arithmetic) -/
+#guard_msgs in
+#check elabAArch64% "add x0,x0,:tprel_lo12_nc:tv+8 /-1 // -/"
+
+/-- error: line 1: unsupported Lean comment opener (GNU as reads it as arithmetic) -/
+#guard_msgs in
+#check elabAArch64% "add x0, x0, :tprel_lo12_nc:tv+8 /- c -/"
+
+/-- error: line 1: unsupported Lean comment opener (GNU as reads it as arithmetic) -/
+#guard_msgs in
+#check elabAArch64% "ldr x0, [x1, #--8]"
+
+/-- error: line 1: unsupported Lean comment opener (GNU as reads it as arithmetic) -/
+#guard_msgs in
+#check elabAArch64% "add x0, x1, #❰(1 : Int64)❱ --1"
+
+-- An antiquotation makes an assembly string a Lean template; what is faithful to GNU as is the text
+-- outside it. It must be closed on its line and contain no comment marker, even in a string literal.
+#guard (elabAArch64% "b ❰\"tv\"❱" : List Directive) == [.instr ⟨.W64, .B (.label "tv")⟩]
+#guard (elabAArch64% "add x0, x0, :tprel_lo12_nc:❰\"tv\"❱+8" : List Directive) ==
+  ⸨prog| add x0, x0, :tprel_lo12_nc:tv+8 ⸩
+#guard (elabAArch64% "b ❰(if 'a' == 'b' then \"x\" else \"tv\")❱" : List Directive) ==
+  [.instr ⟨.W64, .B (.label "tv")⟩]
+
+/-- error: line 1: antiquotations in assembly strings must be on one line and contain no comment markers; use embedded syntax -/
+#guard_msgs in
+#check elabAArch64% "b ❰\"foo/-bar\"❱"
+
+/-- error: line 1: antiquotations in assembly strings must be on one line and contain no comment markers; use embedded syntax -/
+#guard_msgs in
+#check elabAArch64% "b ❰\"foo--bar\"❱"
+
+/-- error: line 1: antiquotations in assembly strings must be on one line and contain no comment markers; use embedded syntax -/
+#guard_msgs in
+#check elabAArch64% "b ❰\"foo-/bar\"❱"
+
+/-- error: line 1: antiquotations in assembly strings must be on one line and contain no comment markers; use embedded syntax -/
+#guard_msgs in
+#check elabAArch64% "b ❰\"foo//bar\"❱"
+
+/-- error: line 1: antiquotations in assembly strings must be on one line and contain no comment markers; use embedded syntax -/
+#guard_msgs in
+#check elabAArch64% "b ❰s!\"{ \"--\" }\"❱"
+
+/-- error: line 1: antiquotations in assembly strings must be on one line and contain no comment markers; use embedded syntax -/
+#guard_msgs in
+#check elabAArch64% "b ❰(\n  \"tv\")❱"
+
+/-- error: line 1: antiquotations in assembly strings must be on one line and contain no comment markers; use embedded syntax -/
+#guard_msgs in
+#check elabAArch64% "b ❰(\n  \"tv\" -- comment\n  )❱"
+
+/-- error: line 1: antiquotations in assembly strings must be on one line and contain no comment markers; use embedded syntax -/
+#guard_msgs in
+#check elabAArch64% "b tv❱"
+
+/-- error: line 2: unsupported Lean comment opener (GNU as reads it as arithmetic) -/
+#guard_msgs in
+#check elabAArch64% "b ❰\"tv\"❱\nadd x0, x0, :tprel_lo12_nc:tv-8--1"
+
+/-- error: line 2: unsupported Lean comment opener (GNU as reads it as arithmetic) -/
+#guard_msgs in
+#check elabAArch64% "b ❰(if 'a' == 'b' then \"x\" else \"tv\")❱\nadd x0, x0, :tprel_lo12_nc:tv-8--1"
+
+/-- error: line 1: antiquotations in assembly strings must be on one line and contain no comment markers; use embedded syntax -/
+#guard_msgs in
+#check elabAArch64% "b ❰\"❱//\"❱"
+
+/-- error: line 1: antiquotations in assembly strings must be on one line and contain no comment markers; use embedded syntax -/
+#guard_msgs in
+#check elabAArch64% "b ❰\"❱\"\n❰\"❱"
+
+/-- error: line 1: antiquotations in assembly strings must be on one line and contain no comment markers; use embedded syntax -/
+#guard_msgs in
+#check elabAArch64% "b ❰(\"❱\n❰\")❱"
+
+/-- error: line 1: antiquotations in assembly strings must be on one line and contain no comment markers; use embedded syntax -/
+#guard_msgs in
+#check elabAArch64% "b ❰\"a❱b\"❱"
+
+/-- error: line 1: antiquotations in assembly strings must be on one line and contain no comment markers; use embedded syntax -/
+#guard_msgs in
+#check elabAArch64% "b ❰(❰\"tv\"❱)❱"
+
+/-- error: line 1: antiquotations in assembly strings must be on one line and contain no comment markers; use embedded syntax -/
+#guard_msgs in
+#check elabAArch64% "b ❰\"a\\\"b\"❱"
+
+/-- error: line 1: antiquotations in assembly strings must be on one line and contain no comment markers; use embedded syntax -/
+#guard_msgs in
+#check elabAArch64% "b ❰(if '\"' == 'a' then \"x\" else \"tv\")❱"
+
+-- Assembly comments may contain them.
+#guard (elabAArch64% "add x0, x0, :tprel_lo12_nc:tv+8 // -- /- c" : List Directive) ==
+  ⸨prog| add x0, x0, :tprel_lo12_nc:tv+8 ⸩
+#guard (elabAArch64% "# -- /- c\nadd x0, x0, :tprel_lo12_nc:tv+8" : List Directive) ==
+  ⸨prog| add x0, x0, :tprel_lo12_nc:tv+8 ⸩
+
+-- A comment after an addend, from `//` in an assembly string.
+#guard (elabAArch64% "add x0, x0, :tprel_lo12_nc:tv+8 // comment" : List Directive) ==
+  ⸨prog| add x0, x0, :tprel_lo12_nc:tv+8 ⸩
+#guard (elabAArch64% "add x0, x0, :tprel_lo12_nc:tv+8// comment" : List Directive) ==
+  ⸨prog| add x0, x0, :tprel_lo12_nc:tv+8 ⸩
+
+-- Expressions in the addend are refused.
+/-- error: <input>:1:30: expected numeral -/
+#guard_msgs in
+#check elabAArch64% "add x0, x0, :tprel_lo12_nc:tv+-8"
+
+/-- error: <input>:1:30: expected numeral -/
+#guard_msgs in
+#check elabAArch64% "add x0, x0, :tprel_lo12_nc:tv+(1<<3)"
+
+/-- error: <input>:1:31: unexpected element -/
+#guard_msgs in
+#check elabAArch64% "add x0, x0, :tprel_lo12_nc:tv+8+1"
 
 /-- error: unknown relocation modifier: tprel_lo12 -/
 #guard_msgs in
