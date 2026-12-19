@@ -4,6 +4,7 @@ module
 KrakenRunnerAArch64 - Run AArch64 assembly instructions through Kraken Semantics and obtain results as json.
 
 Usage: krakenrunner_aarch64 <assembly.S> [init_regs.json]
+       krakenrunner_aarch64 --outcomes <assembly.S> [init_regs.json]  (every outcome of a run with choices)
        krakenrunner_aarch64 --generate < request.json         (random sequences that Kraken deems deterministic)
        krakenrunner_aarch64 --batch < sequences.json            (predict final states for a JSON array of sequences)
 
@@ -12,7 +13,9 @@ Arguments:
 - init_regs.json: Optional JSON file providing initial register values
 
 Output:
-- Json formatted Machine state of Kraken after running the assembly.
+- Json formatted Machine state of Kraken after running the assembly; with `--outcomes`, every final state
+  (`states`), every error (`errors`), and whether a store-exclusive reached its labelled outcome
+  (`labelled`).
 -/
 
 import Kraken.AArch64.Parser
@@ -77,19 +80,55 @@ def parseInitRegs (jsonStr : String) : Except String Reg64s := do
     X28 := getVal "x28", X29 := getVal "x29", X30 := getVal "x30", SP := getVal "sp" stackLocation
   }
 
+/-- The program of `asmCode` between the labels `_start` and `_end`, its initial state with registers
+`initRegs`, and its stopping condition, reaching `_end`. -/
+def parseProgram (asmCode : String) (initRegs : Reg64s) :
+    IO (Executable × MachineState × (MachineState → Bool)) := do
+  let stripped := Kraken.Parser.stripDirectives (_start ++ ":\n" ++ asmCode ++ "\n" ++ _end ++ ":\n")
+  let prog ← Kraken.AArch64.Parser.parse stripped
+  let exe := Program.fakeLayout prog
+  let some start := exe.labels.label? _start
+    | throw (.userError s!"Missing start label {_start}")
+  let endPc := exe.labels.label? _end
+  return (exe, ⟨{regs := initRegs, dmem := initStack stackLocation}, start⟩, fun s => some s.pc == endPc)
+
 def runKraken (asmCode : String) (initRegs : Reg64s := initData.regs)
     : IO (Except String MachineState) := do
   try
-    let stripped := Kraken.Parser.stripDirectives (_start ++ ":\n" ++ asmCode ++ "\n" ++ _end ++ ":\n")
-    let prog ← Kraken.AArch64.Parser.parse stripped
-    let exe := Program.fakeLayout prog
-    let some start := exe.labels.label? _start
-      | return .error s!"Missing start label {_start}"
-    let endPc := exe.labels.label? _end
-    let initState : MachineState := ⟨{regs := initRegs, dmem := initStack stackLocation}, start⟩
-    return exe.eval initState (fun s => some s.pc == endPc)
+    let (exe, init, until_) ← parseProgram asmCode initRegs
+    return exe.eval init until_
   catch e =>
     return .error e.toString
+
+/-- The outcomes of a run that may make choices: its final states, its errors (faults among them), and
+whether a store-exclusive in it reached its labelled outcome. -/
+structure Outcomes where
+  states : Array MachineData
+  errors : Array String
+  labelled : Bool
+
+/-- The most labelled store-exclusives `outcomes` follows in one run. -/
+def maxLabelled : Nat := 8
+
+/-- Every outcome of `exe` from `init` to `until_`: for every choice of the outcomes of its labelled
+store-exclusives (`Executable.evalWith`), with its other choices (`undefined`) resolved all to zeros and
+all to ones. That covers both branches of each unlabelled choice of a run with at most one. -/
+def outcomes (exe : Executable) (init : MachineState) (until_ : MachineState → Bool) : Except String Outcomes := do
+  let mut found : Outcomes := ⟨#[], #[], false⟩
+  for len in [0 : maxLabelled + 1] do
+    let mut longer := false
+    for outs in (List.range (2 ^ len)).map fun i => (List.range len).map (i.testBit ·) do
+      for h in [0, -1] do
+        match exe.evalWith outs init until_ (fun _ => h) with
+        | .ok (s, []) =>
+          unless found.states.contains s.data do found := { found with states := found.states.push s.data }
+          if len > 0 then found := { found with labelled := true }
+        | .ok (_, _ :: _) => pure ()
+        | .error e =>
+          if e == Kraken.Effects.noOutcomeLeft then longer := true
+          else unless found.errors.contains e do found := { found with errors := found.errors.push e }
+    unless longer do return found
+  throw s!"more than {maxLabelled} labelled store-exclusives"
 
 /-! ## Fuzzer instantiation -/
 
@@ -200,6 +239,9 @@ def fuzzConfig : FuzzConfig MachineData StatusFlags StateSummary where
 public def main (args : List String) : IO UInt32 := do
   if let some code ← fuzzConfig.handleCli? args then return code
 
+  let (allOutcomes, args) := match args with
+    | "--outcomes" :: args => (true, args)
+    | args => (false, args)
   if args.isEmpty then return (1 : UInt32)
 
   let asmCode ← IO.FS.readFile args[0]!
@@ -210,6 +252,22 @@ public def main (args : List String) : IO UInt32 := do
     | .ok regs => initRegs := regs
     | .error e =>
         IO.eprintln s!"Failed to parse init json: {e}"
+        return (1 : UInt32)
+
+  if allOutcomes then
+    let result ← try
+        let (exe, init, until_) ← parseProgram asmCode initRegs
+        pure (outcomes exe init until_)
+      catch e => pure (.error e.toString)
+    match result with
+    | .ok o =>
+        IO.println (Json.mkObj [
+          ("states", toJson (o.states.map summarize)),
+          ("errors", toJson o.errors),
+          ("labelled", toJson o.labelled)]).compress
+        return (0 : UInt32)
+    | .error e =>
+        IO.eprintln s!"Kraken Semantic Error: {e}"
         return (1 : UInt32)
 
   match ← runKraken asmCode initRegs with

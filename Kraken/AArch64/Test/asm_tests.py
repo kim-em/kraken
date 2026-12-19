@@ -300,6 +300,21 @@ def run_kraken_aarch64(path: Path, init_regs: Dict[str, int], tmp_dir: Path) -> 
         if tmp_json.exists():
             tmp_json.unlink()
 
+def run_kraken_aarch64_outcomes(path: Path, init_regs: Dict[str, int], tmp_dir: Path) -> Tuple[Optional[Tuple[List[ExecutionState], List[str]]], Optional[str]]:
+    """Every outcome Kraken allows (`--outcomes`): its final states and its errors."""
+    tmp_json = tmp_dir / f"init_{random.randint(0, 1000000)}.json"
+    tmp_json.write_text(json.dumps(init_regs))
+    try:
+        res = subprocess.run([KRAKEN_RUNNER_AARCH64, "--outcomes", path, str(tmp_json)], capture_output=True,
+                             check=True, timeout=TIMEOUT_SECONDS)
+        data = json.loads(res.stdout)
+        return ([ExecutionState(**s) for s in data["states"]], data["errors"]), None
+    except subprocess.CalledProcessError as e:
+        return None, f"Kraken Error:\n{(e.stderr or b'').decode(errors='replace').strip()}"
+    finally:
+        if tmp_json.exists():
+            tmp_json.unlink()
+
 def get_preamble(path: Path) -> Dict[str, str]:
     """The `# Key: value` lines among the `#` comment lines (and blank lines) at the top of a test."""
     preamble = {}
@@ -340,6 +355,38 @@ def test_file_fault(path: Path, fault: str, cpu: Optional[str], bin_file: Path, 
     print(f"{path.name:50} [{Color.GREEN}PASS{Color.RESET}]")
     return True, ""
 
+def test_file_outcomes(path: Path, cpus: List[Optional[str]], bin_file: Path, qemu_bin: str, tmp_dir: Path,
+                       iterations: int, base_seed: int) -> Tuple[bool, str]:
+    """Checks that QEMU's outcome, on each of `cpus`, is one of Kraken's: a final state Kraken allows, or a
+    fault among Kraken's errors (`FAULTS`). For tests whose outcome is a choice (`# Outcomes: any`)."""
+    undefined_flags = get_undefined_flags(path)
+    rng = random.Random(base_seed)
+    for iter_idx, cpu in itertools.product(range(1, iterations + 1), cpus):
+        init_regs = generate_random_regs(rng)
+        res = run_qemu(bin_file, qemu_bin, init_regs, cpu)
+        allowed, kraken_err = run_kraken_aarch64_outcomes(path, init_regs, tmp_dir)
+        if kraken_err:
+            problem = kraken_err
+        else:
+            states, errors = allowed
+            faults = [f for f, (sig, msg) in FAULTS.items()
+                      if res.returncode == -sig and any(e.startswith(msg) for e in errors)]
+            if res.returncode == 0:
+                real = parse_raw_state(res.stdout)
+                diffs = [compare_states(real, s, undefined_flags) for s in states]
+                problem = None if any(not d for d in diffs) else (
+                    f"QEMU's final state is none of Kraken's {len(states)} (errors: {errors}):\n" +
+                    "\n--\n".join("\n".join(d) for d in diffs))
+            elif faults:
+                problem = None
+            else:
+                problem = f"QEMU exited with {res.returncode}, and Kraken's errors are {errors}"
+        if problem:
+            print(f"{path.name:50} [{Color.RED}FAIL{Color.RESET}]")
+            return False, f"Iteration {iter_idx}" + (f" on {cpu}" if cpu else "") + f":\n{problem}"
+    print(f"{path.name:50} [{Color.GREEN}PASS{Color.RESET}]")
+    return True, ""
+
 def compare_states(real: ExecutionState, kraken: ExecutionState, undefined_flags: List[str]) -> List[str]:
     diffs = []
     for r in REGS:
@@ -377,6 +424,9 @@ def test_file_fuzz(path: Path, iterations: int, base_seed: int) -> Tuple[bool, s
         if "Expected fault" in preamble:
             return test_file_fault(path, preamble["Expected fault"], cpu, bin_file, qemu_bin, tmp_dir,
                                    iterations, base_seed)
+        if preamble.get("Outcomes") == "any":
+            cpus = [c.strip() for c in cpu.split(",")] if cpu else [None]
+            return test_file_outcomes(path, cpus, bin_file, qemu_bin, tmp_dir, iterations, base_seed)
         undefined_flags = get_undefined_flags(path)
         rng = random.Random(base_seed)
 
