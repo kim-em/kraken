@@ -651,6 +651,13 @@ private def delabOrdered (stem sfx : String) (rtIdx addrIdx : Nat) : DelabM (TSy
   let m ← withNaryArg addrIdx delabBaseAddr
   `(aarch64_instr| $op:aarch64_ordered_op $rt:aarch64_reg, $m:aarch64_mem)
 
+private def delabStxr (stem sfx : String) (rsIdx : Nat) : DelabM (TSyntax `aarch64_instr) := do
+  let op := mkSuffixed `aarch64_stxr_op stem sfx
+  let rs ← withNaryArg rsIdx delabRegOrZr
+  let rt ← withNaryArg (rsIdx + 1) delabRegOrZr
+  let m ← withNaryArg (rsIdx + 2) delabBaseAddr
+  `(aarch64_instr| $op:aarch64_stxr_op $rs:aarch64_reg, $rt:aarch64_reg, $m:aarch64_mem)
+
 private def delabArithExt (stem sfx : String) (rdSp : Bool) : DelabM (TSyntax `aarch64_instr) := do
   let op := mkSuffixed `aarch64_arith_op stem sfx
   let rd ← withNaryArg 1 (if rdSp then delabRegOrSp else delabRegOrZr)
@@ -791,6 +798,40 @@ private def delabLoadStoreOp (w? : Option RegWidth) : DelabM (TSyntax `aarch64_i
   | Operation.STLR _ _ _   => delabOrdered "stlr" "" 1 2
   | Operation.STLRB _ _    => delabOrdered "stlr" "b" 0 1
   | Operation.STLRH _ _    => delabOrdered "stlr" "h" 0 1
+  | Operation.LDXR _ _ _   => delabOrdered "ldxr" "" 1 2
+  | Operation.LDXRB _ _    => delabOrdered "ldxr" "b" 0 1
+  | Operation.LDXRH _ _    => delabOrdered "ldxr" "h" 0 1
+  | Operation.LDAXR _ _ _  => delabOrdered "ldaxr" "" 1 2
+  | Operation.LDAXRB _ _   => delabOrdered "ldaxr" "b" 0 1
+  | Operation.LDAXRH _ _   => delabOrdered "ldaxr" "h" 0 1
+  | Operation.STXR _ _ _ _  => delabStxr "stxr" "" 1
+  | Operation.STXRB _ _ _   => delabStxr "stxr" "b" 0
+  | Operation.STXRH _ _ _   => delabStxr "stxr" "h" 0
+  | Operation.STLXR _ _ _ _ => delabStxr "stlxr" "" 1
+  | Operation.STLXRB _ _ _  => delabStxr "stlxr" "b" 0
+  | Operation.STLXRH _ _ _  => delabStxr "stlxr" "h" 0
+  | Operation.LDXP _ _ _ _ =>
+    let rt1 ← withNaryArg 1 delabRegOrZr
+    let rt2 ← withNaryArg 2 delabRegOrZr
+    let m ← withNaryArg 3 delabBaseAddr
+    `(aarch64_instr| ldxp $rt1:aarch64_reg, $rt2:aarch64_reg, $m:aarch64_mem)
+  | Operation.LDAXP _ _ _ _ =>
+    let rt1 ← withNaryArg 1 delabRegOrZr
+    let rt2 ← withNaryArg 2 delabRegOrZr
+    let m ← withNaryArg 3 delabBaseAddr
+    `(aarch64_instr| ldaxp $rt1:aarch64_reg, $rt2:aarch64_reg, $m:aarch64_mem)
+  | Operation.STXP _ _ _ _ _ =>
+    let rs ← withNaryArg 1 delabRegOrZr
+    let rt1 ← withNaryArg 2 delabRegOrZr
+    let rt2 ← withNaryArg 3 delabRegOrZr
+    let m ← withNaryArg 4 delabBaseAddr
+    `(aarch64_instr| stxp $rs:aarch64_reg, $rt1:aarch64_reg, $rt2:aarch64_reg, $m:aarch64_mem)
+  | Operation.STLXP _ _ _ _ _ =>
+    let rs ← withNaryArg 1 delabRegOrZr
+    let rt1 ← withNaryArg 2 delabRegOrZr
+    let rt2 ← withNaryArg 3 delabRegOrZr
+    let m ← withNaryArg 4 delabBaseAddr
+    `(aarch64_instr| stlxp $rs:aarch64_reg, $rt1:aarch64_reg, $rt2:aarch64_reg, $m:aarch64_mem)
   | _ => failure
 
 /-- Delaborate an arithmetic, multiply, division or variable-shift `Operation` constructor. -/
@@ -955,6 +996,7 @@ private def delabCondBranchOp (w? : Option RegWidth) : DelabM (TSyntax `aarch64_
   | Operation.DMB _ =>
     let opt ← withNaryArg 0 delabBarrierOp
     `(aarch64_instr| dmb $opt:aarch64_barrier_op)
+  | Operation.CLREX => `(aarch64_instr| clrex)
   | Operation.BTI tExpr =>
     let t ← match_expr tExpr with
       | BTITargets.C  => `(aarch64_bti_targets| c)

@@ -64,7 +64,8 @@ def adr_label(reg: str, label: str) -> str:
 
 def reset_state() -> str:
     """Assembly that sets up Kraken's initial state (`initData` in KrakenRunnerAArch64.lean): sp = STACK,
-    nzcv = 0, tpidr_el0 = 0, the stack filled with 0xff, and all other GPRs zero."""
+    nzcv = 0, tpidr_el0 = 0, the stack filled with 0xff, the exclusive monitor clear, and all other GPRs
+    zero."""
     zero_gprs = "\n    ".join(f"mov x{i}, #0" for i in range(31))
     return f"""
     {mov_imm("x0", STACK)}
@@ -77,6 +78,7 @@ def reset_state() -> str:
     b.ne 1b
     msr nzcv, xzr
     msr tpidr_el0, xzr
+    clrex
     {zero_gprs}
 """
 

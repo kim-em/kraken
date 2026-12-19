@@ -49,6 +49,10 @@ def Operation.usedLabels {w} : Operation w → List Label
   | .CBZ _ t | .CBNZ _ t | .TBZ _ _ t | .TBNZ _ _ t => t.usedLabels
   | .LDAR _ _ | .LDARB _ _ | .LDARH _ _ | .LDAPR _ _ | .LDAPRB _ _ | .LDAPRH _ _
   | .STLR _ _ | .STLRB _ _ | .STLRH _ _
+  | .LDXR _ _ | .LDXRB _ _ | .LDXRH _ _ | .LDAXR _ _ | .LDAXRB _ _ | .LDAXRH _ _
+  | .LDXP _ _ _ | .LDAXP _ _ _
+  | .STXR _ _ _ | .STXRB _ _ _ | .STXRH _ _ _ | .STLXR _ _ _ | .STLXRB _ _ _ | .STLXRH _ _ _
+  | .STXP _ _ _ _ | .STLXP _ _ _ _ | .CLREX
   | .ADD_s _ _ _ | .ADDS_s _ _ _ | .SUB_s _ _ _ | .SUBS_s _ _ _
   | .ADC _ _ _ | .ADCS _ _ _ | .SBC _ _ _ | .SBCS _ _ _
   | .SDIV _ _ _ | .UDIV _ _ _

@@ -446,6 +446,28 @@ inductive Operation : RegWidth → Type
   | STLRB (src : RegOrZr .W32) (dst : BaseAddrExpr) : Operation .W32
   | STLRH (src : RegOrZr .W32) (dst : BaseAddrExpr) : Operation .W32
   --
+  -- Load-exclusive and store-exclusive, with their acquire and release forms (`ldaxr`, `stlxr`, ...;
+  -- ordinary in the sequential model), and clear-exclusive. A store-exclusive writes its status, 0 if
+  -- it stored and 1 if not, to the 32-bit `status`. The pairs access two registers at consecutive
+  -- addresses, `dst1`/`src1` at the lower one.
+  | LDXR {w} (dst : RegOrZr w) (src : BaseAddrExpr) : Operation w
+  | LDXRB (dst : RegOrZr .W32) (src : BaseAddrExpr) : Operation .W32
+  | LDXRH (dst : RegOrZr .W32) (src : BaseAddrExpr) : Operation .W32
+  | LDAXR {w} (dst : RegOrZr w) (src : BaseAddrExpr) : Operation w
+  | LDAXRB (dst : RegOrZr .W32) (src : BaseAddrExpr) : Operation .W32
+  | LDAXRH (dst : RegOrZr .W32) (src : BaseAddrExpr) : Operation .W32
+  | LDXP {w} (dst1 : RegOrZr w) (dst2 : RegOrZr w) (src : BaseAddrExpr) : Operation w
+  | LDAXP {w} (dst1 : RegOrZr w) (dst2 : RegOrZr w) (src : BaseAddrExpr) : Operation w
+  | STXR {w} (status : RegOrZr .W32) (src : RegOrZr w) (dst : BaseAddrExpr) : Operation w
+  | STXRB (status : RegOrZr .W32) (src : RegOrZr .W32) (dst : BaseAddrExpr) : Operation .W32
+  | STXRH (status : RegOrZr .W32) (src : RegOrZr .W32) (dst : BaseAddrExpr) : Operation .W32
+  | STLXR {w} (status : RegOrZr .W32) (src : RegOrZr w) (dst : BaseAddrExpr) : Operation w
+  | STLXRB (status : RegOrZr .W32) (src : RegOrZr .W32) (dst : BaseAddrExpr) : Operation .W32
+  | STLXRH (status : RegOrZr .W32) (src : RegOrZr .W32) (dst : BaseAddrExpr) : Operation .W32
+  | STXP {w} (status : RegOrZr .W32) (src1 : RegOrZr w) (src2 : RegOrZr w) (dst : BaseAddrExpr) : Operation w
+  | STLXP {w} (status : RegOrZr .W32) (src1 : RegOrZr w) (src2 : RegOrZr w) (dst : BaseAddrExpr) : Operation w
+  | CLREX : Operation .W64
+  --
   -- Arithmetic (instructions have an extended (_e) and shifted reg (_s) form).
   | ADD_e {w} (dst : RegOrSp w) (src1 : RegOrSp w) (src2 : ExtOrImmReg) : Operation w
   | ADD_s {w} (dst : RegOrZr w) (src1 : RegOrZr w) (src2 : ShiftRegExpr w) : Operation w

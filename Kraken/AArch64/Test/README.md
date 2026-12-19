@@ -33,6 +33,9 @@ sub x1, sp, #15
 ldar x0, [x1]
 ```
 
+Every test starts with the exclusive monitor clear (`clrex`), as Kraken's initial state has it
+(`MachineData.excl = none`).
+
 ## Running Tests
 
 Ensure you have an AArch64 cross-assembler/linker (`gcc-aarch64-linux-gnu` or `clang` + `lld`), `qemu-user` (`qemu-aarch64`), and the runner built (`lake build krakenrunner_aarch64`).
