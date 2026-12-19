@@ -402,14 +402,14 @@ the store's write permission. -/
     s0.regs.X0 == 1 && s0.dmem == exclusive.dmem && s0.excl == .openAccess && s0' == s0
   | _ => false
 
-/-! The same address and another size: without an access, an UNKNOWN status; otherwise the block of the
-larger size is UNKNOWN too, after the write permission of the store's own bytes. The monitor opens. A smaller store-exclusive is
+/-! The same address and another size: the block of the larger size and the status are UNKNOWN, without an
+access or after the write permission of the store's own bytes. The monitor opens. A smaller store-exclusive is
 within the reservation, so it is never rejected early. -/
 
 #guard [((0 : UInt64), (0x00 : UInt8), (0 : UInt64)), (-1, 0xff, 0xffffffff)].all fun (u, byte, status) =>
   match paths u (runOp (.STXR .W0 .W2 ⟨.X1⟩) (exclusive.reserve ⟨0x1000, 8, false, true⟩)) with
-  | [([.choice true, .unknown], .ok sf), (es, .ok s)] =>
-    sf.regs.X0 == status && sf.dmem == exclusive.dmem && sf.excl == .openAccess &&
+  | [(esf, .ok sf), (es, .ok s)] =>
+    esf == .choice true :: unknowns 9 && sf == s &&
     es == .choice false :: .write 0x1000 0x1004 :: unknowns 9 &&
     bytesAt s 0x1000 9 == List.replicate 8 byte ++ [0xee] && s.regs.X0 == status && s.excl == .openAccess
   | _ => false
@@ -422,8 +422,8 @@ those outcomes. -/
 #guard [(exclusive.reserve ⟨0x1000, 8, false, false⟩, (runOp (.STXR .W0 .X2 ⟨.X1⟩) ·)),
     ({ exclusive.reserve ⟨0x1000, 8, false, true⟩ with regs.SP := 0x1000 }, (runOp (.STXR .W0 .X2 ⟨.SP⟩) ·))].all
   fun (s, op) => match paths 0 (op s) with
-  | [([.choice true, .unknown], .ok sf), (es, .ok s')] =>
-    sf.regs.X0 == 0 && sf.excl == .openAccess &&
+  | [(esf, .ok sf), (es, .ok s')] =>
+    esf == .choice true :: unknowns 9 && sf == s' && s'.regs.X0 == 0 && s'.excl == .openAccess &&
     es == .choice false :: .write 0x1000 0x1008 :: unknowns 9 &&
     (List.range 8).all fun i => s'.unknownMem.contains (0x1000 + BitVec.ofNat 64 i)
   | _ => false
@@ -466,22 +466,23 @@ private def mismatched : MachineData :=
 
 /-! Another address, in the granule or not: the data of the load-exclusive's access and of the
 store-exclusive's is UNKNOWN, each at its own size, and so are the status and the monitor, which is Open or
-still marked by the load-exclusive; or, without an access, the status and the monitor. A store-exclusive
-outside the reservation may also be rejected early, with status 1, nothing accessed and the monitor still
-marked. -/
+still marked by the load-exclusive, without an access or after the write permission of the store's own
+bytes. A store-exclusive outside the reservation may also be rejected early, with status 1, nothing
+accessed and the monitor still marked. -/
 
 #guard [((0 : UInt64), (0x00 : UInt8), (0 : UInt64)), (-1, 0xff, 0xffffffff)].all fun (u, byte, status) =>
   match paths u (runOp (.STXR .W0 .W2 ⟨.X4⟩) (exclusive.reserve ⟨0x1008, 8, false, true⟩)) with
-  | [([.choice true], .ok sr), ([.choice false, .choice true, .unknown], .ok sf), (es, .ok s)] =>
+  | [([.choice true], .ok sr), (esf, .ok sf), (es, .ok s)] =>
     sr.regs.X0 == 1 && sr.dmem == exclusive.dmem && sr.excl == .exclusiveAccess ⟨0x1008, 8, false, true⟩ &&
-    sf.regs.X0 == status && sf.dmem == exclusive.dmem && sf.excl == .unknown ⟨0x1008, 8, false, true⟩ &&
+    esf == [.choice false, .choice true] ++ unknowns 13 && sf == s &&
     es == [.choice false, .choice false] ++ .write 0x1004 0x1008 :: unknowns 13 &&
     bytesAt s 0x1000 0x11 == List.replicate 4 0xee ++ List.replicate 12 byte ++ [0xee] &&
     s.regs.X0 == status && s.excl == .unknown ⟨0x1008, 8, false, true⟩
   | _ => false
 
 #guard match paths (-1) (runOp (.STXRB .W0 .W2 ⟨.X1⟩) (exclusive.reserve ⟨0x1800, 1, false, true⟩)) with
-  | [([.choice true], .ok _), ([.choice false, .choice true, .unknown], .ok _), (es, .ok s)] =>
+  | [([.choice true], .ok _), (esf, .ok sf), (es, .ok s)] =>
+    esf == [.choice false, .choice true] ++ unknowns 3 && sf == s &&
     es == [.choice false, .choice false] ++ .write 0x1000 0x1001 :: unknowns 3 &&
     bytesAt s 0x1800 1 == [0xff] && bytesAt s 0x1000 1 == [0xff] && s.regs.X0 == 0xffffffff
   | _ => false
@@ -490,7 +491,8 @@ marked. -/
 -- own size, so nothing outside memory is touched.
 #guard match paths (-1) (runOp (.STXRB .W0 .W2 ⟨.X1⟩)
     { exclusive.reserve ⟨0x18e0, 16, true, true⟩ with regs.X1 := 0x18ff }) with
-  | [([.choice true], .ok _), ([.choice false, .choice true, .unknown], .ok _), (es, .ok s)] =>
+  | [([.choice true], .ok _), (esf, .ok sf), (es, .ok s)] =>
+    esf == [.choice false, .choice true] ++ unknowns 18 && sf == s &&
     es == [.choice false, .choice false] ++ .write 0x18ff 0x1900 :: unknowns 18 &&
     bytesAt s 0x18e0 0x20 == List.replicate 16 0xff ++ List.replicate 15 0xee ++ [0xff]
   | _ => false
@@ -498,9 +500,27 @@ marked. -/
 -- Only the store-exclusive's own bytes require the write permission: the load-exclusive's, here outside
 -- memory, are not accessed.
 #guard match paths 0 (runOp (.STXR .W0 .X2 ⟨.X1⟩) (exclusive.reserve ⟨0xdead0000, 8, false, true⟩)) with
-  | [([.choice true], .ok _), ([.choice false, .choice true, .unknown], .ok _), (es, .ok s)] =>
+  | [([.choice true], .ok _), (esf, .ok sf), (es, .ok s)] =>
+    esf == [.choice false, .choice true] ++ unknowns 9 && sf == s &&
     es == [.choice false, .choice false] ++ .write 0x1000 0x1008 :: unknowns 9 &&
     bytesAt s 0x1000 8 == List.replicate 8 0 && s.excl == .unknown ⟨0xdead0000, 8, false, true⟩
+  | _ => false
+
+-- A mismatched store-exclusive outside memory that checks its access takes the Data Abort, or, aligned,
+-- passes and stores to a device; without an access, the load-exclusive's data is UNKNOWN.
+#guard match paths 0 (runOp (.STXR .W0 .X2 ⟨.X1⟩) { exclusive.reserve ⟨0x1000, 8, false, true⟩ with regs.X1 := 0xdead0000 }) with
+  | [([.choice true], .ok _), (esf, .ok sf),
+     ([.choice false, .choice false, .write 0xdead0000 0xdead0008, .choice true], .error a),
+     ([.choice false, .choice false, .write 0xdead0000 0xdead0008, .choice false, .unknown], .error e)] =>
+    esf == [.choice false, .choice true] ++ unknowns 9 && bytesAt sf 0x1000 8 == List.replicate 8 0 &&
+    a == "Data Abort on a 8-byte access at 0x00000000dead0000#64" && e.startsWith "Store at unmapped address"
+  | _ => false
+
+#guard match paths 0 (runOp (.STXR .W0 .X2 ⟨.X1⟩) { exclusive.reserve ⟨0x1000, 8, false, true⟩ with regs.X1 := 0xdead0004 }) with
+  | [([.choice true], .error _), ([.choice false, .choice true], .ok _), (esf, .ok _),
+     ([.choice false, .choice false, .choice false, .write 0xdead0004 0xdead000c], .error a)] =>
+    esf == [.choice false, .choice false, .choice true] ++ unknowns 9 &&
+    a == "Data Abort on a 8-byte access at 0x00000000dead0004#64"
   | _ => false
 
 /-! With the monitor UNKNOWN, it is Open (so the store-exclusive fails), or still marked by its
@@ -517,8 +537,9 @@ size. -/
   | _ => false
 
 #guard match paths (-1) (runOp (.STXR .W0 .W2 ⟨.X1⟩) { exclusive with excl := .unknown ⟨0x1000, 8, false, true⟩ }) with
-  | [([.choice true, .choice true, .unknown], .ok _), (es, .ok s1), ([.choice false, .choice true], .ok s0),
+  | [(esf, .ok sf), (es, .ok s1), ([.choice false, .choice true], .ok s0),
      ([.choice false, .choice false, .write 0x1000 0x1004], .ok _)] =>
+    esf == [.choice true, .choice true] ++ unknowns 9 && sf == s1 &&
     es == [.choice true, .choice false] ++ .write 0x1000 0x1004 :: unknowns 9 &&
     s1.regs.X0 == 0xffffffff && bytesAt s1 0x1000 8 == List.replicate 8 0xff && s1.excl == .openAccess &&
     s0.regs.X0 == 1 && s0.dmem == exclusive.dmem
@@ -526,7 +547,8 @@ size. -/
 
 /-! A misaligned store-exclusive never stores. With an exact match (unreachable from a load-exclusive,
 which faults first, so seeded here) it raises an Alignment fault. Without one it either faults or fails,
-whatever the monitor, and a failure makes no access or checks the write permission. -/
+whatever the monitor, and a failure makes no access or checks the write permission. Mismatched, the data
+is UNKNOWN as for an aligned store-exclusive. -/
 
 #guard match runOp (.STXR .W0 .X2 ⟨.X4⟩) (exclusive.reserve ⟨0x1004, 8, false, true⟩) with
   | .alignment_fault addr bytes => addr == 0x1004#64 && bytes == 8
@@ -540,44 +562,50 @@ whatever the monitor, and a failure makes no access or checks the write permissi
     s0.regs.X0 == 1 && s0.dmem == exclusive.dmem && s0.excl == .openAccess && s0' == s0
   | _ => false
 
--- Mismatched: an UNKNOWN status, the monitor UNKNOWN after another address. Outside the reservation, it
--- may also be rejected early.
-#guard [((0 : UInt64), (0 : UInt64)), (-1, 0xffffffff)].all fun (u, status) =>
+-- Mismatched: an UNKNOWN status and UNKNOWN data, the monitor UNKNOWN after another address. Outside the
+-- reservation, it may also be rejected early.
+#guard [((0 : UInt64), (0x00 : UInt8), (0 : UInt64)), (-1, 0xff, 0xffffffff)].all fun (u, byte, status) =>
   match paths u (runOp (.STXR .W0 .X2 ⟨.X4⟩) (exclusive.reserve ⟨0x1004, 8, true, true⟩)) with
-  | [([.choice true], .error e), ([.choice false, .choice true, .unknown], .ok s0),
-     ([.choice false, .choice false, .write 0x1004 0x100c, .unknown], .ok s0')] =>
+  | [([.choice true], .error e), (es0, .ok s0), (es0', .ok s0')] =>
     e.startsWith "Data Abort: Alignment fault on a 8-byte access" &&
-    s0.regs.X0 == status && s0.dmem == exclusive.dmem && s0.excl == .openAccess && s0' == s0
+    es0 == [.choice false, .choice true] ++ unknowns 9 &&
+    es0' == [.choice false, .choice false, .write 0x1004 0x100c] ++ unknowns 9 &&
+    s0.regs.X0 == status && bytesAt s0 0x1004 8 == List.replicate 8 byte && s0.excl == .openAccess && s0' == s0
   | _ => false
 
-#guard [(⟨0x1000, 8, false, true⟩, Monitor.unknown ⟨0x1000, 8, false, true⟩), (⟨0x1004, 4, false, true⟩, .openAccess),
-    (⟨0x1800, 8, false, true⟩, .unknown ⟨0x1800, 8, false, true⟩)].all fun (r, after) =>
-  [((0 : UInt64), (0 : UInt64)), (-1, 0xffffffff)].all fun (u, status) =>
+-- After an aligned `ldxr x` at 0x1000 and a misaligned `stxr x` at 0x1004, both blocks are UNKNOWN on every
+-- outcome that is not rejected early, with or without an access.
+#guard [(⟨0x1000, 8, false, true⟩, Monitor.unknown ⟨0x1000, 8, false, true⟩, 17, 0x1000, 12),
+    (⟨0x1004, 4, false, true⟩, .openAccess, 9, 0x1004, 8),
+    (⟨0x1800, 8, false, true⟩, .unknown ⟨0x1800, 8, false, true⟩, 17, 0x1004, 8)].all fun (r, after, n, a, k) =>
+  [((0 : UInt64), (0x00 : UInt8), (0 : UInt64)), (-1, 0xff, 0xffffffff)].all fun (u, byte, status) =>
   match paths u (runOp (.STXR .W0 .X2 ⟨.X4⟩) (exclusive.reserve r)) with
-  | [([.choice true], .error _), ([.choice false, .choice true], .ok sr),
-     ([.choice false, .choice false, .choice true, .unknown], .ok s0),
-     ([.choice false, .choice false, .choice false, .write 0x1004 0x100c, .unknown], .ok s0')] =>
+  | [([.choice true], .error _), ([.choice false, .choice true], .ok sr), (es0, .ok s0), (es0', .ok s0')] =>
     sr.regs.X0 == 1 && sr.dmem == exclusive.dmem && sr.excl == .exclusiveAccess r &&
-    s0.regs.X0 == status && s0.dmem == exclusive.dmem && s0.excl == after && s0' == s0
+    es0 == [.choice false, .choice false, .choice true] ++ unknowns n &&
+    es0' == [.choice false, .choice false, .choice false, .write 0x1004 0x100c] ++ unknowns n &&
+    s0.regs.X0 == status && bytesAt s0 a k == List.replicate k byte && s0.excl == after && s0' == s0
   | _ => false
 
 -- UNKNOWN: Open, or still marked.
 #guard match paths 0 (runOp (.STXR .W0 .X2 ⟨.X4⟩) { exclusive with excl := .unknown ⟨0x1000, 8, false, true⟩ }) with
   | [([.choice true, .choice true], .error _), ([.choice true, .choice false, .choice true], .ok sr),
-     ([.choice true, .choice false, .choice false, .choice true, .unknown], .ok s1),
-     ([.choice true, .choice false, .choice false, .choice false, .write 0x1004 0x100c, .unknown], .ok _),
+     (es1, .ok s1), (es1', .ok _),
      ([.choice false, .choice true], .error _), ([.choice false, .choice false, .choice true], .ok s0),
      ([.choice false, .choice false, .choice false, .write 0x1004 0x100c], .ok _)] =>
     sr.regs.X0 == 1 && sr.excl == .exclusiveAccess ⟨0x1000, 8, false, true⟩ &&
-    s1.regs.X0 == 0 && s1.dmem == exclusive.dmem && s0.regs.X0 == 1 && s0.dmem == exclusive.dmem
+    es1 == [.choice true, .choice false, .choice false, .choice true] ++ unknowns 17 &&
+    es1' == [.choice true, .choice false, .choice false, .choice false, .write 0x1004 0x100c] ++ unknowns 17 &&
+    s1.regs.X0 == 0 && bytesAt s1 0x1000 12 == List.replicate 12 0 &&
+    s0.regs.X0 == 1 && s0.dmem == exclusive.dmem
   | _ => false
 
 #guard match paths 0 (runOp (.STXP .W0 .X2 .X3 ⟨.X1⟩)
     { exclusive.reserve ⟨0x1000, 16, true, true⟩ with regs.X1 := 0x1008 }) with
-  | [([.choice true], .error _), ([.choice false, .choice true], .ok _),
-     ([.choice false, .choice false, .choice true, .unknown], .ok s0),
-     ([.choice false, .choice false, .choice false, .write 0x1008 0x1018, .unknown], .ok _)] =>
-    s0.regs.X0 == 0 && s0.dmem == exclusive.dmem
+  | [([.choice true], .error _), ([.choice false, .choice true], .ok _), (es0, .ok s0), (es0', .ok _)] =>
+    es0 == [.choice false, .choice false, .choice true] ++ unknowns 33 &&
+    es0' == [.choice false, .choice false, .choice false, .write 0x1008 0x1018] ++ unknowns 33 &&
+    s0.regs.X0 == 0 && bytesAt s0 0x1000 0x18 == List.replicate 0x18 0
   | _ => false
 
 /-! After `ldxr w`, a rejected `stxr x` at the same address keeps the reservation, so a following
