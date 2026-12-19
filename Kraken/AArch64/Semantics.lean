@@ -303,6 +303,17 @@ def MachineData.write (s : MachineData) (addr : BitVec 64) (bs : List UInt8) : M
   { s with dmem := Mem.storeBytes s.dmem addr bs,
            unknownMem := (List.range bs.length).foldl (fun m i => m.erase (addr + .ofNat 64 i)) s.unknownMem }
 
+/-- The memory a device callback (`nonmem_load`, `nonmem_store`) sees: `dmem`, with each UNKNOWN byte
+present, holding its value in `unknownMem`. -/
+def MachineData.deviceView (s : MachineData) : DataMem := s.dmem.union s.unknownMem
+
+/-- `s` after a device callback that saw `deviceView` and returned `dmem`. An UNKNOWN byte that the
+callback changed or removed is no longer UNKNOWN; one it left with its value stays UNKNOWN, which that
+value is one of. -/
+def MachineData.afterDevice (s : MachineData) (dmem : DataMem) : MachineData :=
+  let unknownMem := s.unknownMem.filter fun a b => dmem.get? a == some b
+  { s with dmem := dmem.filter (fun a _ => !unknownMem.contains a), unknownMem }
+
 -- Since MMIO can cause devices to do arbitrary actions, a load might actually
 -- *modify* memory. For instance:
 -- A TEST instruction might load a flag from an MMIO address and bitwise-and it with
@@ -323,7 +334,7 @@ def MachineData.load
     | .some i => ret (.ofInt _ i) s
     | .none =>
       if s.mapped addr w.bytes then s.readBytes addr w.bytes fun bs => ret (.ofInt _ (Int.ofBytes bs)) s
-      else nonmem_load s.dmem addr w.bits (fun v dmem => ret v { s with dmem }))
+      else nonmem_load s.deviceView addr w.bits (fun v dmem => ret v (s.afterDevice dmem)))
 
 def MachineData.store (s : MachineData) (addr : BitVec 64) {w : MemWidth} (v : w.type) (ret: MachineData → Effects) : Effects :=
   require_access require_write_access addr (UInt64.ofNat w.bytes) (fun _unit =>
@@ -332,7 +343,7 @@ def MachineData.store (s : MachineData) (addr : BitVec 64) {w : MemWidth} (v : w
         ret { s with dmem := Mem.storeInt s.dmem addr w.bytes v.toInt }
     | .none =>
       if s.mapped addr w.bytes then ret (s.write addr (Int.toBytes w.bytes v.toInt))
-      else nonmem_store s.dmem addr v (fun dmem' => ret { s with dmem := dmem' }))
+      else nonmem_store s.deviceView addr v (fun dmem => ret (s.afterDevice dmem)))
 
 open Kraken (Labels label!)
 @[kstep] def ConstExpr.interp! [Labels] : ConstExpr → Std.Rco Int64 → Int64

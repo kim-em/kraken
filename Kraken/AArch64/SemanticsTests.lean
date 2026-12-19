@@ -467,6 +467,24 @@ private def mismatched : MachineData :=
   | .ok s => s.data.regs.X5 == v
   | .error _ => false
 
+/-! A device callback sees the UNKNOWN bytes of memory with their values (`MachineData.deviceView`). One it
+writes is known after it; one it leaves stays UNKNOWN. -/
+
+#guard
+  let s : MachineData := { regs.X1 := 0x1004, dmem := (List.replicate 4 0xee).At 0x1000,
+                           unknownMem := (List.replicate 4 0).At 0x1004 }
+  match runOp (.LDR .X5 (.addr { base := .X1, off := 0 })) s with
+  | .require_read_access _ ok => match ok () with
+    | .nonmem_load view 0x1004 64 ret =>
+      view.get? 0x1000 == some 0xee && view.get? 0x1005 == some 0 &&
+      match ret 0 (view.insert 0x1004 0x77) with
+      | .done st =>
+        st.data.dmem.get? 0x1004 == some 0x77 && !st.data.unknownMem.contains 0x1004 &&
+        st.data.unknownMem.get? 0x1005 == some 0 && !st.data.dmem.contains 0x1005
+      | _ => false
+    | _ => false
+  | _ => false
+
 #guard match (runOp (.STR .X2 { base := .X1, off := 0 }) mismatched).run 0 with
   | .ok s => s.data.unknownMem.isEmpty && bytesAt s.data 0x1000 8 == List.replicate 8 0x11 &&
     match paths 0 (runOp (.LDAR .X5 ⟨.X1⟩) s.data) with
