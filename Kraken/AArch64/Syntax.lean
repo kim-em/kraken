@@ -10,17 +10,17 @@ meta import Lean.Elab.Deriving.ToExpr
 namespace Kraken.AArch64
 
 /--
-Memory access width.
+Memory access width. `W128` is only the single access of a 64-bit compare and swap pair.
 -/
-inductive MemWidth | W8 | W16 | W32 | W64
+inductive MemWidth | W8 | W16 | W32 | W64 | W128
   deriving Repr, BEq, DecidableEq, Hashable, Lean.ToExpr
 
 instance : ToString MemWidth where
-  toString | .W8 => "w8" | .W16 => "w16" | .W32 => "w32" | .W64 => "w64"
+  toString | .W8 => "w8" | .W16 => "w16" | .W32 => "w32" | .W64 => "w64" | .W128 => "w128"
 
 namespace MemWidth
-@[kstep, simp, reducible] def bits : MemWidth → Nat | W8 => 8 | W16 => 16 | W32 => 32 | W64 => 64
-@[kstep, simp, reducible] def bytes : MemWidth → Nat | W8 => 1 | W16 => 2 | W32 => 4 | W64 => 8
+@[kstep, simp, reducible] def bits : MemWidth → Nat | W8 => 8 | W16 => 16 | W32 => 32 | W64 => 64 | W128 => 128
+@[kstep, simp, reducible] def bytes : MemWidth → Nat | W8 => 1 | W16 => 2 | W32 => 4 | W64 => 8 | W128 => 16
 @[kstep] abbrev bytesv (w : MemWidth) {n} : BitVec n := BitVec.ofNat n w.bytes
 @[kstep] abbrev type (w : MemWidth) : Type := BitVec w.bits
 instance {w : MemWidth} : Coe Bool w.type where coe := fun b : Bool => BitVec.ofNat _ b.toNat
@@ -37,6 +37,9 @@ unif_hint (w : MemWidth) where
 
 unif_hint (w : MemWidth) where
   w =?= MemWidth.W64 |- MemWidth.type w =?= BitVec 64
+
+unif_hint (w : MemWidth) where
+  w =?= MemWidth.W128 |- MemWidth.type w =?= BitVec 128
 
 /--
 Architectural operand and register width for AArch64 instructions.
@@ -57,6 +60,8 @@ instance : Coe RegWidth MemWidth where coe := fun w : RegWidth =>
 @[kstep, simp, reducible] def bytes (w : RegWidth) : Nat := (w : MemWidth).bytes
 @[kstep] abbrev bytesv (w : RegWidth) {n} : BitVec n := (w : MemWidth).bytesv
 @[kstep] abbrev type (w : RegWidth) : Type := (w : MemWidth).type
+/-- The width of an access to a pair of `w` registers. -/
+@[kstep, simp, reducible] def pair : RegWidth → MemWidth | W32 => .W64 | W64 => .W128
 instance {w : RegWidth} : Coe Bool w.type where coe := fun b : Bool => BitVec.ofNat _ b.toNat
 end RegWidth
 
