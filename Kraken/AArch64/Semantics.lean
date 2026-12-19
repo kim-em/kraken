@@ -542,11 +542,15 @@ ARM C6.2.450 STXR and C6.2.449 STXP, "Aborts and alignment" and Operation), with
    monitor check, so it raises an Alignment fault. Otherwise it is IMPLEMENTATION DEFINED whether the
    fault is raised, and hardware differs, so it either faults or fails, an `undefined` choice. A
    misaligned store-exclusive never stores. Its status is 1 with the monitor Open, and UNKNOWN with a
-   mismatched one, as for an aligned one;
-4. the monitor, for an aligned one:
+   mismatched one, and it checks the write permission or not, as for an aligned one;
+4. with the monitor marked by a reservation that does not contain the store's bytes, the optional
+   check of `AArch64_IsExclusiveVA` (J1.2.3.37-38), before translation and before the monitor is
+   cleared: it may fail the store-exclusive early, with status 1 and the monitor still marked, an
+   `undefined` choice;
+5. the monitor:
    - Open: it fails. Arm makes it IMPLEMENTATION DEFINED whether a failing store-exclusive takes the
-     Data Abort its access would (QEMU does); here a failure always requires the store's write
-     permission;
+     Data Abort its access would (C6.2.450 Operation), so whenever it fails, it either checks the
+     store's write permission or makes no access, an `undefined` choice;
    - marked by a load-exclusive of the same address, size and number of registers: after the validity
      of the store (`checkStore`), the environment's outcome, `exclusive_pass`: the store and status 0,
      or status 1;
@@ -568,7 +572,13 @@ ARM C6.2.450 STXR and C6.2.449 STXP, "Aborts and alignment" and Operation), with
     let monitor := s.excl
     let s := { s with excl := .openAccess }
     let fail := s.setRegOrZr status 1#32 next
-    let checkedFail := require_access require_write_access addr (UInt64.ofNat bytes) (fun _unit => fail)
+    let checked (other : Effects) := .undefined fun check : Bool =>
+      if check then require_access require_write_access addr (UInt64.ofNat bytes) (fun _unit => other) else other
+    -- `AArch64_IsExclusiveVA` returning FALSE: status 1, the monitor still marked by `r`.
+    let rejectOr (r : Reservation) (other : Effects) :=
+      if r.addr.toNat ≤ addr.toNat && addr.toNat + bytes ≤ r.addr.toNat + r.bytes then other
+      else .undefined fun reject : Bool =>
+        if reject then { s with excl := .exclusiveAccess r }.setRegOrZr status 1#32 next else other
     let pass := { s with dmem := Mem.storeInt s.dmem addr bytes v.toInt }.setRegOrZr status 0#32 next
     let device := fun dmem => { s with dmem }.setRegOrZr status 0#32 next
     -- After a mismatch with `r`: the monitor UNKNOWN after another address, else Open.
@@ -579,21 +589,21 @@ ARM C6.2.450 STXR and C6.2.449 STXP, "Aborts and alignment" and Operation), with
       .undefined (fun fault : Bool => if fault then .alignment_fault addr bytes else other)
     let misaligned (r : Reservation) :=
       if r = ⟨addr, bytes, pair⟩ then .alignment_fault addr bytes
-      else faultOr (require_access require_write_access addr (UInt64.ofNat bytes) (fun _unit => unknownStatus s r))
+      else faultOr (rejectOr r (checked (unknownStatus s r)))
     let aligned (r : Reservation) :=
       if r = ⟨addr, bytes, pair⟩ then
         s.checkStore addr bytes v (fun _unit => .exclusive_pass (fun ok => if ok then pass else fail)) device
       else if r.addr = addr && r.bytes = bytes then
         .undefined fun abort : Bool => if abort then .data_abort addr bytes else
-          .undefined fun ok : Bool => if ok then s.checkStore addr bytes v (fun _unit => pass) device else checkedFail
-      else if r.addr = addr then s.unknownBlocks [(addr, max r.bytes bytes)] (unknownStatus · r)
+          .undefined fun ok : Bool => if ok then s.checkStore addr bytes v (fun _unit => pass) device else checked fail
+      else rejectOr r <| if r.addr = addr then s.unknownBlocks [(addr, max r.bytes bytes)] (unknownStatus · r)
       else s.unknownBlocks [(r.addr, r.bytes), (addr, bytes)] (unknownStatus · r)
     let onMonitor (open_ : Effects) (marked : Reservation → Effects) : Effects := match monitor with
       | .openAccess => open_
       | .exclusiveAccess r => marked r
       | .unknown r => .undefined fun kept : Bool => if kept then marked r else open_
-    if addr % BitVec.ofNat 64 bytes != 0#64 then onMonitor (faultOr checkedFail) misaligned
-    else onMonitor checkedFail aligned)
+    if addr % BitVec.ofNat 64 bytes != 0#64 then onMonitor (faultOr (checked fail)) misaligned
+    else onMonitor (checked fail) aligned)
 
 theorem BaseAddrExpr.checkSPAlignment_ok (mem : BaseAddrExpr) (s : MachineData) (ok : Unit → Effects)
     (h : mem.base = .SP → s.regs.SP.toBitVec % 16#64 = 0#64) :
@@ -612,8 +622,10 @@ status 1 and stores nothing. -/
     (hsp : mem.base = .SP → s.regs.SP.toBitVec % 16#64 = 0#64) (hexcl : s.excl = .openAccess)
     (halign : mem.eval s % BitVec.ofNat 64 bytes = 0#64) :
     mem.interpStoreExclusive s status bytes pair v next =
-      require_access require_write_access (mem.eval s) (UInt64.ofNat bytes)
-        (fun _unit => { s with excl := .openAccess }.setRegOrZr status 1#32 next) := by
+      .undefined fun check : Bool =>
+        let fail := { s with excl := .openAccess }.setRegOrZr status 1#32 next
+        if check then require_access require_write_access (mem.eval s) (UInt64.ofNat bytes) (fun _unit => fail)
+        else fail := by
   rw [interpStoreExclusive, checkSPAlignment_ok mem s _ hsp]
   cases s
   subst hexcl

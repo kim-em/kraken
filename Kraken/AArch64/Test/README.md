@@ -36,7 +36,8 @@ ldar x0, [x1]
 ### Tests Whose Outcome Is a Choice
 
 A store-exclusive's outcome is a choice: whether a reservation is honoured (`Effects.exclusive_pass`),
-and, where Arm leaves it open, whether a misaligned one faults, which way a CONSTRAINED UNPREDICTABLE one
+and, where Arm leaves it open, whether a misaligned one faults, whether a failing one checks its write
+permission, whether one outside its reservation fails early, which way a CONSTRAINED UNPREDICTABLE one
 goes, and UNKNOWN values (`Effects.undefined`). With `# Outcomes: any`, QEMU's outcome must be one of
 Kraken's: a final state among those `krakenrunner_aarch64 --outcomes` lists, or a fault among its errors.
 `--outcomes` follows every resolution of the labelled outcomes and of the choices of a `Bool`, up to 12 in
