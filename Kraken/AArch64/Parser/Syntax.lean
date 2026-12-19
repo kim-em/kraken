@@ -534,7 +534,9 @@ syntax "⸨dir| " aarch64_directive " ⸩" : term
 declare_syntax_cat aarch64_prog (behavior := both)
 syntax ppDedent((ppLine aarch64_directive)*) : aarch64_prog
 
-/-- Inline unquoted AArch64 assembly block (`⸨prog| ...⸩`). -/
+/-- Inline unquoted AArch64 assembly block (`⸨prog| ...⸩`). Embedded syntax is Lean source, so `--`
+    starts a Lean comment there, as in the rest of the file; only assembly strings (`parse`) are
+    read as GNU as reads them. -/
 syntax "⸨prog|" aarch64_prog "⸩" : term
 
 /-- Embedding of instructions (`⸨instr| add x0, x1, #1 ⸩ : Instr`). -/

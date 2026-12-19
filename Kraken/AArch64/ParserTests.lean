@@ -1304,6 +1304,12 @@ info: ⸨instr| add x0, x0, ❰((ConstExpr.sym SymModifier.tprel "tv").add (⸨c
 #guard_msgs in
 #check (⟨.W64, .ADD_e .X0 .X0 (.imm { imm := .lo12 (.add (.sym .tprel "tv") (.int64 (-3))), shift := .S0 })⟩ : Instr)
 
+/--
+info: ⸨instr| add x0, x0, ❰((ConstExpr.sym SymModifier.tprel "tv").add (⸨const| #8 ⸩)).hi12❱ ⸩ : Instr
+-/
+#guard_msgs in
+#check (⟨.W64, .ADD_e .X0 .X0 (.imm { imm := .hi12 (.add (.sym .tprel "tv") (.int64 8)), shift := .S0 })⟩ : Instr)
+
 /-- info: ((ConstExpr.sym SymModifier.tprel "tv").add (⸨const| #8 ⸩)).lo12 : ConstExpr -/
 #guard_msgs in
 #check (.lo12 (.add (.sym .tprel "tv") (.int64 8)) : ConstExpr)
@@ -1812,57 +1818,11 @@ local elab "elabAArch64% " s:str : term => elabAArch64 s.getString
 #guard_msgs in
 #check ⸨prog| add x0, x0, :tprel_lo12_nc:tv+0xffffffffffffffff ⸩
 
--- Lean comments inside or after an addend, which GNU as reads as arithmetic, in embedded syntax.
-
-/-- error: unsupported comment in or after an addend: GNU as would read it as part of the addend -/
-#guard_msgs in
-#check ⸨prog| add x0, x0, :tprel_lo12_nc:tv-8--1
-⸩
-
-/-- error: unsupported comment in or after an addend: GNU as would read it as part of the addend -/
-#guard_msgs in
-#check ⸨prog| add x0, x0, :tprel_lo12_nc:tv+8 --1
-⸩
-
-/-- error: unsupported comment in or after an addend: GNU as would read it as part of the addend -/
-#guard_msgs in
-#check ⸨prog| add x0, x0, :tprel_lo12_nc:tv+8 -- 1
-⸩
-
-/-- error: unsupported comment in or after an addend: GNU as would read it as part of the addend -/
-#guard_msgs in
-#check ⸨prog| add x0, x1, :tprel_hi12:tv+8 --1, lsl #12
-⸩
-
-/-- error: unsupported comment in or after an addend: GNU as would read it as part of the addend -/
-#guard_msgs in
-#check ⸨prog| add x0, x0, :tprel_lo12_nc:tv+8/-1 -/ ⸩
-
-/-- error: unsupported comment in or after an addend: GNU as would read it as part of the addend -/
-#guard_msgs in
-#check ⸨prog| add x0, x0, :tprel_lo12_nc:tv+8 /- 1 -/ ⸩
-
-/-- error: unsupported comment in or after an addend: GNU as would read it as part of the addend -/
-#guard_msgs in
-#check ⸨prog| add x0, x0, :tprel_lo12_nc:tv /- c -/ +8 ⸩
-
-/-- error: unsupported comment in or after an addend: GNU as would read it as part of the addend -/
-#guard_msgs in
-#check ⸨prog| add x0, x0, :tprel_lo12_nc:tv+ /- c -/ 8 ⸩
-
-/-- error: unsupported comment in or after an addend: GNU as would read it as part of the addend -/
-#guard_msgs in
-#check ⸨prog| add x0, x0, :tprel_lo12_nc: /- c -/ tv+8 ⸩
-
-/-- error: unsupported comment in or after an addend: GNU as would read it as part of the addend -/
-#guard_msgs in
-#check ⸨instr| add x0, x0, :tprel_lo12_nc:tv+8 --1
-⸩
-
--- A comment on the next line is not part of the addend.
-#guard ⸨prog| add x0, x0, :tprel_lo12_nc:tv+8
-  -- comment
+-- Embedded syntax is Lean source, where `--` and block comments are Lean comments.
+#guard ⸨prog| add x0, x0, :tprel_lo12_nc:tv+8 --1
+  add x0, x1, :tprel_hi12:tv+8, lsl #12 /- 1 -/
   ret ⸩ == ⸨prog| add x0, x0, :tprel_lo12_nc:tv+8
+  add x0, x1, :tprel_hi12:tv+8, lsl #12
   ret ⸩
 
 -- In an assembly string, a Lean comment opener outside an assembly comment is refused.
@@ -1894,6 +1854,15 @@ local elab "elabAArch64% " s:str : term => elabAArch64 s.getString
 /-- error: line 1: unsupported Lean comment opener (GNU as reads it as arithmetic) -/
 #guard_msgs in
 #check elabAArch64% "ldr x0, [x1, #--8]"
+
+/-- error: line 1: unsupported Lean comment opener (GNU as reads it as arithmetic) -/
+#guard_msgs in
+#check elabAArch64% "add x0, x1, #❰(1 : Int64)❱ --1"
+
+-- Antiquotations and the string literals in them are Lean, not assembly, and may contain them.
+#guard (elabAArch64% "b ❰\"foo/-bar\"❱" : List Directive) == [.instr ⟨.W64, .B (.label "foo/-bar")⟩]
+#guard (elabAArch64% "b ❰\"foo--bar\"❱" : List Directive) == [.instr ⟨.W64, .B (.label "foo--bar")⟩]
+#guard (elabAArch64% "b ❰\"a\\\"--\"❱" : List Directive) == [.instr ⟨.W64, .B (.label "a\"--")⟩]
 
 -- Assembly comments may contain them.
 #guard (elabAArch64% "add x0, x0, :tprel_lo12_nc:tv+8 // -- /- c" : List Directive) ==

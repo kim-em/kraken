@@ -445,7 +445,9 @@ def delabExtOrImm (tprel := false) : DelabM (TSyntax `aarch64_src) := do
       | ImmExpr.mk _ shiftExpr =>
         match evalImmShift? shiftExpr with
         | some .S0 =>
-          let c ← withAppArg (withNaryArg 0 (delabConstExpr tprel))
+          -- `:tprel_hi12:` parses only with `lsl #12`.
+          let c ← withAppArg (withNaryArg 0 do
+            delabConstExpr (tprel && relocOperator? (← getExpr) tprel != some "tprel_hi12"))
           `(aarch64_src| $c:aarch64_const)
         | some .S12 =>
           let c ← withAppArg (withNaryArg 0 do
