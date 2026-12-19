@@ -1859,20 +1859,49 @@ local elab "elabAArch64% " s:str : term => elabAArch64 s.getString
 #guard_msgs in
 #check elabAArch64% "add x0, x1, #❰(1 : Int64)❱ --1"
 
--- Antiquotations and the string literals in them are Lean, not assembly, and may contain them.
-#guard (elabAArch64% "b ❰\"foo/-bar\"❱" : List Directive) == [.instr ⟨.W64, .B (.label "foo/-bar")⟩]
-#guard (elabAArch64% "b ❰\"foo--bar\"❱" : List Directive) == [.instr ⟨.W64, .B (.label "foo--bar")⟩]
-#guard (elabAArch64% "b ❰\"a\\\"--\"❱" : List Directive) == [.instr ⟨.W64, .B (.label "a\"--")⟩]
-
--- The state of antiquotations, string literals and comments carries across lines.
-#guard (elabAArch64% "b ❰(\n  \"tv\" -- comment\n  )❱" : List Directive) == [.instr ⟨.W64, .B (.label "tv")⟩]
-#guard (elabAArch64% "b ❰(/- c\n -- -/ \"tv\")❱" : List Directive) == [.instr ⟨.W64, .B (.label "tv")⟩]
+-- An antiquotation makes an assembly string a Lean template; what is faithful to GNU as is the text
+-- outside it. It must be closed on its line and contain no comment marker, even in a string literal.
+#guard (elabAArch64% "b ❰\"tv\"❱" : List Directive) == [.instr ⟨.W64, .B (.label "tv")⟩]
+#guard (elabAArch64% "add x0, x0, :tprel_lo12_nc:❰\"tv\"❱+8" : List Directive) ==
+  ⸨prog| add x0, x0, :tprel_lo12_nc:tv+8 ⸩
 #guard (elabAArch64% "b ❰(if '\"' == 'a' then \"x\" else \"tv\")❱" : List Directive) ==
   [.instr ⟨.W64, .B (.label "tv")⟩]
 
-/-- error: line 3: unsupported Lean comment opener (GNU as reads it as arithmetic) -/
+/-- error: line 1: antiquotations in assembly strings must be on one line and contain no comment markers; use embedded syntax -/
 #guard_msgs in
-#check elabAArch64% "b ❰(\n  \"tv\")❱\nadd x0, x0, :tprel_lo12_nc:tv-8--1"
+#check elabAArch64% "b ❰\"foo/-bar\"❱"
+
+/-- error: line 1: antiquotations in assembly strings must be on one line and contain no comment markers; use embedded syntax -/
+#guard_msgs in
+#check elabAArch64% "b ❰\"foo--bar\"❱"
+
+/-- error: line 1: antiquotations in assembly strings must be on one line and contain no comment markers; use embedded syntax -/
+#guard_msgs in
+#check elabAArch64% "b ❰\"foo-/bar\"❱"
+
+/-- error: line 1: antiquotations in assembly strings must be on one line and contain no comment markers; use embedded syntax -/
+#guard_msgs in
+#check elabAArch64% "b ❰\"foo//bar\"❱"
+
+/-- error: line 1: antiquotations in assembly strings must be on one line and contain no comment markers; use embedded syntax -/
+#guard_msgs in
+#check elabAArch64% "b ❰s!\"{ \"--\" }\"❱"
+
+/-- error: line 1: antiquotations in assembly strings must be on one line and contain no comment markers; use embedded syntax -/
+#guard_msgs in
+#check elabAArch64% "b ❰(\n  \"tv\")❱"
+
+/-- error: line 1: antiquotations in assembly strings must be on one line and contain no comment markers; use embedded syntax -/
+#guard_msgs in
+#check elabAArch64% "b ❰(\n  \"tv\" -- comment\n  )❱"
+
+/-- error: line 1: antiquotations in assembly strings must be on one line and contain no comment markers; use embedded syntax -/
+#guard_msgs in
+#check elabAArch64% "b tv❱"
+
+/-- error: line 2: unsupported Lean comment opener (GNU as reads it as arithmetic) -/
+#guard_msgs in
+#check elabAArch64% "b ❰\"tv\"❱\nadd x0, x0, :tprel_lo12_nc:tv-8--1"
 
 /-- error: line 2: unsupported Lean comment opener (GNU as reads it as arithmetic) -/
 #guard_msgs in
