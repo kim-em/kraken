@@ -11,4 +11,4 @@ sub x1, sp, #48
 ldxp x2, x3, [x1]
 b pair
 mov x2, #1
-pair: stxp w2, x2, x3, [x1]      // .inst 0xc8220c22
+pair : stxp w2, x2, x3, [x1]     // .inst 0xc8220c22

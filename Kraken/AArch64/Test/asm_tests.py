@@ -247,8 +247,11 @@ def get_linker() -> Optional[List[str]]:
 
 # A line `<labels> <instruction> // .inst 0x<encoding>` is assembled as `<labels> .inst 0x<encoding>` for
 # QEMU, and read by Kraken as `<labels> <instruction>`: for a CONSTRAINED UNPREDICTABLE form that GNU as
-# assembles (with a warning) but Clang rejects.
-HARDWARE_ENCODING = re.compile(r"^(\s*(?:[\w.$]+:\s*)*)[^/\n]*//\s*(\.inst\s+0x[0-9a-f]+)\s*$", re.MULTILINE)
+# assembles (with a warning) but Clang rejects. A label is as Kraken's parser reads one (`asmIdentToken`
+# in Kraken/Parser.lean, then `:`, with blanks around the colon).
+HARDWARE_ENCODING = re.compile(
+    r"^([ \t]*(?:[A-Za-z_.][A-Za-z0-9_.]*[ \t]*:[ \t]*)*)[^/\n]*//[ \t]*(\.inst[ \t]+0x[0-9a-f]+)[ \t]*$",
+    re.MULTILINE)
 
 def compile_test_binary(asm_path: Path, tmp_dir: Path) -> Tuple[Optional[Path], Optional[str]]:
     as_cmd = get_assembler()
