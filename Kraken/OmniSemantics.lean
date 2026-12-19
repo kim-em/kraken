@@ -85,6 +85,7 @@ namespace Kraken
   | .nonmem_load .. => False
   | .nonmem_store .. => False
   | @Effects.undefined _ α _ cont => ∀ v : α, (cont v).All post
+  | .exclusive_pass cont => ∀ b : Bool, (cont b).All post
   | .require_read_access _ cont => (cont ()).All post
   | .require_write_access _ cont => (cont ()).All post
   | .require_exec_access _ cont => (cont ()).All post
@@ -100,6 +101,13 @@ namespace Kraken
     (require_access .require_write_access addr bytes ok).All post = (ok ()).All post := by
   dsimp only [require_access]
   split <;> rfl
+
+/-- A store-exclusive's outcome is the environment's: a property holds of every result when it holds
+whether the store is performed or not. -/
+@[ksimp] theorem Effects.All_exclusive_pass {Data : Type} (ret : Bool → Effects Data)
+    (post : MachineState Data → Prop) :
+    (Effects.exclusive_pass ret).All post = ((ret false).All post ∧ (ret true).All post) := by
+  simp only [Effects.All, Bool.forall_bool]
 
 end Kraken
 

@@ -36,6 +36,11 @@ inductive Effects (Data : Type)
   | nonmem_store (dmem : DataMem) (addr : BitVec 64) {bits : Nat}
       (v : BitVec bits) (ret : DataMem → Effects Data)
   | undefined {α : Type} [NondetSupportingType α] (ret : α → Effects Data)
+  /-- The outcome of an AArch64 store-exclusive that may pass: `true` when the store is performed
+  (status 0), `false` when it is not (status 1). The environment chooses it (interrupts, other
+  observers, the global monitor), so it is a labelled choice, which `Effects.runWith` resolves
+  from a given list of outcomes. -/
+  | exclusive_pass (ret : Bool → Effects Data)
   | require_read_access (span : Std.Rco AddressBound) (ok : Unit → Effects Data)
   | require_write_access (span : Std.Rco AddressBound) (ok : Unit → Effects Data)
   | require_exec_access (p : Std.Rco Int64) (ok : Unit → Effects Data)
@@ -69,9 +74,26 @@ def Effects.run {Data : Type} (h : UInt64) : Effects Data → Except String (Mac
   | .nonmem_load _ addr _ _ => .error s!"Load at unmapped address {repr addr}"
   | .nonmem_store _ addr _ _ => .error s!"Store at unmapped address {repr addr}"
   | @Effects.undefined _ _ t cont => (cont (t.from_hash h)).run h
+  | .exclusive_pass cont => (cont (NondetSupportingType.from_hash h)).run h
+
+/-- The error of an `exclusive_pass` reached with no outcome left (`Effects.runWith`). -/
+def Effects.noOutcomeLeft : String := "No outcome left for a store-exclusive"
+
+/-- `run`, with each `exclusive_pass` taking the head of `outs` instead of `h`: the final state and the
+outcomes left. An `exclusive_pass` reached with `outs` empty is an error, `noOutcomeLeft`. -/
+def Effects.runWith {Data : Type} (h : UInt64) (outs : List Bool) :
+    Effects Data → Except String (MachineState Data × List Bool)
+  | .exclusive_pass cont => match outs with
+    | b :: outs => (cont b).runWith h outs
+    | [] => .error noOutcomeLeft
+  | .require_read_access _ ok | .require_write_access _ ok | .require_exec_access _ ok =>
+    (ok ()).runWith h outs
+  | @Effects.undefined _ _ t cont => (cont (t.from_hash h)).runWith h outs
+  | e => (e.run h).map (·, outs)
 
 def Effects.deterministic {Data : Type} : Effects Data → Bool
   | @Effects.undefined _ _ _ _ => false
+  | .exclusive_pass _ => false
   | .require_read_access _ ok | .require_write_access _ ok | .require_exec_access _ ok =>
     (ok ()).deterministic
   | _ => true

@@ -122,6 +122,7 @@ def handleEffects (ds : IncrementerState) (es : Effects)
     | .none => .error s!"nonmem_store at unmapped address {repr addr}"
   | .nonmem_store .. => .error s!"nonmem_store of width other than 4 bytes"
   | @Kraken.Effects.undefined _ _ t cont => handleEffects ds (cont (t.from_hash (hash ds))) ok
+  | .exclusive_pass cont => handleEffects ds (cont (Kraken.NondetSupportingType.from_hash (hash ds))) ok
 
 def eval_schedule (schedule : List Bool) (e : Executable) (s : SystemState)
     : Except String SystemState :=
