@@ -209,11 +209,13 @@ theorem PAuth.auth_sign (pa : PAuth) (key : PACKey) {ptr modifier v : BitVec 64}
   · cases h
 
 /-- The access of a load-exclusive, as the local Exclusives monitor records it: its address, its size in
-bytes, and whether it is of a pair of registers. -/
+bytes, whether it is of a pair of registers, and whether its encoding makes it TagChecked
+(`BaseAddrExpr.tagChecked`). -/
 structure Reservation where
   addr : BitVec 64
   bytes : Nat
   pair : Bool
+  tagChecked : Bool
   deriving Repr, BEq, DecidableEq
 
 /-- The state of the local Exclusives monitor (Arm ARM B2.12.1). -/
@@ -537,6 +539,14 @@ without FEAT_LSE2. -/
 @[kstep] def MachineData.reserve (s : MachineData) (r : Reservation) : MachineData :=
   { s with excl := .exclusiveAccess r }
 
+/-- Whether the encoding of an exclusive with the base `mem` makes its access TagChecked, its base being
+other than `sp` (C6.2 decode, `let tagchecked : boolean = n != 31`). Whether the access then is
+TagChecked depends on the configuration (J1.2.3.95 `AArch64_AccessIsTagChecked`: FEAT_MTE2 implemented,
+and `SCTLR_EL1.ATA0` set for EL0, among others), which Kraken does not model, so it is taken to be this:
+B2.12.5 makes a pair whose TagChecked properties differ CONSTRAINED UNPREDICTABLE, and treating every
+difference in encoding as such a pair excludes no outcome Arm permits. -/
+def BaseAddrExpr.tagChecked (mem : BaseAddrExpr) : Bool := mem.base != .SP
+
 /-- A load-exclusive of `bytes` bytes at the address in `mem` (of a pair of registers if `pair`), with the
 alignment checks of `interpLoad`. It marks the monitor with its access, then `load` loads from the
 address (`AArch64.SetExclusiveMonitors`, then `Mem`). -/
@@ -545,7 +555,7 @@ address (`AArch64.SetExclusiveMonitors`, then `Mem`). -/
   mem.checkSPAlignment s (fun _unit =>
     let addr := mem.eval s
     checkAlignment addr bytes (fun _unit =>
-      load addr (s.reserve ⟨addr, bytes, pair⟩)))
+      load addr (s.reserve ⟨addr, bytes, pair, mem.tagChecked⟩)))
 
 /-- The validity of a store of `bytes` bytes at `addr`, as a permission check with nothing stored: the
 write permission for the span, then the presence of every byte in memory (`mapped`). A span outside it is
@@ -593,15 +603,18 @@ and Operation), without FEAT_LSE2:
    wherever a store-exclusive may fail, it either checks its access first or fails without one (with
    the status it would fail with), an `undefined` choice of `Access`:
    - Open: it fails;
-   - marked by a load-exclusive of the same address, size and number of registers: the environment's
-     outcome, `exclusive_pass`: after the validity of the store (`checkStore`), the store and status 0
-     (of UNKNOWN bytes, `unknownStore`, for an UNKNOWN value), or the failure. The outcome comes first, so that `Effects.run`, which takes the store, does not
-     reach the choice of `Access`: a retry loop terminates whatever the registers;
+   - marked by a load-exclusive of the same address, size, number of registers and TagChecked
+     property (`tagChecked`): the environment's outcome, `exclusive_pass`: after the validity of the
+     store (`checkStore`), the store and status 0 (of UNKNOWN bytes, `unknownStore`, for an UNKNOWN
+     value), or the failure. The outcome comes first, so that `Effects.run`, which takes the store,
+     does not reach the choice of `Access`: a retry loop terminates whatever the registers;
    - of the same address and size, but another number of registers (B2.12.5.1, CONSTRAINED
      UNPREDICTABLE): an external Data Abort or an IMPLEMENTATION DEFINED MMU fault (`data_abort`), or it
-     fails, or it passes and stores, an `undefined` choice of each;
-   - of the same address and another size (B2.12.5, CONSTRAINED UNPREDICTABLE): it passes or fails,
-     with an UNKNOWN status, and the block of the larger size at the address is UNKNOWN;
+     fails, or it passes and stores, an `undefined` choice of each; with another TagChecked property
+     too, the outcomes of that mismatch instead of the last two;
+   - of the same address, and another size or TagChecked property (B2.12.5, CONSTRAINED
+     UNPREDICTABLE): it passes or fails, with an UNKNOWN status, and the block of the larger size at
+     the address is UNKNOWN;
    - of another address (B2.12.5, CONSTRAINED UNPREDICTABLE): it passes or fails, with an UNKNOWN
      status. The data at the load-exclusive's access and at the store-exclusive's is UNKNOWN, and so is
      the monitor.
@@ -612,7 +625,7 @@ and Operation), without FEAT_LSE2:
    permits. UNKNOWN bytes stay UNKNOWN until stored to, each load of one taking a fresh value
    (`MachineData.unknownMem`). Every other outcome opens the monitor. -/
 @[kstep] def MachineData.storeExclusiveAt (s : MachineData) (addr : BitVec 64) (status : RegOrZr .W32)
-    (bytes : Nat) (pair : Bool) {n : Nat} (v : Option (BitVec n)) (next : MachineData → Effects) : Effects :=
+    (bytes : Nat) (pair tagChecked : Bool) {n : Nat} (v : Option (BitVec n)) (next : MachineData → Effects) : Effects :=
   let monitor := s.excl
   let s := { s with excl := .openAccess }
   let fail := s.setRegOrZr status 1#32 next
@@ -642,22 +655,28 @@ and Operation), without FEAT_LSE2:
   let faultOr (other : Effects) :=
     .undefined (fun fault : Bool => if fault then .alignment_fault addr bytes else other)
   let misaligned (r : Reservation) :=
-    if r = ⟨addr, bytes, pair⟩ then .alignment_fault addr bytes
+    if r = ⟨addr, bytes, pair, tagChecked⟩ then .alignment_fault addr bytes
     else faultOr (rejectOr r (checked (unknownStatus s r)))
-  let aligned (r : Reservation) :=
-    if r = ⟨addr, bytes, pair⟩ then
-      -- Each failure is a free labelled choice, even of an uncontended retry loop. Arm requires that
-      -- clearings of the monitor not delay forward progress indefinitely (B2.12.1.1), nor be
-      -- systematically repeated so as to prevent it in finite time for at least one thread (B2.12.5). That is a liveness property: the contracts of blocks that retry state it as a rely,
-      -- per invocation, that the labelled failure is taken only finitely often, rather than by
-      -- restricting this step.
-      .exclusive_pass fun ok => if ok then pass else checked fail
-    else if r.addr = addr && r.bytes = bytes then
-      .undefined fun abort : Bool => if abort then .data_abort addr bytes else
-        .undefined fun ok : Bool => if ok then pass else checked fail
-    else rejectOr r <| (accessOr · (unknownStatus s r)) <| s.unknownStore addr bytes fun s =>
+  -- Another address, size or TagChecked property: UNKNOWN data and status.
+  let mismatch (r : Reservation) :=
+    rejectOr r <| (accessOr · (unknownStatus s r)) <| s.unknownStore addr bytes fun s =>
       if r.addr = addr then s.unknownAt (addr + BitVec.ofNat 64 bytes) (r.bytes - bytes) (unknownStatus · r)
       else s.unknownAt r.addr r.bytes (unknownStatus · r)
+  let aligned (r : Reservation) :=
+    if r = ⟨addr, bytes, pair, tagChecked⟩ then
+      -- Each failure is a free labelled choice, even of an uncontended retry loop. Arm requires that
+      -- clearings of the monitor not delay forward progress indefinitely (B2.12.1.1), nor be
+      -- systematically repeated so as to prevent it in finite time for at least one thread
+      -- (B2.12.5). That is a liveness property: the contracts of blocks that retry state it as a
+      -- rely, per invocation, that the labelled failure is taken only finitely often, rather than by
+      -- restricting this step.
+      .exclusive_pass fun ok => if ok then pass else checked fail
+    else if r.addr = addr && r.bytes = bytes && r.pair != pair then
+      -- Its passing or failing is within the UNKNOWN data of a TagChecked mismatch too.
+      .undefined fun abort : Bool => if abort then .data_abort addr bytes else
+        if r.tagChecked = tagChecked then .undefined fun ok : Bool => if ok then pass else checked fail
+        else mismatch r
+    else mismatch r
   let onMonitor (open_ : Effects) (marked : Reservation → Effects) : Effects := match monitor with
     | .openAccess => open_
     | .exclusiveAccess r => marked r
@@ -669,7 +688,8 @@ and Operation), without FEAT_LSE2:
 with `sp` as the base (`CheckSPAlignment`, before the monitor). -/
 @[kstep] def BaseAddrExpr.interpStoreExclusive (mem : BaseAddrExpr) (s : MachineData) (status : RegOrZr .W32)
     (bytes : Nat) (pair : Bool) {n : Nat} (v : BitVec n) (next : MachineData → Effects) : Effects :=
-  mem.checkSPAlignment s (fun _unit => s.storeExclusiveAt (mem.eval s) status bytes pair (some v) next)
+  mem.checkSPAlignment s (fun _unit =>
+    s.storeExclusiveAt (mem.eval s) status bytes pair mem.tagChecked (some v) next)
 
 /-- A CONSTRAINED UNPREDICTABLE register overlap (the `Constraint_UNDEF`, `Constraint_NOP` and
 `Constraint_UNKNOWN` cases of the decode pseudocode, K1.2.17): the instruction is UNDEFINED, or executes as
@@ -696,10 +716,12 @@ the address is UNKNOWN. Each overlap may instead make the instruction UNDEFINED 
     (next : MachineData → Effects) : Effects :=
   let store (v : Option (BitVec n)) :=
     if status.isBase mem.base then
-      s.overlap next (.undefined fun addr : BitVec 64 => s.storeExclusiveAt addr status bytes pair v next)
+      s.overlap next (.undefined fun addr : BitVec 64 =>
+        s.storeExclusiveAt addr status bytes pair mem.tagChecked v next)
     else match v with
       | some v => mem.interpStoreExclusive s status bytes pair v next
-      | none => mem.checkSPAlignment s (fun _unit => s.storeExclusiveAt (mem.eval s) status bytes pair (n := n) none next)
+      | none => mem.checkSPAlignment s (fun _unit =>
+          s.storeExclusiveAt (mem.eval s) status bytes pair mem.tagChecked (n := n) none next)
   if dataOverlap then s.overlap next (store none) else store (some v)
 
 theorem BaseAddrExpr.checkSPAlignment_ok (mem : BaseAddrExpr) (s : MachineData) (ok : Unit → Effects)

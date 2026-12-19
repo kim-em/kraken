@@ -28,7 +28,7 @@ access, with status 1, and opens the monitor in both. -/
     (status : RegOrZr .W32) (bytes : Nat) (pair : Bool) {n : Nat} (v : BitVec n) (next : MachineData → Effects)
     (post : MachineState → Prop)
     (hsp : mem.base = .SP → s.regs.SP.toBitVec % 16#64 = 0#64)
-    (hexcl : s.excl = .exclusiveAccess ⟨mem.eval s, bytes, pair⟩)
+    (hexcl : s.excl = .exclusiveAccess ⟨mem.eval s, bytes, pair, mem.tagChecked⟩)
     (halign : mem.eval s % BitVec.ofNat 64 bytes = 0#64) (hmem : s.mapped (mem.eval s) bytes) :
     (mem.interpStoreExclusive s status bytes pair v next).All post ↔
       (({ s with excl := .openAccess }.write (mem.eval s) (Int.toBytes bytes v.toInt)).setRegOrZr

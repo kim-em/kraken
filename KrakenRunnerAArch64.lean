@@ -390,7 +390,7 @@ def checkReads (seed count : Nat) : IO (Nat × List String) := do
       | some (m, bytes, pair) =>
         if marked then
           let addr := (stackLocation - 64).toBitVec
-          { s with regs := s.regs.setRegOrSp m.base addr, excl := .exclusiveAccess ⟨addr, bytes, pair⟩ }
+          { s with regs := s.regs.setRegOrSp m.base addr, excl := .exclusiveAccess ⟨addr, bytes, pair, m.tagChecked⟩ }
         else s
       | none => s)
   -- A draw fails where an operand has no generator, as a label.
