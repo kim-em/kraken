@@ -4,7 +4,9 @@ import json
 import os
 import re
 import random
+import resource
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -159,13 +161,16 @@ def find_elan_lld() -> Optional[str]:
                 return str(lld_path)
     return None
 
+# The extensions of the instructions Kraken models beyond Armv8.0 (FEAT_LRCPC: `ldapr`).
+MARCH = "-march=armv8-a+rcpc"
+
 def get_assembler() -> Optional[List[str]]:
     as_bin = find_tool(["aarch64-linux-gnu-as", "aarch64-none-elf-as"])
     if as_bin:
-        return [as_bin]
+        return [as_bin, MARCH]
     clang_bin = find_tool(["clang", "clang-19", "clang-18", "clang-17", "clang-16"])
     if clang_bin:
-        return [clang_bin, "--target=aarch64-linux-gnu", "-c"]
+        return [clang_bin, "--target=aarch64-linux-gnu", MARCH, "-c"]
     return None
 
 def get_linker() -> Optional[List[str]]:
@@ -201,14 +206,21 @@ def compile_test_binary(asm_path: Path, tmp_dir: Path) -> Tuple[Optional[Path], 
         line_nr_adjusted_err = re.sub(r":(\d+):", lambda m: f":{int(m.group(1)) - prologue_len}:", err)
         return None, f"Compilation Error ({e.cmd[0]}):\n{line_nr_adjusted_err}"
 
-def run_real_aarch64_qemu(bin_file: Path, qemu_bin: str, init_regs: Dict[str, int]) -> Tuple[Optional[ExecutionState], Optional[str]]:
+def no_core_dump() -> None:
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+
+def run_qemu(bin_file: Path, qemu_bin: str, init_regs: Dict[str, int], cpu: Optional[str]) -> subprocess.CompletedProcess:
     raw_input = struct.pack("<31Q", *[init_regs[f"x{i}"] for i in range(31)])
-    try:
-        res = subprocess.run([qemu_bin, str(bin_file)], input=raw_input, check=True, capture_output=True, timeout=TIMEOUT_SECONDS)
-        return parse_raw_state(res.stdout), None
-    except subprocess.CalledProcessError as e:
-        err = (e.stderr or b"").decode(errors="replace").strip()
-        return None, f"QEMU AArch64 Error ({e.cmd[0]}):\n{err}"
+    cpu_args = ["-cpu", cpu] if cpu else []
+    return subprocess.run([qemu_bin, *cpu_args, str(bin_file)], input=raw_input, capture_output=True,
+                          timeout=TIMEOUT_SECONDS, preexec_fn=no_core_dump)
+
+def run_real_aarch64_qemu(bin_file: Path, qemu_bin: str, init_regs: Dict[str, int], cpu: Optional[str] = None) -> Tuple[Optional[ExecutionState], Optional[str]]:
+    res = run_qemu(bin_file, qemu_bin, init_regs, cpu)
+    if res.returncode != 0:
+        err = res.stderr.decode(errors="replace").strip()
+        return None, f"QEMU AArch64 Error ({qemu_bin}, exit {res.returncode}):\n{err}"
+    return parse_raw_state(res.stdout), None
 
 def run_kraken_aarch64(path: Path, init_regs: Dict[str, int], tmp_dir: Path) -> Tuple[Optional[ExecutionState], Optional[str]]:
     tmp_json = tmp_dir / f"init_{random.randint(0, 1000000)}.json"
@@ -228,12 +240,45 @@ def run_kraken_aarch64(path: Path, init_regs: Dict[str, int], tmp_dir: Path) -> 
         if tmp_json.exists():
             tmp_json.unlink()
 
+def get_preamble(path: Path) -> Dict[str, str]:
+    """The `# Key: value` lines among the `#` comment lines (and blank lines) at the top of a test."""
+    preamble = {}
+    for line in path.read_text().splitlines():
+        if not line.strip():
+            continue
+        if not line.startswith("#"):
+            break
+        m = re.fullmatch(r"# ([A-Za-z ]+): (.*)", line)
+        if m:
+            preamble[m.group(1)] = m.group(2).strip()
+    return preamble
+
 def get_undefined_flags(path: Path) -> List[str]:
-    first_line = path.read_text().splitlines()[0] if path.read_text().splitlines() else ""
-    if first_line.startswith("# Undefined flags:"):
-        raw_flags = first_line.split(":", 1)[1]
-        return [f.strip() for f in raw_flags.split(",") if f.strip()]
-    return []
+    raw_flags = get_preamble(path).get("Undefined flags", "")
+    return [f.strip() for f in raw_flags.split(",") if f.strip()]
+
+# The faults a test may expect (`# Expected fault: <kind>`): QEMU's signal, and the start of Kraken's error.
+FAULTS = {"alignment": (signal.SIGBUS, "Data Abort: Alignment fault")}
+
+def test_file_fault(path: Path, fault: str, cpu: Optional[str], bin_file: Path, qemu_bin: str,
+                    tmp_dir: Path, iterations: int, base_seed: int) -> Tuple[bool, str]:
+    """Checks that QEMU and Kraken both end the test in the fault `fault`."""
+    sig, kraken_msg = FAULTS[fault]
+    rng = random.Random(base_seed)
+    for iter_idx in range(1, iterations + 1):
+        init_regs = generate_random_regs(rng)
+        res = run_qemu(bin_file, qemu_bin, init_regs, cpu)
+        kraken, kraken_err = run_kraken_aarch64(path, init_regs, tmp_dir)
+        problems = []
+        if res.returncode != -sig:
+            problems.append(f"QEMU exited with {res.returncode}, expected signal {sig.name}")
+        if kraken is not None or kraken_msg not in (kraken_err or ""):
+            problems.append(f"Kraken did not report '{kraken_msg}': {kraken_err or 'it completed'}")
+        if problems:
+            print(f"{path.name:50} [{Color.RED}FAIL{Color.RESET}]")
+            return False, f"Iteration {iter_idx}:\n" + "\n".join(problems)
+    print(f"{path.name:50} [{Color.GREEN}PASS{Color.RESET}]")
+    return True, ""
 
 def compare_states(real: ExecutionState, kraken: ExecutionState, undefined_flags: List[str]) -> List[str]:
     diffs = []
@@ -259,6 +304,11 @@ def test_file_fuzz(path: Path, iterations: int, base_seed: int) -> Tuple[bool, s
             print(f"{path.name:50} [{Color.RED}COMPILE ERROR{Color.RESET}]")
             return False, compile_err
 
+        preamble = get_preamble(path)
+        cpu = preamble.get("QEMU CPU")
+        if "Expected fault" in preamble:
+            return test_file_fault(path, preamble["Expected fault"], cpu, bin_file, qemu_bin, tmp_dir,
+                                   iterations, base_seed)
         undefined_flags = get_undefined_flags(path)
         rng = random.Random(base_seed)
 
@@ -266,7 +316,7 @@ def test_file_fuzz(path: Path, iterations: int, base_seed: int) -> Tuple[bool, s
         for iter_idx in range(1, iterations + 1):
             init_regs = generate_random_regs(rng)
 
-            real, real_err = run_real_aarch64_qemu(bin_file, qemu_bin, init_regs)
+            real, real_err = run_real_aarch64_qemu(bin_file, qemu_bin, init_regs, cpu)
             kraken, kraken_err = run_kraken_aarch64(path, init_regs, tmp_dir)
 
             if real_err or kraken_err:

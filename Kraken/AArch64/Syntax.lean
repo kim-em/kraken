@@ -351,6 +351,11 @@ structure UnscaledAddrExpr where
   imm : ConstExpr -- Literal `imm` must be a 9-bit signed unscaled integer in [-256, 255].
   deriving Repr, BEq, DecidableEq, Hashable, Lean.ToExpr
 
+/-- Address of the ordered accesses: the base register alone (`[Xn|SP]`, or `[Xn|SP, #0]`). -/
+structure BaseAddrExpr where
+  base : RegOrSp .W64
+  deriving Repr, BEq, DecidableEq, Hashable, Lean.ToExpr
+
 inductive AddrOrLit | addr (_ : AddrExpr) | lit (_ : Literal)
   deriving Repr, BEq, DecidableEq, Hashable, Lean.ToExpr
 instance : Coe AddrExpr AddrOrLit where coe := .addr
@@ -413,6 +418,20 @@ inductive SysReg
 instance : ToString SysReg where
   toString | .TPIDR_EL0 => "tpidr_el0"
 
+/-- Option of a `dmb` barrier: the accesses it orders (`ld`: loads before the barrier against loads and
+stores after it, `st`: stores against stores, `sy`: all accesses). The options naming a shareability
+domain (outer shareable `osh`, non-shareable `nsh`, inner shareable `ish`) are deprecated, and behave as
+the option with the same access types. -/
+inductive BarrierOp | OSHLD | OSHST | OSH | NSHLD | NSHST | NSH | ISHLD | ISHST | ISH | LD | ST | SY
+  deriving Repr, BEq, DecidableEq, Hashable, Lean.ToExpr
+
+instance : ToString BarrierOp where
+  toString
+    | .OSHLD => "oshld" | .OSHST => "oshst" | .OSH => "osh"
+    | .NSHLD => "nshld" | .NSHST => "nshst" | .NSH => "nsh"
+    | .ISHLD => "ishld" | .ISHST => "ishst" | .ISH => "ish"
+    | .LD => "ld" | .ST => "st" | .SY => "sy"
+
 inductive Operation : RegWidth → Type
   -- Loads and Stores.
   | LDR {w} (dst : RegOrZr w) (src : AddrOrLit) : Operation w
@@ -436,6 +455,18 @@ inductive Operation : RegWidth → Type
   | LDRSW (dst : RegOrZr .W64) (src : AddrOrLit) : Operation .W64
   | LDURSW (dst : RegOrZr .W64) (src : UnscaledAddrExpr) : Operation .W64
   | LDPSW (dst1 : RegOrZr .W64) (dst2 : RegOrZr .W64) (src : AddrExpr) : Operation .W64
+  --
+  -- Load-acquire, load-acquire RCpc (FEAT_LRCPC) and store-release (ordinary accesses in Kraken's
+  -- sequential model).
+  | LDAR {w} (dst : RegOrZr w) (src : BaseAddrExpr) : Operation w
+  | LDARB (dst : RegOrZr .W32) (src : BaseAddrExpr) : Operation .W32
+  | LDARH (dst : RegOrZr .W32) (src : BaseAddrExpr) : Operation .W32
+  | LDAPR {w} (dst : RegOrZr w) (src : BaseAddrExpr) : Operation w
+  | LDAPRB (dst : RegOrZr .W32) (src : BaseAddrExpr) : Operation .W32
+  | LDAPRH (dst : RegOrZr .W32) (src : BaseAddrExpr) : Operation .W32
+  | STLR {w} (src : RegOrZr w) (dst : BaseAddrExpr) : Operation w
+  | STLRB (src : RegOrZr .W32) (dst : BaseAddrExpr) : Operation .W32
+  | STLRH (src : RegOrZr .W32) (dst : BaseAddrExpr) : Operation .W32
   --
   -- Arithmetic (instructions have an extended (_e) and shifted reg (_s) form).
   | ADD_e {w} (dst : RegOrSp w) (src1 : RegOrSp w) (src2 : ExtOrImmReg) : Operation w
@@ -540,6 +571,8 @@ inductive Operation : RegWidth → Type
   -- Misc.
   | NOP {w} : Operation w
   | PRFM (prfop : PrefetchOp) (addr : AddrExpr) : Operation .W64
+  -- Data memory barrier (a no-op in Kraken's sequential model).
+  | DMB (opt : BarrierOp) : Operation .W64
   --
   -- Hints: branch target identification and pointer authentication of `x30` with `sp` as modifier
   -- (`paciasp`/`pacibsp` sign, `autiasp`/`autibsp` authenticate).

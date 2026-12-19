@@ -140,6 +140,7 @@ instance : Gen ExtRegExpr := ⟨gen_ctors% ExtRegExpr⟩
 instance : Gen MemExtRegExpr := ⟨gen_ctors% MemExtRegExpr⟩
 instance : Gen CondCode := ⟨gen_ctors% CondCode⟩
 instance : Gen PrefetchOp := ⟨gen_ctors% PrefetchOp⟩
+instance : Gen BarrierOp := ⟨gen_ctors% BarrierOp⟩
 instance : Gen SysReg := ⟨gen_ctors% SysReg⟩
 instance : Gen PACKey := ⟨gen_ctors% PACKey⟩
 instance : Gen BTITargets := ⟨gen_ctors% BTITargets⟩
@@ -159,6 +160,7 @@ instance : Gen AddrExpr := ⟨oneOf #[gen_ctors% AddrExpr, do
   return { base := .SP, off := .imm { imm := .int64 (.ofInt off), index := ← gen } }]⟩
 instance : Gen UnscaledAddrExpr := ⟨oneOf #[gen_ctors% UnscaledAddrExpr,
   return { base := .SP, imm := .int64 (.ofInt ((← nextNat 512) - 256)) }]⟩
+instance : Gen BaseAddrExpr := ⟨oneOf #[gen_ctors% BaseAddrExpr, return { base := .SP }]⟩
 instance : Gen LitAddrExpr := ⟨gen_ctors% LitAddrExpr⟩
 instance : Gen LitPoolExpr := ⟨gen_ctors% LitPoolExpr⟩
 instance : Gen Kraken.AArch64.Literal := ⟨gen_ctors% Kraken.AArch64.Literal⟩
@@ -168,14 +170,16 @@ instance : Gen Instr := ⟨gen_ctors% Operation⟩
 
 def runAssembler (path : System.FilePath) : IO IO.Process.Output := do
   let searchPath := ((← IO.getEnv "PATH").getD "").splitOn ":"
+  -- As `asm_tests.py`'s `MARCH`.
+  let march := "-march=armv8-a+rcpc"
   for (cmd, args) in #[
-    ("aarch64-linux-gnu-as", #[]),
-    ("aarch64-none-elf-as", #[]),
-    ("clang", #["--target=aarch64-linux-gnu", "-c", "-x", "assembler", "-ferror-limit=0"]),
-    ("clang-19", #["--target=aarch64-linux-gnu", "-c", "-x", "assembler", "-ferror-limit=0"]),
-    ("clang-18", #["--target=aarch64-linux-gnu", "-c", "-x", "assembler", "-ferror-limit=0"]),
-    ("clang-17", #["--target=aarch64-linux-gnu", "-c", "-x", "assembler", "-ferror-limit=0"]),
-    ("clang-16", #["--target=aarch64-linux-gnu", "-c", "-x", "assembler", "-ferror-limit=0"])
+    ("aarch64-linux-gnu-as", #[march]),
+    ("aarch64-none-elf-as", #[march]),
+    ("clang", #["--target=aarch64-linux-gnu", march, "-c", "-x", "assembler", "-ferror-limit=0"]),
+    ("clang-19", #["--target=aarch64-linux-gnu", march, "-c", "-x", "assembler", "-ferror-limit=0"]),
+    ("clang-18", #["--target=aarch64-linux-gnu", march, "-c", "-x", "assembler", "-ferror-limit=0"]),
+    ("clang-17", #["--target=aarch64-linux-gnu", march, "-c", "-x", "assembler", "-ferror-limit=0"]),
+    ("clang-16", #["--target=aarch64-linux-gnu", march, "-c", "-x", "assembler", "-ferror-limit=0"])
   ] do
     if ← searchPath.anyM fun dir => (System.FilePath.mk dir / cmd).pathExists then
       return ← IO.Process.output { cmd, args := args ++ #["-o", "/dev/null", path.toString] }

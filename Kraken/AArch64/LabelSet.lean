@@ -50,6 +50,8 @@ def Operation.usedLabels {w} : Operation w → List Label
   | .MOVZ _ imm _ | .MOVK _ imm _ | .MOVN _ imm _ => imm.usedLabels
   | .ADR _ t | .ADRP _ t | .B t | .B_cond _ t | .BL t
   | .CBZ _ t | .CBNZ _ t | .TBZ _ _ t | .TBNZ _ _ t => t.usedLabels
+  | .LDAR _ _ | .LDARB _ _ | .LDARH _ _ | .LDAPR _ _ | .LDAPRB _ _ | .LDAPRH _ _
+  | .STLR _ _ | .STLRB _ _ | .STLRH _ _
   | .ADD_s _ _ _ | .ADDS_s _ _ _ | .SUB_s _ _ _ | .SUBS_s _ _ _
   | .ADC _ _ _ | .ADCS _ _ _ | .SBC _ _ _ | .SBCS _ _ _
   | .SDIV _ _ _ | .UDIV _ _ _
@@ -62,7 +64,7 @@ def Operation.usedLabels {w} : Operation w → List Label
   | .LSLV _ _ _ | .LSRV _ _ _ | .ASRV _ _ _ | .RORV _ _ _
   | .CSEL _ _ _ _ | .CSINC _ _ _ _ | .CSINV _ _ _ _ | .CSNEG _ _ _ _
   | .CCMP_reg _ _ _ _ | .CCMP_imm _ _ _ _ | .CCMN_reg _ _ _ _ | .CCMN_imm _ _ _ _
-  | .BLR _ | .BLR_tlsdesc _ _ | .BR _ | .RET _ | .RETA _ | .NOP | .BTI _ | .PACISP _ | .AUTISP _ | .MRS _ _ | .BRK _ | .UDF _ => []
+  | .BLR _ | .BLR_tlsdesc _ _ | .BR _ | .RET _ | .RETA _ | .NOP | .DMB _ | .BTI _ | .PACISP _ | .AUTISP _ | .MRS _ _ | .BRK _ | .UDF _ => []
 
 def Instr.usedLabels (i : Instr) : List Label := i.operation.usedLabels
 

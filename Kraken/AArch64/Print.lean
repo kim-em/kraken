@@ -117,6 +117,8 @@ def unscaledAddr (a : UnscaledAddrExpr) : String :=
   | .int64 0 => s!"[{regOrSp a.base}]"
   | imm => s!"[{regOrSp a.base}, {immConst imm}]"
 
+def baseAddr (a : BaseAddrExpr) : String := s!"[{regOrSp a.base}]"
+
 def addrOrLit : AddrOrLit → String
   | .addr a => addr a
   | .lit (.addr { label }) => label
@@ -148,6 +150,15 @@ def operation {w} (op : Operation w) : String :=
   | .LDRSW d s => two "ldrsw" (regOrZr d) (addrOrLit s)
   | .LDURSW d s => two "ldursw" (regOrZr d) (unscaledAddr s)
   | .LDPSW d1 d2 s => three "ldpsw" (regOrZr d1) (regOrZr d2) (addr s)
+  | .LDAR d s => two "ldar" (regOrZr d) (baseAddr s)
+  | .LDARB d s => two "ldarb" (regOrZr d) (baseAddr s)
+  | .LDARH d s => two "ldarh" (regOrZr d) (baseAddr s)
+  | .LDAPR d s => two "ldapr" (regOrZr d) (baseAddr s)
+  | .LDAPRB d s => two "ldaprb" (regOrZr d) (baseAddr s)
+  | .LDAPRH d s => two "ldaprh" (regOrZr d) (baseAddr s)
+  | .STLR s d => two "stlr" (regOrZr s) (baseAddr d)
+  | .STLRB s d => two "stlrb" (regOrZr s) (baseAddr d)
+  | .STLRH s d => two "stlrh" (regOrZr s) (baseAddr d)
   | .ADD_e d s1 s2 => three "add" (regOrSp d) (regOrSp s1) (extOrImm s2)
   | .ADD_s d s1 s2 => three "add" (regOrZr d) (regOrZr s1) (shiftReg s2)
   | .ADDS_e d s1 s2 => three "adds" (regOrZr d) (regOrSp s1) (extOrImm s2)
@@ -224,6 +235,7 @@ def operation {w} (op : Operation w) : String :=
   | .TBNZ r b t => three "tbnz" (regOrZr r) s!"#{b}" (const t)
   | .NOP => "nop"
   | .PRFM op a => two "prfm" (toString op) (addr a)
+  | .DMB opt => s!"dmb {opt}"
   | .BTI t => s!"bti {t}"
   | .PACISP .A => "paciasp"
   | .PACISP .B => "pacibsp"

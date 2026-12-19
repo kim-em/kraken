@@ -125,6 +125,89 @@ private def runPrfm (ops : List (Operation .W64)) (data : MachineData) : Option 
     }
   ] init == some init
 
+/-! Load-acquire, load-acquire RCpc and store-release are plain accesses at `[Xn|SP]`. Loads zero-extend into the whole
+`Xt` (a `Wt` destination clears bits 63:32), and the byte and halfword stores store the low bits of `Wt`.
+`sp` must be 16-aligned when it is the base. -/
+
+private def runOp {w} (op : Operation w) (s : MachineData) : Effects :=
+  letI : Labels := ⟨fun _ => none⟩
+  Operation.interp op ⟨0, 4⟩ s (fun st => .done ⟨st, 4⟩) (fun a st => .done ⟨st, a⟩)
+
+private def ordered : MachineData := {
+  regs := { X0 := 0xffffffffffffffff, X1 := 0x1000, X2 := 0x0102030405060708, SP := 0x1000 },
+  dmem := [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x00].At 0x1000 }
+
+private def loaded (e : Effects) : Option UInt64 :=
+  (e.run 0).toOption.map (·.data.regs.X0)
+
+#guard loaded (runOp (.LDAR .X0 ⟨.X1⟩) ordered) == some 0x8877665544332211
+#guard loaded (runOp (.LDAR .W0 ⟨.SP⟩) ordered) == some 0x44332211
+#guard loaded (runOp (.LDARB .W0 ⟨.X1⟩) ordered) == some 0x11
+#guard loaded (runOp (.LDARH .W0 ⟨.SP⟩) ordered) == some 0x2211
+#guard loaded (runOp (.LDAPR .X0 ⟨.SP⟩) ordered) == some 0x8877665544332211
+#guard loaded (runOp (.LDAPR .W0 ⟨.X1⟩) ordered) == some 0x44332211
+#guard loaded (runOp (.LDAPRB .W0 ⟨.SP⟩) ordered) == some 0x11
+#guard loaded (runOp (.LDAPRH .W0 ⟨.X1⟩) ordered) == some 0x2211
+
+private def stored (e : Effects) : Option (List UInt8) :=
+  (e.run 0).toOption.bind (Mem.loadBytes ·.data.dmem 0x1000 16)
+
+#guard stored (runOp (.STLR .X2 ⟨.X1⟩) ordered) == some
+  [0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x00]
+#guard stored (runOp (.STLR .W2 ⟨.SP⟩) ordered) == some
+  [0x08, 0x07, 0x06, 0x05, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x00]
+#guard stored (runOp (.STLRB .W2 ⟨.X1⟩) ordered) == some
+  [0x08, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x00]
+#guard stored (runOp (.STLRH .WZR ⟨.SP⟩) ordered) == some
+  [0x00, 0x00, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x00]
+
+/-! Each access requires read or write permission for exactly its bytes. -/
+
+#guard accessChecks (runOp (.LDAR .X0 ⟨.X1⟩) ordered) == some ([(0x1000, 0x1008)], [])
+#guard accessChecks (runOp (.LDARH .W0 ⟨.X1⟩) ordered) == some ([(0x1000, 0x1002)], [])
+#guard accessChecks (runOp (.LDAPRB .W0 ⟨.X1⟩) ordered) == some ([(0x1000, 0x1001)], [])
+#guard accessChecks (runOp (.STLR .W2 ⟨.X1⟩) ordered) == some ([], [(0x1000, 0x1004)])
+#guard accessChecks (runOp (.STLRB .W2 ⟨.X1⟩) ordered) == some ([], [(0x1000, 0x1001)])
+
+#guard [runOp (.LDAR .X0 ⟨.SP⟩) { ordered with regs.SP := 0x1008 },
+    runOp (.LDAPRH .W0 ⟨.SP⟩) { ordered with regs.SP := 0x1004 },
+    runOp (.STLRB .W2 ⟨.SP⟩) { ordered with regs.SP := 0x1001 }].all fun
+  | .unaligned_sp sp => sp == 0x1008#64 || sp == 0x1004#64 || sp == 0x1001#64
+  | _ => false
+
+/-! A load-acquire or store-release at an address that is not a multiple of its size raises an
+Alignment fault, before any access. With `sp` as the base, `sp`'s own alignment is checked first. -/
+
+#guard [(runOp (.LDAR .X0 ⟨.X1⟩) { ordered with regs.X1 := 0x1004 }, 0x1004#64, 8),
+    (runOp (.LDAR .W0 ⟨.X1⟩) { ordered with regs.X1 := 0x1002 }, 0x1002#64, 4),
+    (runOp (.LDAPRH .W0 ⟨.X1⟩) { ordered with regs.X1 := 0x1003 }, 0x1003#64, 2),
+    (runOp (.STLR .X2 ⟨.X1⟩) { ordered with regs.X1 := 0x1001 }, 0x1001#64, 8),
+    (runOp (.STLRH .W2 ⟨.X1⟩) { ordered with regs.X1 := 0x1005 }, 0x1005#64, 2)].all fun
+  | (.alignment_fault addr bytes, addr', bytes') => addr == addr' && bytes == bytes'
+  | _ => false
+
+#guard [runOp (.LDAR .W0 ⟨.X1⟩) { ordered with regs.X1 := 0x1004 },
+    runOp (.LDARB .W0 ⟨.X1⟩) { ordered with regs.X1 := 0x1003 },
+    runOp (.STLRB .W2 ⟨.X1⟩) { ordered with regs.X1 := 0x1007 },
+    runOp (.STLRH .W2 ⟨.X1⟩) { ordered with regs.X1 := 0x1006 }].all fun e => (e.run 0).toOption.isSome
+
+#guard match runOp (.LDAR .X0 ⟨.SP⟩) { ordered with regs.SP := 0x1004 } with
+  | .unaligned_sp sp => sp == 0x1004#64
+  | _ => false
+
+/-! `dmb` changes nothing in the sequential model. -/
+
+#guard
+  let s : MachineData := {
+    regs := { X0 := 0x1234, SP := 0x1008 },
+    status := { n := true, z := false, c := true, v := false },
+    dmem := (List.replicate 8 7).At 0x1000 }
+  [BarrierOp.OSHLD, .OSHST, .OSH, .NSHLD, .NSHST, .NSH, .ISHLD, .ISHST, .ISH, .LD, .ST, .SY].all fun opt =>
+    match (letI : Labels := ⟨fun _ => none⟩
+        Operation.interp (w := .W64) (.DMB opt) ⟨0, 4⟩ s (fun st => .done ⟨st, 4⟩) (fun a st => .done ⟨st, a⟩)) with
+    | .done st => st.data == s && st.pc == 4
+    | _ => false
+
 /-! `brk` raises a Breakpoint Instruction exception carrying its immediate, and `udf` an Undefined
 Instruction exception. -/
 

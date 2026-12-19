@@ -282,6 +282,24 @@ def delabSysReg : DelabM (TSyntax `aarch64_sysreg) := do
     let t ← delab
     annotateStx (← `(aarch64_sysreg| ❰ $t ❱))
 
+def delabBarrierOp : DelabM (TSyntax `aarch64_barrier_op) := do
+  match_expr ← getExpr with
+  | BarrierOp.OSHLD => annotateStx (← `(aarch64_barrier_op| oshld))
+  | BarrierOp.OSHST => annotateStx (← `(aarch64_barrier_op| oshst))
+  | BarrierOp.OSH   => annotateStx (← `(aarch64_barrier_op| osh))
+  | BarrierOp.NSHLD => annotateStx (← `(aarch64_barrier_op| nshld))
+  | BarrierOp.NSHST => annotateStx (← `(aarch64_barrier_op| nshst))
+  | BarrierOp.NSH   => annotateStx (← `(aarch64_barrier_op| nsh))
+  | BarrierOp.ISHLD => annotateStx (← `(aarch64_barrier_op| ishld))
+  | BarrierOp.ISHST => annotateStx (← `(aarch64_barrier_op| ishst))
+  | BarrierOp.ISH   => annotateStx (← `(aarch64_barrier_op| ish))
+  | BarrierOp.LD    => annotateStx (← `(aarch64_barrier_op| ld))
+  | BarrierOp.ST    => annotateStx (← `(aarch64_barrier_op| st))
+  | BarrierOp.SY    => annotateStx (← `(aarch64_barrier_op| sy))
+  | _ =>
+    let t ← delab
+    annotateStx (← `(aarch64_barrier_op| ❰ $t ❱))
+
 def delabPrefetchOp : DelabM (TSyntax `aarch64_prfop) := do
   if let some op := evalPrefetchOp? (← getExpr) then
     annotateStx (mkSuffixed `aarch64_prfop "" (toString op))
@@ -584,6 +602,16 @@ def delabUnscaledAddr : DelabM (TSyntax `aarch64_mem) := do
     let t ← delab
     annotateStx (← `(aarch64_mem| ❰ $t ❱))
 
+/-- Delaborate a `BaseAddrExpr` into an `aarch64_mem`, falling back to `❰t❱` for open terms. -/
+def delabBaseAddr : DelabM (TSyntax `aarch64_mem) := do
+  try
+    let_expr BaseAddrExpr.mk _ := ← getExpr | failure
+    let base ← withNaryArg 0 delabRegOrSp
+    annotateStx (← `(aarch64_mem| [$base:aarch64_reg]))
+  catch _ =>
+    let t ← delab
+    annotateStx (← `(aarch64_mem| ❰ $t ❱))
+
 /-- Delaborate an `AddrOrLit` into an `aarch64_load_src`. -/
 def delabAddrOrLit (scale? : Option Nat) : DelabM (TSyntax `aarch64_load_src) := do
   match_expr ← getExpr with
@@ -638,6 +666,12 @@ private def delabUnscaledStr (sfx : String) (rtIdx addrIdx : Nat) : DelabM (TSyn
   let rt ← withNaryArg rtIdx delabRegOrZr
   let m ← withNaryArg addrIdx delabUnscaledAddr
   `(aarch64_instr| $op:aarch64_stur_op $rt:aarch64_reg, $m:aarch64_mem)
+
+private def delabOrdered (stem sfx : String) (rtIdx addrIdx : Nat) : DelabM (TSyntax `aarch64_instr) := do
+  let op := mkSuffixed `aarch64_ordered_op stem sfx
+  let rt ← withNaryArg rtIdx delabRegOrZr
+  let m ← withNaryArg addrIdx delabBaseAddr
+  `(aarch64_instr| $op:aarch64_ordered_op $rt:aarch64_reg, $m:aarch64_mem)
 
 private def delabArithExt (stem sfx : String) (rdSp : Bool) : DelabM (TSyntax `aarch64_instr) := do
   let op := mkSuffixed `aarch64_arith_op stem sfx
@@ -770,6 +804,15 @@ private def delabLoadStoreOp (w? : Option RegWidth) : DelabM (TSyntax `aarch64_i
     let rt2 ← withNaryArg 1 delabRegOrZr
     let m ← withNaryArg 2 delabPairAddr
     `(aarch64_instr| ldpsw $rt1:aarch64_reg, $rt2:aarch64_reg, $m:aarch64_mem)
+  | Operation.LDAR _ _ _   => delabOrdered "ldar" "" 1 2
+  | Operation.LDARB _ _    => delabOrdered "ldar" "b" 0 1
+  | Operation.LDARH _ _    => delabOrdered "ldar" "h" 0 1
+  | Operation.LDAPR _ _ _  => delabOrdered "ldapr" "" 1 2
+  | Operation.LDAPRB _ _   => delabOrdered "ldapr" "b" 0 1
+  | Operation.LDAPRH _ _   => delabOrdered "ldapr" "h" 0 1
+  | Operation.STLR _ _ _   => delabOrdered "stlr" "" 1 2
+  | Operation.STLRB _ _    => delabOrdered "stlr" "b" 0 1
+  | Operation.STLRH _ _    => delabOrdered "stlr" "h" 0 1
   | _ => failure
 
 /-- Delaborate an arithmetic, multiply, division or variable-shift `Operation` constructor. -/
@@ -935,6 +978,9 @@ private def delabCondBranchOp (w? : Option RegWidth) : DelabM (TSyntax `aarch64_
     let prf ← withNaryArg 0 delabPrefetchOp
     let m ← withNaryArg 1 (delabScaledAddr (some 8) (allowIndexed := false))
     `(aarch64_instr| prfm $prf:aarch64_prfop, $m:aarch64_mem)
+  | Operation.DMB _ =>
+    let opt ← withNaryArg 0 delabBarrierOp
+    `(aarch64_instr| dmb $opt:aarch64_barrier_op)
   | Operation.BTI tExpr =>
     let t ← match_expr tExpr with
       | BTITargets.C  => `(aarch64_bti_targets| c)

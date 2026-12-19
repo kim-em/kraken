@@ -107,7 +107,8 @@ syntax "[" aarch64_reg ", " aarch64_const "]" "!" : aarch64_mem
 syntax withPosition("[" aarch64_reg "]" ", " lineEq aarch64_const) : aarch64_mem
 /-- Register offset with optional extend (`[Xn, Xm]`, `[Xn, Xm, lsl #3]`, `[Xn, Wm, uxtw #2]`). -/
 syntax "[" aarch64_reg ", " aarch64_reg (", " aarch64_modifier)? "]" : aarch64_mem
-/-- Antiquotation of a memory operand (`AddrExpr`, or `UnscaledAddrExpr` for `ldur`/`stur`). -/
+/-- Antiquotation of a memory operand (`AddrExpr`, `UnscaledAddrExpr` for `ldur`/`stur`, or `BaseAddrExpr`
+    for the ordered accesses). -/
 syntax "❰" term "❱" : aarch64_mem
 
 /-- PC-relative load source: literal pool constant (`=expr`) or label. -/
@@ -184,6 +185,23 @@ syntax &"j" : aarch64_bti_targets
 /-- Calls and jumps. -/
 syntax &"jc" : aarch64_bti_targets
 
+/-- Barrier option of `dmb`. -/
+declare_syntax_cat aarch64_barrier_op (behavior := both)
+syntax &"oshld" : aarch64_barrier_op
+syntax &"oshst" : aarch64_barrier_op
+syntax &"osh" : aarch64_barrier_op
+syntax &"nshld" : aarch64_barrier_op
+syntax &"nshst" : aarch64_barrier_op
+syntax &"nsh" : aarch64_barrier_op
+syntax &"ishld" : aarch64_barrier_op
+syntax &"ishst" : aarch64_barrier_op
+syntax &"ish" : aarch64_barrier_op
+syntax &"ld" : aarch64_barrier_op
+syntax &"st" : aarch64_barrier_op
+syntax &"sy" : aarch64_barrier_op
+/-- Antiquotation of a barrier option (`BarrierOp`). -/
+syntax "❰" term "❱" : aarch64_barrier_op
+
 /-- System register operand of `mrs`. -/
 declare_syntax_cat aarch64_sysreg (behavior := both)
 /-- EL0 software thread ID register (the thread pointer). -/
@@ -211,6 +229,11 @@ declare_affixes st_size
   | /-- Register-sized access. -/ ""
   | /-- Low byte. -/              "b"
   | /-- Low halfword. -/          "h"
+
+declare_affixes ord_size
+  | /-- Register-sized access. -/                     ""
+  | /-- Byte, zero-extended by loads. -/              "b"
+  | /-- Halfword, zero-extended by loads. -/          "h"
 
 declare_affixes zero_test
   | /-- Taken when the tested value is zero. -/     "z"
@@ -255,6 +278,15 @@ syntax &"ldp" : aarch64_pair_op
 syntax &"ldpsw" : aarch64_pair_op
 /-- Store pair of registers. -/
 syntax &"stp" : aarch64_pair_op
+
+/-- Load-acquire and store-release mnemonics taking `(Rt, [Xn|SP])`. -/
+declare_syntax_cat aarch64_ordered_op (behavior := both)
+/-- Load-acquire register. -/
+syntax_affixed (suffixes := ord_size) "ldar" : aarch64_ordered_op
+/-- Load-acquire RCpc register (FEAT_LRCPC). -/
+syntax_affixed (suffixes := ord_size) "ldapr" : aarch64_ordered_op
+/-- Store-release register. -/
+syntax_affixed (suffixes := ord_size) "stlr" : aarch64_ordered_op
 
 /-- Add/subtract mnemonics taking `(Rd, Rn, flexible source)`. -/
 declare_syntax_cat aarch64_arith_op (behavior := both)
@@ -462,6 +494,7 @@ syntax withPosition(aarch64_ldur_op ppSpace lineEq aarch64_reg ", " lineEq aarch
 syntax withPosition(aarch64_str_op ppSpace lineEq aarch64_reg ", " lineEq aarch64_mem) : aarch64_instr
 syntax withPosition(aarch64_stur_op ppSpace lineEq aarch64_reg ", " lineEq aarch64_mem) : aarch64_instr
 syntax withPosition(aarch64_pair_op ppSpace lineEq aarch64_reg ", " lineEq aarch64_reg ", " lineEq aarch64_mem) : aarch64_instr
+syntax withPosition(aarch64_ordered_op ppSpace lineEq aarch64_reg ", " lineEq aarch64_mem) : aarch64_instr
 syntax withPosition(aarch64_arith_op ppSpace lineEq aarch64_reg ", " lineEq aarch64_reg ", " lineEq aarch64_src) : aarch64_instr
 syntax withPosition(aarch64_cmp_op ppSpace lineEq aarch64_reg ", " lineEq aarch64_src) : aarch64_instr
 syntax withPosition(aarch64_unary_op ppSpace lineEq aarch64_reg ", " lineEq aarch64_src) : aarch64_instr
@@ -498,6 +531,8 @@ syntax withPosition(aarch64_tbz_op ppSpace lineEq aarch64_reg ", " lineEq aarch6
 syntax withPosition(aarch64_bcond_op ppSpace lineEq aarch64_const) : aarch64_instr
 syntax &"nop" : aarch64_instr
 syntax withPosition(&"prfm" ppSpace lineEq aarch64_prfop ", " lineEq aarch64_mem) : aarch64_instr
+/-- Data memory barrier. -/
+syntax withPosition(&"dmb" ppSpace lineEq aarch64_barrier_op) : aarch64_instr
 /-- Branch target identification landing pad (a `nop` where BTI is not enforced). -/
 syntax withPosition(&"bti" ppSpace lineEq aarch64_bti_targets) : aarch64_instr
 /-- Sign `x30` with key A, `sp` as modifier. -/
