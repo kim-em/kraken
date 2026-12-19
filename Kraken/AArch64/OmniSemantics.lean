@@ -37,7 +37,7 @@ access, with status 1, and opens the monitor in both. -/
   rw [BaseAddrExpr.interpStoreExclusive, BaseAddrExpr.checkSPAlignment_ok mem s _ hsp,
     MachineData.storeExclusiveAt]
   have hmem' : ({ s with excl := .openAccess } : MachineData).mapped (mem.eval s) bytes := hmem
-  simp only [hexcl, halign, hmem', bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, MachineData.checkStore,
+  simp only [hexcl, halign, hmem', Bool.not_true, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte,
     Kraken.Effects.All_require_write_access, Kraken.Effects.All, Access.forall, Bool.forall_bool,
     and_self, and_comm]
 

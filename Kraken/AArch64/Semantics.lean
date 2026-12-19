@@ -558,26 +558,30 @@ B2.12.5 makes a pair whose TagChecked properties differ CONSTRAINED UNPREDICTABL
 difference in encoding as such a pair excludes no outcome Arm permits. -/
 def BaseAddrExpr.tagChecked (mem : BaseAddrExpr) : Bool := mem.base != .SP
 
+/-- The error of an exclusive outside memory (`exclusiveOutsideMemory`). -/
+def exclusiveOutsideMemoryError : String := "Exclusive access outside memory is not modelled"
+
+/-- An exclusive whose access is not all in memory (`mapped`): Kraken does not model it. Arm makes an
+exclusive to a location the global monitor does not support generate an External abort or an
+IMPLEMENTATION DEFINED MMU fault, or execute as a NOP, or as if Non-shareable with the local monitor
+UNKNOWN, or leave its status UNKNOWN (B2.12.2), and which locations those are is defined by the system;
+user code does not use exclusives on device memory. So every exclusive of a span that is partly or wholly
+outside memory is this error, which a contract must exclude. -/
+@[kstep] def exclusiveOutsideMemory : Effects := .unimplemented exclusiveOutsideMemoryError
+
 /-- A load-exclusive of `bytes` bytes at the address in `mem` (of a pair of registers if `pair`), with the
-alignment checks of `interpLoad`. It marks the monitor with its access, then `load` loads from the
-address (`AArch64.SetExclusiveMonitors`, then `Mem`). -/
+alignment checks of `interpLoad`, of bytes in memory (`exclusiveOutsideMemory`). It marks the monitor with
+its access, then `load` loads from the address (`AArch64.SetExclusiveMonitors`, then `Mem`). -/
 @[kstep] def BaseAddrExpr.interpLoadExclusive (mem : BaseAddrExpr) (s : MachineData) (bytes : Nat) (pair : Bool)
     (load : BitVec 64 → MachineData → Effects) : Effects :=
   mem.checkSPAlignment s (fun _unit =>
     let addr := mem.eval s
-    checkAlignment addr bytes (fun _unit =>
-      load addr (s.reserve ⟨addr, bytes, pair, mem.tagChecked⟩)))
-
-/-- The validity of a store of `bytes` bytes at `addr`, as a permission check with nothing stored: the
-write permission for the span, then the presence of every byte in memory (`mapped`). A span outside it is
-the store of `v` to a device (`nonmem_store`), continued by `device`. -/
-@[kstep] def MachineData.checkStore (s : MachineData) (addr : BitVec 64) (bytes : Nat) {n : Nat} (v : BitVec n)
-    (valid : Unit → Effects) (device : DataMem → Effects) : Effects :=
-  require_access require_write_access addr (UInt64.ofNat bytes) (fun _unit =>
-    if s.mapped addr bytes then valid () else nonmem_store s.dmem addr v device)
+    if s.mapped addr bytes then
+      checkAlignment addr bytes (fun _unit => load addr (s.reserve ⟨addr, bytes, pair, mem.tagChecked⟩))
+    else exclusiveOutsideMemory)
 
 /-- `s` with each of the `n` bytes from `addr` that is in memory UNKNOWN, with no access: data that a
-mismatched store-exclusive leaves UNKNOWN (B2.12.5). Each moves to `unknownMem`, with
+store-exclusive leaves UNKNOWN (B2.12.5, or an UNKNOWN value it stores). Each moves to `unknownMem`, with
 one of its values there, an `undefined` choice. -/
 @[kstep] def MachineData.unknownAt (s : MachineData) (addr : BitVec 64) : Nat → (MachineData → Effects) → Effects
   | 0, k => k s
@@ -586,18 +590,10 @@ one of its values there, an `undefined` choice. -/
       { s with dmem := s.dmem.erase addr, unknownMem := s.unknownMem.insert addr ⟨b⟩ }.unknownAt (addr + 1) n k
     else s.unknownAt (addr + 1) n k
 
-/-- A store of `n` UNKNOWN bytes at `addr`, after its write permission (`unknownAt`). Outside memory it is
-an UNKNOWN store to a device. -/
-@[kstep] def MachineData.unknownStore (s : MachineData) (addr : BitVec 64) (n : Nat) (k : MachineData → Effects) :
-    Effects :=
-  require_access require_write_access addr (UInt64.ofNat n) (fun _unit =>
-    if s.mapped addr n then s.unknownAt addr n k
-    else .undefined fun v : BitVec (8 * n) => nonmem_store s.dmem addr v fun dmem => k { s with dmem })
-
 /-- A store-exclusive of the value `v` (an UNKNOWN value if `none`), of `bytes` bytes (of a pair of registers if `pair`), at `addr`,
-after the check of `sp` (`BaseAddrExpr.interpStoreExclusive`). It writes its status to `status`: 0 if it
-stored, 1 if not. The order of checks (Arm ARM C6.2.450 STXR and C6.2.449 STXP, "Aborts and alignment"
-and Operation), without FEAT_LSE2:
+after the check of `sp` (`BaseAddrExpr.interpStoreExclusive`), of bytes in memory (`exclusiveOutsideMemory`).
+It writes its status to `status`: 0 if it stored, 1 if not. The order of checks (Arm ARM C6.2.450 STXR
+and C6.2.449 STXP, "Aborts and alignment" and Operation), without FEAT_LSE2:
 1. an UNKNOWN monitor is Open or still marked by its load-exclusive, an `undefined` choice;
 2. the alignment of the access. A misaligned one that matches the monitor exactly would pass the
    monitor check, so it raises an Alignment fault. Otherwise it is IMPLEMENTATION DEFINED whether the
@@ -612,14 +608,14 @@ and Operation), without FEAT_LSE2:
 4. the monitor. Arm makes it IMPLEMENTATION DEFINED whether a failing store-exclusive takes the Data
    Abort its access would, and whether aborts are detected before or after the check of the local
    monitor (C6.2.450 Operation, J1.2.3.37), and the monitor may have been cleared before that check. So
-   wherever a store-exclusive may fail, it either checks its access first or fails without one (with
-   the status it would fail with), an `undefined` choice of `Access`:
+   wherever a store-exclusive may fail, it either checks its write permission first or fails without
+   an access (with the status it would fail with), an `undefined` choice of `Access`:
    - Open: it fails;
    - marked by a load-exclusive of the same address, size, number of registers and TagChecked
-     property (`tagChecked`): the environment's outcome, `exclusive_pass`: after the validity of the
-     store (`checkStore`), the store and status 0 (of UNKNOWN bytes, `unknownStore`, for an UNKNOWN
-     value), or the failure. The outcome comes first, so that `Effects.run`, which takes the store,
-     does not reach the choice of `Access`: a retry loop terminates whatever the registers;
+     property (`tagChecked`): the environment's outcome, `exclusive_pass`: after the write permission,
+     the store and status 0 (of UNKNOWN bytes, `unknownAt`, for an UNKNOWN value), or the failure. The
+     outcome comes first, so that `Effects.run`, which takes the store, does not reach the choice of
+     `Access`: a retry loop terminates whatever the registers;
    - of the same address and size, but another number of registers (B2.12.5.1, CONSTRAINED
      UNPREDICTABLE): an external Data Abort or an IMPLEMENTATION DEFINED MMU fault (`data_abort`), or it
      fails, or it passes and stores, an `undefined` choice of each; with another TagChecked property
@@ -632,63 +628,51 @@ and Operation), without FEAT_LSE2:
      the monitor.
    The data is UNKNOWN whether it passes or fails, so the status is an UNKNOWN 32-bit value,
    independent of it, and the data is UNKNOWN with or without an access. With the access checked, only
-   the store-exclusive's bytes require the write permission, and outside memory it takes the Data Abort
-   or, aligned, passes and stores UNKNOWN bytes to a device. The bytes become UNKNOWN where they are in
-   memory (`unknownAt`), the load-exclusive's beyond the store-exclusive's without an access, and all
-   of them without one when the access is not checked, even if they are not writable: that excludes no
-   outcome Arm permits. UNKNOWN bytes stay UNKNOWN until stored to, each load of one taking a fresh value
-   (`MachineData.unknownMem`). Every other outcome opens the monitor. -/
+   the store-exclusive's bytes require the write permission. The bytes become UNKNOWN where they are
+   in memory (`unknownAt`), the load-exclusive's beyond the store-exclusive's without an access, and
+   all of them without one when the access is not checked, even if they are not writable: that
+   excludes no outcome Arm permits. UNKNOWN bytes stay UNKNOWN until stored to, each load of one taking
+   a fresh value (`MachineData.unknownMem`). Every other outcome opens the monitor. -/
 @[kstep] def MachineData.storeExclusiveAt (s : MachineData) (addr : BitVec 64) (status : RegOrZr .W32)
     (bytes : Nat) (pair tagChecked : Bool) {n : Nat} (v : Option (BitVec n)) (next : MachineData → Effects) : Effects :=
   let monitor := s.excl
   let s := { s with excl := .openAccess }
   let fail := s.setRegOrZr status 1#32 next
-  -- Whether a store-exclusive that may fail fails without an access, or checks its access first. The
-  -- check takes the synchronous Data Abort that accessing the address would cause (C6.2.450 Operation):
-  -- the write permission, and a fault outside memory, where a failure stores nothing.
-  let accessOr (access noAccess : Effects) := .undefined fun
-    | Access.check => access
-    | .skip => noAccess
-  -- With the access checked, outside memory: `device`.
-  let checkedOr (device other : Effects) :=
-    accessOr (require_access require_write_access addr (UInt64.ofNat bytes) (fun _unit =>
-      if s.mapped addr bytes then other else device)) other
-  let checked := checkedOr (.data_abort addr bytes)
+  let writable (ok : Effects) := require_access require_write_access addr (UInt64.ofNat bytes) fun _unit => ok
+  -- Whether a store-exclusive that may fail fails without an access, or checks its access first, the
+  -- write permission, taking the synchronous Data Abort that the access would cause (C6.2.450
+  -- Operation).
+  let checked (other : Effects) := .undefined fun
+    | Access.check => writable other
+    | .skip => other
   -- `AArch64_IsExclusiveVA` returning FALSE: status 1, the monitor still marked by `r`.
   let rejectOr (r : Reservation) (other : Effects) :=
     if r.addr.toNat ≤ addr.toNat && addr.toNat + bytes ≤ r.addr.toNat + r.bytes then other
     else .undefined fun reject : Bool =>
       if reject then { s with excl := .exclusiveAccess r }.setRegOrZr status 1#32 next else other
-  -- The store, after its validity, and status 0.
-  let pass := match v with
-    | some v => s.checkStore addr bytes v (fun _unit => (s.write addr (Int.toBytes bytes v.toInt)).setRegOrZr status 0#32 next)
-        (fun dmem => { s with dmem }.setRegOrZr status 0#32 next)
-    | none => s.unknownStore addr bytes (·.setRegOrZr status 0#32 next)
+  -- The store, after its write permission, and status 0.
+  let pass := writable <| match v with
+    | some v => (s.write addr (Int.toBytes bytes v.toInt)).setRegOrZr status 0#32 next
+    | none => s.unknownAt addr bytes (·.setRegOrZr status 0#32 next)
   -- After a mismatch with `r`: the monitor UNKNOWN after another address, else Open.
   let after (r : Reservation) : Monitor := if r.addr = addr then .openAccess else .unknown r
   let unknownStatus (s : MachineData) (r : Reservation) :=
     .undefined fun st : BitVec 32 => { s with excl := after r }.setRegOrZr status st next
   let faultOr (other : Effects) :=
     .undefined (fun fault : Bool => if fault then .alignment_fault addr bytes else other)
-  -- The load-exclusive's bytes of `r` beyond the store-exclusive's UNKNOWN, then an UNKNOWN status.
-  let unknownRest (r : Reservation) (s : MachineData) :=
-    if r.addr = addr then s.unknownAt (addr + BitVec.ofNat 64 bytes) (r.bytes - bytes) (unknownStatus · r)
-    else s.unknownAt r.addr r.bytes (unknownStatus · r)
   -- Another address, size or TagChecked property. Whether it passes or fails, "The data at the address
   -- accessed by the LoadExcl, and at the address accessed by the StoreExcl, is UNKNOWN", "The block of
   -- data of the size of the larger of the transaction sizes ... is UNKNOWN", and "The data at the
   -- address accessed by the LoadExcl/StoreExcl pair is UNKNOWN" (B2.12.5), on every outcome that does
-  -- not abort, with or without an access. With the access checked, outside memory it takes the Data
-  -- Abort, or, if it `canStore` (it is aligned), it passes and stores UNKNOWN bytes to a device.
-  let mismatch (canStore : Bool) (r : Reservation) :=
-    let device := if canStore then .undefined fun abort : Bool =>
-        if abort then .data_abort addr bytes else .undefined fun v : BitVec (8 * bytes) =>
-          nonmem_store s.dmem addr v fun dmem => { s with dmem }.unknownAt addr bytes (unknownRest r)
-      else .data_abort addr bytes
-    rejectOr r (checkedOr device (s.unknownAt addr bytes (unknownRest r)))
+  -- not fault, with or without an access: the store-exclusive's bytes, then the load-exclusive's
+  -- beyond them, then an UNKNOWN status.
+  let mismatch (r : Reservation) :=
+    rejectOr r <| checked <| s.unknownAt addr bytes fun s =>
+      if r.addr = addr then s.unknownAt (addr + BitVec.ofNat 64 bytes) (r.bytes - bytes) (unknownStatus · r)
+      else s.unknownAt r.addr r.bytes (unknownStatus · r)
   let misaligned (r : Reservation) :=
     if r = ⟨addr, bytes, pair, tagChecked⟩ then .alignment_fault addr bytes
-    else faultOr (mismatch false r)
+    else faultOr (mismatch r)
   let aligned (r : Reservation) :=
     if r = ⟨addr, bytes, pair, tagChecked⟩ then
       -- Each failure is a free labelled choice, even of an uncontended retry loop. Arm requires that
@@ -702,13 +686,14 @@ and Operation), without FEAT_LSE2:
       -- Its passing or failing is within the UNKNOWN data of a TagChecked mismatch too.
       .undefined fun abort : Bool => if abort then .data_abort addr bytes else
         if r.tagChecked = tagChecked then .undefined fun ok : Bool => if ok then pass else checked fail
-        else mismatch true r
-    else mismatch true r
+        else mismatch r
+    else mismatch r
   let onMonitor (open_ : Effects) (marked : Reservation → Effects) : Effects := match monitor with
     | .openAccess => open_
     | .exclusiveAccess r => marked r
     | .unknown r => .undefined fun kept : Bool => if kept then marked r else open_
-  if addr % BitVec.ofNat 64 bytes != 0#64 then onMonitor (faultOr (checked fail)) misaligned
+  if !s.mapped addr bytes then exclusiveOutsideMemory
+  else if addr % BitVec.ofNat 64 bytes != 0#64 then onMonitor (faultOr (checked fail)) misaligned
   else onMonitor (checked fail) aligned
 
 /-- A store-exclusive at the address in `mem` (`MachineData.storeExclusiveAt`), after `sp`'s alignment
@@ -970,7 +955,9 @@ set_option maxHeartbeats 1000000
     -- One reservation and one alignment check of the whole pair, the first register's half at the lower
     -- address. Without FEAT_LSE2, `Mem` (J1.2.3.115) makes an aligned access of a pair of 64-bit
     -- quantities (`ispair = elsize == 64`, C6.2.265 and C6.2.196) two single-copy atomic reads, the
-    -- lower address first, and one of a pair of 32-bit quantities a single read.
+    -- lower address first, and one of a pair of 32-bit quantities a single read. Only a device could
+    -- tell the two reads from one, and an exclusive is of memory (`exclusiveOutsideMemory`), so this
+    -- is the pseudocode's structure, not an observable difference.
     let load (k : w.type → w.type → MachineData → Effects) :=
       src.interpLoadExclusive s w.pair.bytes true fun addr s' =>
         if w = .W64 then s'.load addr w fun v1 s'' => s''.load (addr + w.bytesv) w fun v2 => k v1 v2

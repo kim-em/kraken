@@ -1,8 +1,7 @@
-# Kraken rejects: Access outside the stack mapping
+# Kraken rejects: Exclusive access outside memory is not modelled
 
-// A store-exclusive that fails may require the write permission of its store, and Kraken maps only the
-// stack, so this one, at address 0, makes the whole run an error. (QEMU makes no access: it returns
-// status 1 without a fault, an outcome Arm also permits.)
+// Kraken does not model an exclusive outside memory (B2.12.2), so this store-exclusive, at address 0,
+// makes the whole run an error. (QEMU makes no access: it returns status 1 without a fault.)
 clrex
 mov x1, #0
 stxr w2, x3, [x1]

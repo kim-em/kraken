@@ -324,14 +324,22 @@ half at the lower address. -/
     s.excl == .exclusiveAccess ⟨0x1000, 16, true, true⟩
   | _ => false
 
--- Outside memory, a pair of doublewords is two 64-bit device reads, and a pair of words one 64-bit read.
-private def deviceReads : Nat → Effects → List (BitVec 64 × Nat)
-  | n + 1, .require_read_access _ ok => deviceReads n (ok ())
-  | n + 1, .nonmem_load dmem addr bits ret => (addr, bits) :: deviceReads n (ret 0 dmem)
-  | _, _ => []
+/-! An exclusive whose access is partly or wholly outside memory is not modelled: an error, before any
+access. -/
 
-#guard deviceReads 8 (runOp (.LDXP .X2 .X3 ⟨.X1⟩) { exclusive with dmem := ∅ }) == [(0x1000, 64), (0x1008, 64)]
-#guard deviceReads 8 (runOp (.LDAXP .W2 .W3 ⟨.X1⟩) { exclusive with dmem := ∅ }) == [(0x1000, 64)]
+private def outsideMemory (e : Effects) : Bool := match e with
+  | .unimplemented msg => msg == exclusiveOutsideMemoryError
+  | _ => false
+
+#guard [runOp (.LDXR .X0 ⟨.X1⟩) { exclusive with dmem := ∅ },
+    runOp (.LDXP .X2 .X3 ⟨.X1⟩) { exclusive with regs.X1 := 0x18f8 },
+    runOp (.LDAXP .W2 .W3 ⟨.X1⟩) { exclusive with regs.X1 := 0x18fc },
+    runOp (.STXRB .W0 .W2 ⟨.X1⟩) { exclusive with regs.X1 := 0xdead0000 },
+    runOp (.STXR .W0 .X2 ⟨.X1⟩) { exclusive.reserve ⟨0x18fc, 8, false, true⟩ with regs.X1 := 0x18fc },
+    runOp (.STXR .W0 .X2 ⟨.X1⟩) { exclusive.reserve ⟨0x1000, 8, false, true⟩ with regs.X1 := 0xdead0000 },
+    runOp (.STXR .W0 .X2 ⟨.X1⟩) { exclusive.reserve ⟨0x1000, 8, false, true⟩ with regs.X1 := 0xdead0004 },
+    runOp (.STXP .W0 .X2 .X3 ⟨.X1⟩) { exclusive.reserve ⟨0x18f8, 16, true, true⟩ with regs.X1 := 0x18f8 }].all
+  outsideMemory
 
 /-! A misaligned load-exclusive raises an Alignment fault, after `sp`'s own check. The alignment of a pair
 is that of its whole access. -/
@@ -349,17 +357,11 @@ is that of its whole access. -/
 
 /-! Wherever a store-exclusive may fail, it may fail without an access (`choice true`), or check its
 access first (`choice false`). With the monitor open it fails: status 1 and nothing stored, after the
-store's write permission (so it faults where the store would, with a Data Abort outside memory), or
-without any access. -/
+store's write permission (so it faults where the store would), or without any access. -/
 
 #guard match paths 0 (runOp (.STXR .W0 .X2 ⟨.X1⟩) exclusive) with
   | [([.choice true], .ok s0), ([.choice false, .write 0x1000 0x1008], .ok s1)] =>
     s0.regs.X0 == 1 && s0.dmem == exclusive.dmem && s0.excl == .openAccess && s1 == s0
-  | _ => false
-
-#guard match paths 0 (runOp (.STXRB .W0 .W2 ⟨.X1⟩) { exclusive with regs.X1 := 0xdead0000 }) with
-  | [([.choice true], .ok s0), ([.choice false, .write 0xdead0000 0xdead0001], .error a)] =>
-    s0.regs.X0 == 1 && a == "Data Abort on a 1-byte access at 0x00000000dead0000#64"
   | _ => false
 
 /-! An exact match (address, size and number of registers) reaches the labelled outcome: on `true`,
@@ -385,15 +387,6 @@ address. -/
      ([.label false, .choice false, .write 0x1000 0x1010], .ok s0)] =>
     s1.regs.X0 == 0 && bytesAt s1 0x1000 16 == List.replicate 8 0x11 ++ List.replicate 8 0x22 &&
     s0.regs.X0 == 1 && s0.dmem == exclusive.dmem
-  | _ => false
-
-/-! An exact match outside memory that passes is a store to a device; one that fails stores nothing, and
-takes the Data Abort of its access if it checks it. -/
-
-#guard match paths 0 (runOp (.STXR .W0 .X2 ⟨.X1⟩) ({ exclusive.reserve ⟨0x1000, 8, false, true⟩ with dmem := ∅ })) with
-  | [([.label true, .write 0x1000 0x1008], .error e), ([.label false, .choice true], .ok s0),
-     ([.label false, .choice false, .write 0x1000 0x1008], .error a)] =>
-    e.startsWith "Store at unmapped address" && s0.regs.X0 == 1 && a.startsWith "Data Abort on a 8-byte access"
   | _ => false
 
 /-! The same address and size with another number of registers (an `ldxp` of two words and an `stxr`
@@ -467,6 +460,13 @@ private def mismatched : MachineData :=
   | .ok s => s.data.regs.X5 == v
   | .error _ => false
 
+#guard match (runOp (.STR .X2 { base := .X1, off := 0 }) mismatched).run 0 with
+  | .ok s => s.data.unknownMem.isEmpty && bytesAt s.data 0x1000 8 == List.replicate 8 0x11 &&
+    match paths 0 (runOp (.LDAR .X5 ⟨.X1⟩) s.data) with
+    | [([.read 0x1000 0x1008], .ok s')] => s'.regs.X5 == 0x1111111111111111
+    | _ => false
+  | .error _ => false
+
 /-! A device callback sees the UNKNOWN bytes of memory with their values (`MachineData.deviceView`). One it
 writes is known after it; one it leaves stays UNKNOWN. -/
 
@@ -484,13 +484,6 @@ writes is known after it; one it leaves stays UNKNOWN. -/
       | _ => false
     | _ => false
   | _ => false
-
-#guard match (runOp (.STR .X2 { base := .X1, off := 0 }) mismatched).run 0 with
-  | .ok s => s.data.unknownMem.isEmpty && bytesAt s.data 0x1000 8 == List.replicate 8 0x11 &&
-    match paths 0 (runOp (.LDAR .X5 ⟨.X1⟩) s.data) with
-    | [([.read 0x1000 0x1008], .ok s')] => s'.regs.X5 == 0x1111111111111111
-    | _ => false
-  | .error _ => false
 
 /-! Another address, in the granule or not: the data of the load-exclusive's access and of the
 store-exclusive's is UNKNOWN, each at its own size, and so are the status and the monitor, which is Open or
@@ -523,47 +516,6 @@ accessed and the monitor still marked. -/
     esf == [.choice false, .choice true] ++ unknowns 18 && sf == s &&
     es == [.choice false, .choice false] ++ .write 0x18ff 0x1900 :: unknowns 18 &&
     bytesAt s 0x18e0 0x20 == List.replicate 16 0xff ++ List.replicate 15 0xee ++ [0xff]
-  | _ => false
-
--- Only the store-exclusive's own bytes require the write permission: the load-exclusive's, here outside
--- memory, are not accessed.
-#guard match paths 0 (runOp (.STXR .W0 .X2 ⟨.X1⟩) (exclusive.reserve ⟨0xdead0000, 8, false, true⟩)) with
-  | [([.choice true], .ok _), (esf, .ok sf), (es, .ok s)] =>
-    esf == [.choice false, .choice true] ++ unknowns 9 && sf == s &&
-    es == [.choice false, .choice false] ++ .write 0x1000 0x1008 :: unknowns 9 &&
-    bytesAt s 0x1000 8 == List.replicate 8 0 && s.excl == .unknown ⟨0xdead0000, 8, false, true⟩
-  | _ => false
-
--- A mismatched store-exclusive outside memory that checks its access takes the Data Abort, or, aligned,
--- passes and stores to a device; without an access, the load-exclusive's data is UNKNOWN.
-#guard match paths 0 (runOp (.STXR .W0 .X2 ⟨.X1⟩) { exclusive.reserve ⟨0x1000, 8, false, true⟩ with regs.X1 := 0xdead0000 }) with
-  | [([.choice true], .ok _), (esf, .ok sf),
-     ([.choice false, .choice false, .write 0xdead0000 0xdead0008, .choice true], .error a),
-     ([.choice false, .choice false, .write 0xdead0000 0xdead0008, .choice false, .unknown], .error e)] =>
-    esf == [.choice false, .choice true] ++ unknowns 9 && bytesAt sf 0x1000 8 == List.replicate 8 0 &&
-    a == "Data Abort on a 8-byte access at 0x00000000dead0000#64" && e.startsWith "Store at unmapped address"
-  | _ => false
-
-#guard match paths 0 (runOp (.STXR .W0 .X2 ⟨.X1⟩) { exclusive.reserve ⟨0x1000, 8, false, true⟩ with regs.X1 := 0xdead0004 }) with
-  | [([.choice true], .error _), ([.choice false, .choice true], .ok _), (esf, .ok _),
-     ([.choice false, .choice false, .choice false, .write 0xdead0004 0xdead000c], .error a)] =>
-    esf == [.choice false, .choice false, .choice true] ++ unknowns 9 &&
-    a == "Data Abort on a 8-byte access at 0x00000000dead0004#64"
-  | _ => false
-
--- A device store of a mismatch that spans memory and a device leaves the bytes in memory UNKNOWN: after
--- `ldxr w` at 0x1000, an `stxr x` there whose upper half is outside memory, with every choice resolved by
--- hash 0 (it checks its access, does not abort, and passes) and the device leaving memory unchanged.
-private partial def afterDeviceStore : Effects → Effects
-  | .require_write_access _ ok => afterDeviceStore (ok ())
-  | @Kraken.Effects.undefined _ α _ k => afterDeviceStore (k (Kraken.NondetSupportingType.from_hash (α := α) 0))
-  | .nonmem_store dmem _ _ ret => ret dmem
-  | e => e
-
-#guard match paths 0 (afterDeviceStore (runOp (.STXR .W0 .X2 ⟨.X1⟩)
-    { exclusive.reserve ⟨0x1000, 4, false, true⟩ with dmem := (List.replicate 4 0xee).At 0x1000 })) with
-  | [(es, .ok s)] =>
-    es == unknowns 5 && (List.range 4).all fun i => s.unknownMem.contains (0x1000 + BitVec.ofNat 64 i)
   | _ => false
 
 /-! With the monitor UNKNOWN, it is Open (so the store-exclusive fails), or still marked by its
@@ -781,11 +733,10 @@ UNKNOWN address. -/
       | _ => false
   | _ => false
 
+-- Here the UNKNOWN address, all zeros, is outside memory.
 #guard match paths 0 (runOp (.STXR .W1 .X2 ⟨.X1⟩) exclusive) with
-  | [([.choice true], .error _), ([.choice false, .choice true], .ok sn),
-     ([.choice false, .choice false, .unknown, .choice true], .ok s1),
-     ([.choice false, .choice false, .unknown, .choice false, .write 0 8], .error _)] =>
-    sn == exclusive && s1.regs.X1 == 1 && s1.dmem == exclusive.dmem
+  | [([.choice true], .error _), ([.choice false, .choice true], .ok sn), ([.choice false, .choice false, .unknown], .error e)] =>
+    sn == exclusive && e == exclusiveOutsideMemoryError
   | _ => false
 
 /-! `exclusive_pass` is a demonic choice: `All` requires both outcomes. -/
