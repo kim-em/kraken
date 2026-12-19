@@ -100,22 +100,26 @@ def run_fuzzer(asm_tests, as_cmd, ld_cmd, emu_cmd=(), description=None, choices=
         sentinel = asm_tests.BATCH_SENTINEL
         cases = [sentinel, *seqs, sentinel]
         preds = kraken(asm_tests.KRAKEN_RUNNER, "--batch", inp=json.dumps(cases).encode())
-        # A sequence that may end in a fault would end the batch, so it runs alone (`asm_tests.run_alone`).
-        alone = [k["ok"] and bool(k["faults"]) for k in preds]
-        batched = iter(run_hardware(asm_tests, [c for c, a in zip(cases, alone) if not a], as_cmd, ld_cmd, emu_cmd))
-        hw_states = [None if a else next(batched) for a in alone]
-        for hw, k in ((hw_states.pop(0), preds.pop(0)), (hw_states.pop(), preds.pop())):
+        for k in (preds[0], preds[-1]):
             if not k["ok"]:
                 raise RuntimeError(f"Kraken cannot run the sentinel `{sentinel}`: {k['error']}")
+        # A sequence Kraken cannot predict is a failure, reported before the hardware runs, and stays out of
+        # the batch, which it might end, as would one that may end in a fault: that one runs alone
+        # (`asm_tests.run_alone`).
+        for i, (seq, k) in enumerate(zip(seqs, preds[1:-1], strict=True)):
+            if not k["ok"]:
+                failures += 1
+                print(f"\n[FAIL] seed={seed} seq={i}:\n{seq}\nKraken: {k['error']}")
+        in_batch = [k["ok"] and not k["faults"] for k in preds]
+        batched = iter(run_hardware(asm_tests, [c for c, b in zip(cases, in_batch) if b], as_cmd, ld_cmd, emu_cmd))
+        hw_states = [next(batched) if b else None for b in in_batch]
+        for hw, k in ((hw_states.pop(0), preds.pop(0)), (hw_states.pop(), preds.pop())):
             if diffs := allowed_diffs(asm_tests, hw, k):
                 raise RuntimeError(f"the hardware harness is broken: `{sentinel}` differs from Kraken\n" + "\n".join(diffs))
         for i, (seq, hw, k) in enumerate(zip(seqs, hw_states, preds, strict=True)):
             if not k["ok"]:
-                diffs = [f"Kraken: {k['error']}"]
-            elif hw is None:
-                diffs = asm_tests.run_alone(seq, emu_cmd)
-            else:
-                diffs = allowed_diffs(asm_tests, hw, k)
+                continue
+            diffs = asm_tests.run_alone(seq, emu_cmd) if hw is None else allowed_diffs(asm_tests, hw, k)
             if diffs:
                 failures += 1
                 print(f"\n[FAIL] seed={seed} seq={i}:\n{seq}\n" + "\n".join(diffs))
