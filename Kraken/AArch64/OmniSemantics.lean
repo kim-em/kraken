@@ -22,8 +22,8 @@ abbrev FragmentSpec := @Kraken.FragmentSpec _ _ _ step1
 abbrev CallSpec := @Kraken.CallSpec _ _ _ step1
 
 /-- An aligned store-exclusive that matches the monitor exactly, with its bytes in memory, reaches
-`exclusive_pass` (or fails without an access): it has the results of the store, with status 0, and of the
-failure, with status 1, and opens the monitor in both. -/
+`exclusive_pass`: it has the results of the store, with status 0, and of the failure, with or without an
+access, with status 1, and opens the monitor in both. -/
 @[simp] theorem BaseAddrExpr.interpStoreExclusive_reserved_All (mem : BaseAddrExpr) (s : MachineData)
     (status : RegOrZr .W32) (bytes : Nat) (pair : Bool) {n : Nat} (v : BitVec n) (next : MachineData → Effects)
     (post : MachineState → Prop)
@@ -39,7 +39,7 @@ failure, with status 1, and opens the monitor in both. -/
   obtain ⟨i, hi⟩ := Option.isSome_iff_exists.mp hmem
   simp only [hexcl, halign, hi, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, MachineData.checkStore,
     Kraken.Effects.All_require_write_access, Kraken.Effects.All, Access.forall, Bool.forall_bool,
-    and_self_left, and_comm]
+    and_self, and_comm]
 
 theorem Directives.interp_directivesAtAddress_of_zeroSizePrefix {_ : Labels}
     {p : Program} [l : Layout p] {pc : Int64} {rest : List (Kraken.Sized Directive)}

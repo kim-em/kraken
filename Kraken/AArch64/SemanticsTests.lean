@@ -349,37 +349,37 @@ store's write permission (so it faults where the store would), or without any ac
   | [([.choice true], .ok s0), ([.choice false, .write 0xdead0000 0xdead0001], _)] => s0.regs.X0 == 1
   | _ => false
 
-/-! An exact match (address, size and number of registers) fails without an access, or reaches the
-labelled outcome after the validity of the store: on `true` the store and status 0; on `false` status 1
-and nothing stored. All open the monitor. A pair is one store, the first register at the lower
+/-! An exact match (address, size and number of registers) reaches the labelled outcome: on `true`,
+after the validity of the store, the store and status 0; on `false` status 1 and nothing stored, without
+an access or after the write permission. All open the monitor. A pair is one store, the first register at the lower
 address. -/
 
 #guard match paths 0 (runOp (.STXR .W0 .X2 ⟨.X1⟩) (exclusive.reserve ⟨0x1000, 8, false⟩)) with
-  | [([.choice true], .ok sf), ([.choice false, .write 0x1000 0x1008, .label true], .ok s1),
-     ([.choice false, .write 0x1000 0x1008, .label false], .ok s0)] =>
+  | [([.label true, .write 0x1000 0x1008], .ok s1), ([.label false, .choice true], .ok sf),
+     ([.label false, .choice false, .write 0x1000 0x1008], .ok s0)] =>
     s1.regs.X0 == 0 && bytesAt s1 0x1000 8 == List.replicate 8 0x11 && s1.excl == .openAccess &&
     s0.regs.X0 == 1 && s0.dmem == exclusive.dmem && s0.excl == .openAccess && sf == s0
   | _ => false
 
 #guard match paths 0 (runOp (.STLXRH .W0 .W2 ⟨.SP⟩) (exclusive.reserve ⟨0x1000, 2, false⟩)) with
-  | [([.choice true], .ok _), ([.choice false, .write 0x1000 0x1002, .label true], .ok s1),
-     ([.choice false, .write 0x1000 0x1002, .label false], .ok s0)] =>
+  | [([.label true, .write 0x1000 0x1002], .ok s1), ([.label false, .choice true], .ok _),
+     ([.label false, .choice false, .write 0x1000 0x1002], .ok s0)] =>
     s1.regs.X0 == 0 && bytesAt s1 0x1000 3 == [0x11, 0x11, 0xee] && s0.regs.X0 == 1
   | _ => false
 
 #guard match paths 0 (runOp (.STXP .W0 .X2 .X3 ⟨.X1⟩) (exclusive.reserve ⟨0x1000, 16, true⟩)) with
-  | [([.choice true], .ok _), ([.choice false, .write 0x1000 0x1010, .label true], .ok s1),
-     ([.choice false, .write 0x1000 0x1010, .label false], .ok s0)] =>
+  | [([.label true, .write 0x1000 0x1010], .ok s1), ([.label false, .choice true], .ok _),
+     ([.label false, .choice false, .write 0x1000 0x1010], .ok s0)] =>
     s1.regs.X0 == 0 && bytesAt s1 0x1000 16 == List.replicate 8 0x11 ++ List.replicate 8 0x22 &&
     s0.regs.X0 == 1 && s0.dmem == exclusive.dmem
   | _ => false
 
-/-! An exact match outside memory that checks its access is a store to a device, before any outcome;
-one that does not fails. -/
+/-! An exact match outside memory that passes is a store to a device; one that fails stores nothing. -/
 
 #guard match paths 0 (runOp (.STXR .W0 .X2 ⟨.X1⟩) ({ exclusive.reserve ⟨0x1000, 8, false⟩ with dmem := ∅ })) with
-  | [([.choice true], .ok s0), ([.choice false, .write 0x1000 0x1008], .error e)] =>
-    s0.regs.X0 == 1 && e.startsWith "Store at unmapped address"
+  | [([.label true, .write 0x1000 0x1008], .error e), ([.label false, .choice true], .ok s0),
+     ([.label false, .choice false, .write 0x1000 0x1008], .ok s0')] =>
+    e.startsWith "Store at unmapped address" && s0.regs.X0 == 1 && s0' == s0
   | _ => false
 
 /-! The same address and size with another number of registers (an `ldxp` of two words and an `stxr`
@@ -454,9 +454,9 @@ load-exclusive, against which the store-exclusive is classified again: here an e
 size. -/
 
 #guard match paths 0 (runOp (.STXR .W0 .X2 ⟨.X1⟩) { exclusive with excl := .unknown ⟨0x1000, 8, false⟩ }) with
-  | [([.choice true, .choice true], .ok sf),
-     ([.choice true, .choice false, .write 0x1000 0x1008, .label true], .ok s1),
-     ([.choice true, .choice false, .write 0x1000 0x1008, .label false], .ok s0),
+  | [([.choice true, .label true, .write 0x1000 0x1008], .ok s1),
+     ([.choice true, .label false, .choice true], .ok sf),
+     ([.choice true, .label false, .choice false, .write 0x1000 0x1008], .ok s0),
      ([.choice false, .choice true], .ok s0'), ([.choice false, .choice false, .write 0x1000 0x1008], .ok s0'')] =>
     s1.regs.X0 == 0 && bytesAt s1 0x1000 8 == List.replicate 8 0x11 && s1.excl == .openAccess &&
     s0.regs.X0 == 1 && s0.dmem == exclusive.dmem && sf == s0 && s0' == s0 && s0'' == s0
@@ -533,8 +533,8 @@ whatever the monitor, and a failure makes no access or checks the write permissi
   | ([.choice true], .ok sr) :: _ =>
     sr.regs.X0 == 1 && sr.dmem == exclusive.dmem &&
     match paths 0 (runOp (.STXR .W5 .W2 ⟨.X1⟩) sr) with
-    | [([.choice true], .ok _), ([.choice false, .write 0x1000 0x1004, .label true], .ok s1),
-       ([.choice false, .write 0x1000 0x1004, .label false], .ok _)] =>
+    | [([.label true, .write 0x1000 0x1004], .ok s1), ([.label false, .choice true], .ok _),
+       ([.label false, .choice false, .write 0x1000 0x1004], .ok _)] =>
       s1.regs.X5 == 0 && bytesAt s1 0x1000 5 == [0x11, 0x11, 0x11, 0x11, 0xee]
     | _ => false
   | _ => false
@@ -600,6 +600,23 @@ private def retryLoop : List (Operation .W64) :=
   | .ok s => s.data.regs.X3 == 0 && bytesAt s.data 0x1000 8 == List.replicate 8 0x11
   | .error _ => false
 
+/-- The registers of a retry loop `ldxr x2; stxr w3, x4; cbnz x3` at `sp - 16`, whose hash at the
+store-exclusive is all ones: the store-exclusive still stores, whatever the hash. -/
+private def allOnesRetry : MachineData := {
+  regs := { X1 := 0xcafe1f0, X3 := 1, X30 := 0x9234a1ead0ca52f2, SP := 0xcafe200 },
+  dmem := (List.replicate 16 0xff).At 0xcafe1f0 }
+
+#guard hash { allOnesRetry.regs with X2 := 0xffffffffffffffff } == -1
+
+#guard
+  let prog : Program := .label "main" :: [Operation.LDXR .X2 ⟨.X1⟩, .STXR .W3 .X4 ⟨.X1⟩,
+    .CBNZ .X3 (.label "main")].map (fun op => .instr ⟨.W64, op⟩)
+  let exe := Program.fakeLayout prog
+  letI := exe.labels
+  match Executable.eval exe { data := allOnesRetry, pc := Kraken.label! "main" } (·.pc == exe.addrOf prog.length) with
+  | .ok s => s.data.regs.X3 == 0 && bytesAt s.data 0xcafe1f0 8 == List.replicate 8 0
+  | .error _ => false
+
 #guard match runWith retryLoop [false, false, true] exclusive with
   | .ok s => s.regs.X3 == 0 && bytesAt s 0x1000 8 == List.replicate 8 0x11
   | .error _ => false
@@ -623,7 +640,7 @@ register the base, at an UNKNOWN address. -/
   | ([.choice true], .error e) :: ([.choice false, .choice true], .ok sn) :: rest =>
     e.startsWith "#UD" && sn == exclusive.reserve ⟨0x1000, 8, false⟩ &&
     rest.any fun
-      | ([.choice false, .choice false, .unknown, .choice false, .write 0x1000 0x1008, .label true], .ok s) =>
+      | ([.choice false, .choice false, .unknown, .label true, .write 0x1000 0x1008], .ok s) =>
         bytesAt s 0x1000 8 == List.replicate 8 0 && s.regs.X0 == 0
       | _ => false
   | _ => false

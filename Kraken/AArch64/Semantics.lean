@@ -250,15 +250,13 @@ open Kraken (NondetSupportingType require_access)
 instance : NondetSupportingType StatusFlags where
   from_hash h := let h := h.toBitVec; (.mk h[0] h[1] h[2] h[3])
 
-/-- Whether a store-exclusive that may fail checks its access first (`check`) or fails without one
-(`skip`), as Arm permits (`MachineData.storeExclusiveAt`). `from_hash` takes `check` for every hash but
-all ones, so that `Effects.run`, which resolves choices by a hash of the registers, checks the access, and
-a matching store-exclusive then stores; the hashes 0 and -1 give both values. -/
+/-- Whether a failing store-exclusive checks its access first (`check`) or fails without one (`skip`),
+as Arm permits (`MachineData.storeExclusiveAt`). -/
 inductive Access | check | skip
   deriving Repr, BEq, DecidableEq
 
 instance : NondetSupportingType Access where
-  from_hash h := if h == -1 then .skip else .check
+  from_hash h := if h % 2 != 0 then .skip else .check
   enumerated := true
 
 theorem Access.forall {p : Access → Prop} : (∀ a, p a) ↔ p .check ∧ p .skip :=
@@ -574,9 +572,10 @@ and Operation), without FEAT_LSE2:
    wherever a store-exclusive may fail, it either checks its access first or fails without one (with
    the status it would fail with), an `undefined` choice of `Access`:
    - Open: it fails;
-   - marked by a load-exclusive of the same address, size and number of registers: the failure
-     without an access, or, after the validity of the store (`checkStore`), the environment's outcome,
-     `exclusive_pass`: the store and status 0, or status 1;
+   - marked by a load-exclusive of the same address, size and number of registers: the environment's
+     outcome, `exclusive_pass`: after the validity of the store (`checkStore`), the store and status 0,
+     or the failure. The outcome comes first, so that `Effects.run`, which takes the store, does not
+     reach the choice of `Access`: a retry loop terminates whatever the registers;
    - of the same address and size, but another number of registers (B2.12.5.1, CONSTRAINED
      UNPREDICTABLE): an external Data Abort or an IMPLEMENTATION DEFINED MMU fault (`data_abort`), or it
      fails, or it passes and stores, an `undefined` choice of each;
@@ -619,8 +618,7 @@ and Operation), without FEAT_LSE2:
     else faultOr (rejectOr r (checked (unknownStatus s r)))
   let aligned (r : Reservation) :=
     if r = ⟨addr, bytes, pair⟩ then
-      accessOr (s.checkStore addr bytes v (fun _unit => .exclusive_pass (fun ok => if ok then pass else fail)) device)
-        fail
+      .exclusive_pass fun ok => if ok then s.checkStore addr bytes v (fun _unit => pass) device else checked fail
     else if r.addr = addr && r.bytes = bytes then
       .undefined fun abort : Bool => if abort then .data_abort addr bytes else
         .undefined fun ok : Bool => if ok then s.checkStore addr bytes v (fun _unit => pass) device else checked fail
