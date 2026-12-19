@@ -279,7 +279,7 @@ syntax &"ldpsw" : aarch64_pair_op
 /-- Store pair of registers. -/
 syntax &"stp" : aarch64_pair_op
 
-/-- Load-acquire and store-release mnemonics taking `(Rt, [Xn|SP])`. -/
+/-- Load-acquire, store-release and load-exclusive mnemonics taking `(Rt, [Xn|SP])`. -/
 declare_syntax_cat aarch64_ordered_op (behavior := both)
 /-- Load-acquire register. -/
 syntax_affixed (suffixes := ord_size) "ldar" : aarch64_ordered_op
@@ -287,6 +287,31 @@ syntax_affixed (suffixes := ord_size) "ldar" : aarch64_ordered_op
 syntax_affixed (suffixes := ord_size) "ldapr" : aarch64_ordered_op
 /-- Store-release register. -/
 syntax_affixed (suffixes := ord_size) "stlr" : aarch64_ordered_op
+/-- Load-exclusive register. -/
+syntax_affixed (suffixes := ord_size) "ldxr" : aarch64_ordered_op
+/-- Load-acquire exclusive register. -/
+syntax_affixed (suffixes := ord_size) "ldaxr" : aarch64_ordered_op
+
+/-- Store-exclusive mnemonics taking `(Ws, Rt, [Xn|SP])`, `Ws` receiving the status. -/
+declare_syntax_cat aarch64_stxr_op (behavior := both)
+/-- Store-exclusive register. -/
+syntax_affixed (suffixes := ord_size) "stxr" : aarch64_stxr_op
+/-- Store-release exclusive register. -/
+syntax_affixed (suffixes := ord_size) "stlxr" : aarch64_stxr_op
+
+/-- Load-exclusive pair mnemonics taking `(Rt1, Rt2, [Xn|SP])`. -/
+declare_syntax_cat aarch64_ldxp_op (behavior := both)
+/-- Load-exclusive pair of registers. -/
+syntax &"ldxp" : aarch64_ldxp_op
+/-- Load-acquire exclusive pair of registers. -/
+syntax &"ldaxp" : aarch64_ldxp_op
+
+/-- Store-exclusive pair mnemonics taking `(Ws, Rt1, Rt2, [Xn|SP])`, `Ws` receiving the status. -/
+declare_syntax_cat aarch64_stxp_op (behavior := both)
+/-- Store-exclusive pair of registers. -/
+syntax &"stxp" : aarch64_stxp_op
+/-- Store-release exclusive pair of registers. -/
+syntax &"stlxp" : aarch64_stxp_op
 
 /-- Add/subtract mnemonics taking `(Rd, Rn, flexible source)`. -/
 declare_syntax_cat aarch64_arith_op (behavior := both)
@@ -495,6 +520,9 @@ syntax withPosition(aarch64_str_op ppSpace lineEq aarch64_reg ", " lineEq aarch6
 syntax withPosition(aarch64_stur_op ppSpace lineEq aarch64_reg ", " lineEq aarch64_mem) : aarch64_instr
 syntax withPosition(aarch64_pair_op ppSpace lineEq aarch64_reg ", " lineEq aarch64_reg ", " lineEq aarch64_mem) : aarch64_instr
 syntax withPosition(aarch64_ordered_op ppSpace lineEq aarch64_reg ", " lineEq aarch64_mem) : aarch64_instr
+syntax withPosition(aarch64_stxr_op ppSpace lineEq aarch64_reg ", " lineEq aarch64_reg ", " lineEq aarch64_mem) : aarch64_instr
+syntax withPosition(aarch64_ldxp_op ppSpace lineEq aarch64_reg ", " lineEq aarch64_reg ", " lineEq aarch64_mem) : aarch64_instr
+syntax withPosition(aarch64_stxp_op ppSpace lineEq aarch64_reg ", " lineEq aarch64_reg ", " lineEq aarch64_reg ", " lineEq aarch64_mem) : aarch64_instr
 syntax withPosition(aarch64_arith_op ppSpace lineEq aarch64_reg ", " lineEq aarch64_reg ", " lineEq aarch64_src) : aarch64_instr
 syntax withPosition(aarch64_cmp_op ppSpace lineEq aarch64_reg ", " lineEq aarch64_src) : aarch64_instr
 syntax withPosition(aarch64_unary_op ppSpace lineEq aarch64_reg ", " lineEq aarch64_src) : aarch64_instr
@@ -533,6 +561,10 @@ syntax &"nop" : aarch64_instr
 syntax withPosition(&"prfm" ppSpace lineEq aarch64_prfop ", " lineEq aarch64_mem) : aarch64_instr
 /-- Data memory barrier. -/
 syntax withPosition(&"dmb" ppSpace lineEq aarch64_barrier_op) : aarch64_instr
+/-- Clear the local exclusive monitor. -/
+syntax &"clrex" : aarch64_instr
+-- `CRm`, which `clrex` ignores (C6.2.89).
+syntax withPosition(&"clrex" ppSpace lineEq aarch64_imm) : aarch64_instr
 /-- Branch target identification landing pad (a `nop` where BTI is not enforced). -/
 syntax withPosition(&"bti" ppSpace lineEq aarch64_bti_targets) : aarch64_instr
 /-- Sign `x30` with key A, `sp` as modifier. -/

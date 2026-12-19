@@ -33,6 +33,27 @@ theorem step1_withResolver_resolver (e : Executable) :
   rw [Executable.labels_withResolver, Executable.directivesAtAddress_withResolver,
     Executable.resolver_withResolver]
 
+/-- An aligned store-exclusive that matches the monitor exactly, not through a tagged pointer, with its
+bytes in memory, reaches `exclusive_pass`: it has the results of the store, with status 0, and of the
+failure, with or without an access, with status 1, and opens the monitor in both. -/
+@[simp] theorem BaseAddrExpr.interpStoreExclusive_reserved_All (mem : BaseAddrExpr) (s : MachineData)
+    (status : RegOrZr .W32) (bytes : Nat) (pair : Bool) {n : Nat} (v : BitVec n) (next : MachineData → Effects)
+    (post : MachineState → Prop)
+    (hsp : mem.base = .SP → s.regs.SP.toBitVec % 16#64 = 0#64)
+    (hexcl : s.excl = .exclusiveAccess ⟨mem.eval s, bytes, pair, mem.tagChecked⟩)
+    (halign : mem.eval s % BitVec.ofNat 64 bytes = 0#64) (htag : tagged (mem.eval s) = false)
+    (hmem : s.mapped (mem.eval s) bytes) :
+    (mem.interpStoreExclusive s status bytes pair v next).All post ↔
+      (({ s with excl := .openAccess }.write (mem.eval s) (Int.toBytes bytes v.toInt)).setRegOrZr
+          status 0#32 next).All post ∧
+        ({ s with excl := .openAccess }.setRegOrZr status 1#32 next).All post := by
+  rw [BaseAddrExpr.interpStoreExclusive, BaseAddrExpr.checkSPAlignment_ok mem s _ hsp,
+    MachineData.storeExclusiveAt]
+  have hmem' : ({ s with excl := .openAccess } : MachineData).mapped (mem.eval s) bytes := hmem
+  simp only [hexcl, halign, htag, hmem', Bool.not_true, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte,
+    Kraken.Effects.All_require_write_access, Kraken.Effects.All, Access.forall, Bool.forall_bool,
+    and_self, and_comm]
+
 theorem Directives.interp_directivesAtAddress_of_zeroSizePrefix {_ : Labels} [SymbolResolver]
     {p : Program} [l : Layout p] {pc : Int64} {rest : List (Kraken.Sized Directive)}
     (h : Kraken.ZeroSizePrefix (p.toExecutable.directivesAtAddress pc) rest)

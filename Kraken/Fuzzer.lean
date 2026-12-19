@@ -108,13 +108,23 @@ structure FuzzConfig (MachineData StatusFlags StateSummary : Type) where
   getStatus : MachineData → StatusFlags
   setStatus : MachineData → StatusFlags → MachineData
   /-- Parses `asmCode` into positioned steps where `directive s p h` runs the directive at
-  address range `p` from state `s`, resolving `undefined` choices with `h`. -/
-  parseSteps : String → OptionT IO (List (Addressable (MachineData → Std.Rco Int64 → UInt64 → Option (MachineData × Bool))))
+  address range `p` from state `s`, resolving `undefined` choices with `h`: the state after it, whether it
+  made no choice, and whether it may reach a labelled choice (`Effects.reachesExclusivePass`). -/
+  parseSteps : String → OptionT IO (List (Addressable (MachineData → Std.Rco Int64 → UInt64 → Option (MachineData × Bool × Bool))))
   summarize : MachineData → StateSummary
   genInstr : GenM String
   runAssembler : System.FilePath → IO IO.Process.Output
   genSeed : GenM String
   defineAllFlagsInstr : String
+  /-- A short sequence whose outcome is a choice, such as a load-exclusive/store-exclusive pair; with
+  `true`, one that reaches a labelled choice. It is run whole rather than instruction by instruction, so
+  it may leave the state nondeterministic. -/
+  genChoice : Bool → GenM String := fun _ => failure
+  /-- Every final state `asmCode` may reach from `initData`, each with its UNKNOWN values all zeros and
+  all ones, whether it made a labelled choice, and the faults it may end in instead; `none` if it reaches
+  no final state (it does not parse, or always faults or jumps). -/
+  outcomes : String → IO (Option (Array (MachineData × MachineData) × Bool × Array String)) :=
+    fun _ => pure none
 
 variable {MachineData StatusFlags StateSummary : Type}
   [BEq MachineData] [StatusFlagBits StatusFlags] [ToJson StateSummary]
@@ -123,36 +133,57 @@ variable {MachineData StatusFlags StateSummary : Type}
 undefined. Each instruction is run under every assignment of the undefined flags, at two different
 code addresses (to reject PC-relative instructions), and, if it makes `undefined` choices, with
 those resolved once to all-zeros and once to all-ones. Fails unless registers and memory agree
-across all runs; returns the resulting state and the flags that disagree.
+across all runs; returns the resulting state, the flags that disagree, and whether a step may reach a
+labelled choice.
 
 Resolving to all-zeros and all-ones makes every bit of an `undefined` value differ between the two
 runs. That suffices to expose any dependence on it because `Semantics.lean` only ever stores an
 undefined choice directly into a flag, all flags, or a register, never computes with it. -/
 def FuzzConfig.stepDeterministic (cfg : FuzzConfig MachineData StatusFlags StateSummary)
-    (d : MachineData) (u : UndefFlags) (asmCode : String) : OptionT IO (MachineData × UndefFlags) := do
+    (d : MachineData) (u : UndefFlags) (asmCode : String) : OptionT IO (MachineData × UndefFlags × Bool) := do
   let steps ← cfg.parseSteps asmCode
   OptionT.mk <| pure do
-    let mut (d, u) := (d, u)
+    let mut (d, u, labelled) := (d, u, false)
     for {addr := pc, directive := step, size := sz} in steps do
-      let run (status : StatusFlags) (pc : Int64) (h : UInt64) : Option (MachineData × Bool) :=
+      let run (status : StatusFlags) (pc : Int64) (h : UInt64) : Option (MachineData × Bool × Bool) :=
         step (cfg.setStatus d status) (.mk pc (pc + .ofNat sz)) h
       let dStatus := cfg.getStatus d
       let mut outs : Array MachineData := #[]
       for status in u.completions dStatus do
-        let (s, deterministic) ← run status pc 0
+        let (s, deterministic, l) ← run status pc 0
         outs := outs.push s
-        if !deterministic then outs := outs.push (← run status pc (-1)).1
+        labelled := labelled || l
+        if !deterministic then
+          let (s', _, l') ← run status pc (-1)
+          outs := outs.push s'
+          labelled := labelled || l'
       outs := outs.push (← run dStatus (pc + 0x1000) 0).1
       let s0 ← outs[0]?
       let s0Status := cfg.getStatus s0
       if outs.any (cfg.setStatus · s0Status != s0) then failure
       (d, u) := (s0, .disagreeing s0Status (outs.map cfg.getStatus))
-    return (d, u)
+    return (d, u, labelled)
 
+/-- A final state, `lo` with its UNKNOWN values all zeros, and with `alt` the same state with them all ones
+if that differs: a state that agrees with `lo` where `lo` and `alt` agree is allowed. -/
+def FuzzConfig.stateJson (cfg : FuzzConfig MachineData StatusFlags StateSummary) (lo hi : MachineData) : Json :=
+  let j := toJson (cfg.summarize lo)
+  if hi == lo then j else j.setObjVal! "alt" (toJson (cfg.summarize hi))
+
+/-- The final states that `asmCode` may reach from `initData` (`states`): the hardware's must be one of
+them, and whether it may make a labelled choice (`labelled`), even one that leaves a single final state. A
+sequence that `stepDeterministic` rejects is run whole by `outcomes`, which also says the faults it may end
+in instead (`faults`): a fault would end the whole batch, so the harness runs such a sequence alone. -/
 def FuzzConfig.predict (cfg : FuzzConfig MachineData StatusFlags StateSummary) (asmCode : String) : IO Json := do
+  let ok (states : Array (MachineData × MachineData)) (labelled : Bool) (faults : Array String) :=
+    Json.mkObj [("ok", toJson true), ("states", toJson (states.map fun (lo, hi) => cfg.stateJson lo hi)),
+      ("labelled", toJson labelled), ("faults", toJson faults)]
   match ← (cfg.stepDeterministic cfg.initData .none asmCode).run with
-  | some (s, ⟨0⟩) => return Json.mkObj [("ok", toJson true), ("state", toJson (cfg.summarize s))]
-  | _ => return Json.mkObj [("ok", toJson false), ("error", toJson "unparseable, faulting, jumping, or non-deterministic")]
+  | some (s, ⟨0⟩, labelled) => return ok #[(s, s)] labelled #[]
+  | _ =>
+    match ← cfg.outcomes asmCode with
+    | some (states, labelled, faults) => return ok states labelled faults
+    | none => return Json.mkObj [("ok", toJson false), ("error", toJson "unparseable, faulting, jumping, or non-deterministic")]
 
 def FuzzConfig.genPool (cfg : FuzzConfig MachineData StatusFlags StateSummary) (n : Nat) : StateM StdGen (Array String) :=
   (Array.range n).filterMapM fun _ => cfg.genInstr.run
@@ -207,7 +238,7 @@ private def FuzzConfig.firstAccepted (cfg : FuzzConfig MachineData StatusFlags S
     StateT StdGen IO (Option (String × MachineData × UndefFlags)) := do
   for _ in [0 : tries] do
     let some cand ← modifyGet cands.run.run | continue
-    if let some (d', undef') ← (cfg.stepDeterministic d undef cand).run then
+    if let some (d', undef', _) ← (cfg.stepDeterministic d undef cand).run then
       return some (cand, d', undef')
   return none
 
@@ -233,8 +264,23 @@ def FuzzConfig.genSequence (cfg : FuzzConfig MachineData StatusFlags StateSummar
   if undef != .none then lines := lines.push cfg.defineAllFlagsInstr
   return ("\n".intercalate lines.toList, drawn)
 
-/-- `--generate` reads `{"seed": n, "count": n, "length": n, "only": [prefixes]}` from stdin
-to produce test sequences. `--batch` reads a JSON string array of instruction sequences from
+/-- Generates a sequence of four random initializations from `genSeed` followed by one `genChoice labelled`.
+Nothing is filtered: the harness checks every sequence, so one that Kraken cannot run or that ends only in
+faults is a failure, and so is one from `genChoice true` that reaches no labelled choice. -/
+def FuzzConfig.genChoiceSequence (cfg : FuzzConfig MachineData StatusFlags StateSummary) (labelled : Bool) :
+    StateT StdGen IO String := do
+  let mut (d, undef, lines) := (cfg.initData, UndefFlags.none, (#[] : Array String))
+  for _ in [0 : 4] do
+    if let some (cand, d', undef') ← cfg.firstAccepted d undef cfg.genSeed 200 then
+      (d, undef, lines) := (d', undef', lines.push cand)
+  let some choice ← modifyGet (cfg.genChoice labelled).run.run
+    | throw (.userError "genChoice generated no sequence")
+  return "\n".intercalate (lines.push choice).toList
+
+/-- `--generate` reads `{"seed": n, "count": n, "length": n, "only": [prefixes], "choices": n}` from
+stdin to produce test sequences, `count` from the pool and then `choices` (by default none) from
+`genChoiceSequence`, the first of them from `genChoice true`, which must reach a labelled choice, so that
+a batch's coverage of it does not depend on the draws. `--batch` reads a JSON string array of instruction sequences from
 stdin and runs them. -/
 def FuzzConfig.handleCli? (cfg : FuzzConfig MachineData StatusFlags StateSummary)
     (args : List String) : IO (Option UInt32) := do
@@ -245,8 +291,12 @@ def FuzzConfig.handleCli? (cfg : FuzzConfig MachineData StatusFlags StateSummary
     let count ← IO.ofExcept (req.getObjValAs? Nat "count")
     let length ← IO.ofExcept (req.getObjValAs? Nat "length")
     let only ← IO.ofExcept (req.getObjValAs? (Array String) "only")
+    let choices := (← IO.ofExcept (req.getObjValAs? (Option Nat) "choices")).getD 0
     let (pool, g) ← cfg.buildPool (mkStdGen seed) only
-    let gen := (List.range count).mapM fun _ => cfg.genSequence pool length
+    let gen := do
+      let seqs ← (List.range count).mapM fun _ => cfg.genSequence pool length
+      let choiceSeqs ← (List.range choices).mapM fun i => cfg.genChoiceSequence (i == 0)
+      return seqs ++ choiceSeqs.map (·, #[])
     let results ← gen.run' g
     let runs := (results.toArray.flatMap (·.2)).foldl (init := ({} : Std.HashMap String Nat))
       fun acc m => acc.insert m (acc.getD m 0 + 1)

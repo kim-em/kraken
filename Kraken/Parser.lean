@@ -79,12 +79,15 @@ public def replaceLineComments (marker : String) (input : String) : String :=
     | [] => ""
     | code :: rest => if rest.isEmpty then code else code ++ "--" ++ marker.intercalate rest
 
-/-- Drop assembler directives (lines starting with `.`, other than labels such as `.LBB0_1:` and the
-    AArch64 `.tlsdesccall`, which is part of a `blr`), which Kraken does not model, so that
-    compiler-generated `.S` files can be parsed as-is. -/
+/-- Whether `line` is an assembler directive, which `stripDirectives` drops: one starting with `.`, other
+    than a label such as `.LBB0_1:` and the AArch64 `.tlsdesccall`, which is part of a `blr`. -/
+public def isDirective (line : String) : Bool :=
+  let line := line.trimAsciiStart.toString
+  line.startsWith "." && !line.any (· == ':') && !line.startsWith ".tlsdesccall"
+
+/-- Drop assembler directives (`isDirective`), which Kraken does not model, so that compiler-generated
+    `.S` files can be parsed as-is. -/
 public def stripDirectives (content : String) : String :=
-  "\n".intercalate <| content.splitOn "\n" |>.filter fun line =>
-    let line := line.trimAsciiStart.toString
-    !line.startsWith "." || line.any (· == ':') || line.startsWith ".tlsdesccall"
+  "\n".intercalate <| content.splitOn "\n" |>.filter (!isDirective ·)
 
 end Kraken.Parser

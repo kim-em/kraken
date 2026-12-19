@@ -98,6 +98,7 @@ def handleEffects (ds : IncrementerState) (es : Effects)
   | .unaligned_sp sp => .error s!"SP={sp} (is not 16-byte aligned)"
   | .alignment_fault addr bytes =>
     .error s!"Data Abort: Alignment fault on a {bytes}-byte access at {repr addr}"
+  | .data_abort addr bytes => .error s!"Data Abort on a {bytes}-byte access at {repr addr}"
   | .breakpoint imm => .error s!"Breakpoint instruction (immediate {imm.toNat})"
   | .pac_fail => .error "Pointer authentication failure"
   | .divide_error => .error "#DE: Divide error"
@@ -122,6 +123,7 @@ def handleEffects (ds : IncrementerState) (es : Effects)
     | .none => .error s!"nonmem_store at unmapped address {repr addr}"
   | .nonmem_store .. => .error s!"nonmem_store of width other than 4 bytes"
   | @Kraken.Effects.undefined _ _ t cont => handleEffects ds (cont (t.from_hash (hash ds))) ok
+  | .exclusive_pass cont => handleEffects ds (cont (Kraken.NondetSupportingType.from_hash (hash ds))) ok
 
 def eval_schedule (schedule : List Bool) (e : Executable) (s : SystemState)
     : Except String SystemState :=

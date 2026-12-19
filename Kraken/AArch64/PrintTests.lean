@@ -30,6 +30,8 @@ def corpus : List String := [
   "ldar x0, [sp]", "ldar w1, [x2]", "ldarb w3, [x4]", "ldarh w5, [sp]",
   "ldapr x0, [x1]", "ldapr w2, [sp]", "ldaprb w3, [x4]", "ldaprh w5, [sp]",
   "stlr xzr, [x6]", "stlr w7, [sp]", "stlrb w8, [x9]", "stlrh w10, [x11]",
+  "ldxr x0, [x1]", "ldxrb w2, [sp]", "ldaxrh w3, [x4]", "ldxp x5, x6, [sp]", "ldaxp xzr, x7, [x8]",
+  "stxr w0, x1, [x2]", "stlxrb wzr, w3, [sp]", "stxp w4, x5, x6, [x7]", "stlxp w8, w9, w10, [sp]", "clrex",
   "ldrb w0, [x1, #5]", "ldurb w0, [x1, #-5]", "strb w0, [x1, #10]", "sturb w0, [x1, #-10]",
   "ldrsb w0, [x1, #5]", "ldrsb x0, [x1, #5]", "ldursb x0, [x1, #-5]",
   "ldrh w0, [x1, #6]", "ldurh w0, [x1, #-6]", "strh w0, [x1, #8]", "sturh w0, [x1, #-8]",

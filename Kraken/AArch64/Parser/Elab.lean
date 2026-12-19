@@ -1218,7 +1218,28 @@ def elabOrderedOp (stx : TSyntax `aarch64_ordered_op) : AArch64ElabM Expr := wit
   | ("stlr", "")  => mkAppWidth (mkConst ``Operation.STLR)
   | ("stlr", "b") => requireWidth .W32; return mkConst ``Operation.STLRB
   | ("stlr", "h") => requireWidth .W32; return mkConst ``Operation.STLRH
+  | ("ldxr", "")  => mkAppWidth (mkConst ``Operation.LDXR)
+  | ("ldxr", "b") => requireWidth .W32; return mkConst ``Operation.LDXRB
+  | ("ldxr", "h") => requireWidth .W32; return mkConst ``Operation.LDXRH
+  | ("ldaxr", "")  => mkAppWidth (mkConst ``Operation.LDAXR)
+  | ("ldaxr", "b") => requireWidth .W32; return mkConst ``Operation.LDAXRB
+  | ("ldaxr", "h") => requireWidth .W32; return mkConst ``Operation.LDAXRH
   | _ => throwError "invalid load-acquire/store-release mnemonic"
+
+/-- The `Operation` constructor of an `aarch64_stxr_op`, applied to the operand width when it takes one. -/
+def elabStxrOp (stx : TSyntax `aarch64_stxr_op) : AArch64ElabM Expr := withRef stx do
+  match ← splitSuffixed stx with
+  | ("stxr", "")  => mkAppWidth (mkConst ``Operation.STXR)
+  | ("stxr", "b") => requireWidth .W32; return mkConst ``Operation.STXRB
+  | ("stxr", "h") => requireWidth .W32; return mkConst ``Operation.STXRH
+  | ("stlxr", "")  => mkAppWidth (mkConst ``Operation.STLXR)
+  | ("stlxr", "b") => requireWidth .W32; return mkConst ``Operation.STLXRB
+  | ("stlxr", "h") => requireWidth .W32; return mkConst ``Operation.STLXRH
+  | _ => throwError "invalid store-exclusive mnemonic"
+
+/-- The status register `Ws` of a store-exclusive, a 32-bit register whatever the operand width. -/
+def elabStatusReg (stx : TSyntax `aarch64_reg) : AArch64ElabM Expr :=
+  atOperandWidth .W32 (elabRegOrZr stx)
 
 /-- The `Operation` constructor of an `aarch64_arith_op` in the extended-register/immediate (`ext`) or
     shifted-register form, and whether its destination register 31 is `sp` rather than `xzr`. -/
@@ -1613,6 +1634,26 @@ def elabInstr (stx : TSyntax `aarch64_instr) : AArch64ElabM Expr := withRef stx 
     let rt ← elabRegOrZr rt
     let mk ← elabOrderedOp op
     mkInstr (mkApp2 mk rt (← elabBaseMem m))
+  | `(aarch64_instr| $op:aarch64_stxr_op $rs:aarch64_reg, $rt:aarch64_reg, $m:aarch64_mem) =>
+    let rs ← elabStatusReg rs
+    let rt ← elabRegOrZr rt
+    let mk ← elabStxrOp op
+    mkInstr (mkApp3 mk rs rt (← elabBaseMem m))
+  | `(aarch64_instr| $op:aarch64_ldxp_op $rt1:aarch64_reg, $rt2:aarch64_reg, $m:aarch64_mem) =>
+    let rt1 ← elabRegOrZr rt1
+    let rt2 ← elabRegOrZr rt2
+    let mk := match op with
+      | `(aarch64_ldxp_op| ldaxp) => ``Operation.LDAXP
+      | _ => ``Operation.LDXP
+    mkInstr (← mkAppWidth (mkConst mk) #[rt1, rt2, ← elabBaseMem m])
+  | `(aarch64_instr| $op:aarch64_stxp_op $rs:aarch64_reg, $rt1:aarch64_reg, $rt2:aarch64_reg, $m:aarch64_mem) =>
+    let rs ← elabStatusReg rs
+    let rt1 ← elabRegOrZr rt1
+    let rt2 ← elabRegOrZr rt2
+    let mk := match op with
+      | `(aarch64_stxp_op| stlxp) => ``Operation.STLXP
+      | _ => ``Operation.STXP
+    mkInstr (← mkAppWidth (mkConst mk) #[rs, rt1, rt2, ← elabBaseMem m])
   | `(aarch64_instr| $op:aarch64_arith_op $rd:aarch64_reg, $rn:aarch64_reg, $src:aarch64_src) =>
     let src ← evalArithSrc src (isSpSyntax rd || isSpSyntax rn)
     let (mk, rdSp) ← elabArithOp op src.isExt
@@ -1784,6 +1825,11 @@ def elabInstr (stx : TSyntax `aarch64_instr) : AArch64ElabM Expr := withRef stx 
     mkInstr (mkApp2 (mkConst ``Operation.B_cond) (toExpr cond) (← elabConst target checkBCondOffset))
   | `(aarch64_instr| nop) =>
     mkClosedInstr .NOP
+  | `(aarch64_instr| clrex) =>
+    mkClosedInstr .CLREX
+  | `(aarch64_instr| clrex $i:aarch64_imm) =>
+    discard <| elabImmNat i (checkRange "clrex immediate" · (0...=15))
+    mkClosedInstr .CLREX
   | `(aarch64_instr| prfm $prf:aarch64_prfop, $m:aarch64_mem) =>
     setOperandWidth (toExpr RegWidth.W64)
     let prfop ← elabPrefetchOp prf
@@ -1938,5 +1984,23 @@ private unsafe def parseImpl (input : String) : IO Program := do
 /-- Parse an AArch64 assembly string into a Kraken `Program`. -/
 @[implemented_by parseImpl]
 public opaque parse (input : String) : IO Program
+
+private unsafe def instrSpansImpl (input : String) : IO (List (Nat × Nat × Nat)) := do
+  let env ← getEnvironmentForElabModule `Kraken.AArch64.Parser.Elab
+  let text := replaceAArch64Comments input
+  let stx ← IO.ofExcept (Parser.runParserCategory env `aarch64_prog text)
+  let map := FileMap.ofString text
+  let `(aarch64_prog| $dirs:aarch64_directive*) := stx | throw (.userError "invalid assembly program")
+  let mut spans := []
+  for dir in dirs do
+    if let `(aarch64_directive| $ins:aarch64_instr) := dir then
+      if let (some start, some tail) := (ins.raw.getPos?, ins.raw.getTailPos?) then
+        spans := (map.toPosition start, map.toPosition tail) :: spans
+  return spans.reverse.map fun (start, tail) => (start.line, start.column, tail.line)
+
+/-- Where each instruction of an AArch64 assembly string is, as `parse` reads it: the line (from 1) and
+    the column (from 0) where it starts, and the line where it ends. -/
+@[implemented_by instrSpansImpl]
+public opaque instrSpans (input : String) : IO (List (Nat × Nat × Nat))
 
 end Kraken.AArch64.Parser

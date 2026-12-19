@@ -10,17 +10,17 @@ meta import Lean.Elab.Deriving.Meta.ToExpr
 namespace Kraken.AArch64
 
 /--
-Memory access width.
+Memory access width. `W128` is only the single access of a 64-bit compare and swap pair.
 -/
-inductive MemWidth | W8 | W16 | W32 | W64
+inductive MemWidth | W8 | W16 | W32 | W64 | W128
   deriving Repr, BEq, DecidableEq, Hashable, Lean.ToExpr
 
 instance : ToString MemWidth where
-  toString | .W8 => "w8" | .W16 => "w16" | .W32 => "w32" | .W64 => "w64"
+  toString | .W8 => "w8" | .W16 => "w16" | .W32 => "w32" | .W64 => "w64" | .W128 => "w128"
 
 namespace MemWidth
-@[kstep, simp, reducible] def bits : MemWidth → Nat | W8 => 8 | W16 => 16 | W32 => 32 | W64 => 64
-@[kstep, simp, reducible] def bytes : MemWidth → Nat | W8 => 1 | W16 => 2 | W32 => 4 | W64 => 8
+@[kstep, simp, reducible] def bits : MemWidth → Nat | W8 => 8 | W16 => 16 | W32 => 32 | W64 => 64 | W128 => 128
+@[kstep, simp, reducible] def bytes : MemWidth → Nat | W8 => 1 | W16 => 2 | W32 => 4 | W64 => 8 | W128 => 16
 @[kstep] abbrev bytesv (w : MemWidth) {n} : BitVec n := BitVec.ofNat n w.bytes
 @[kstep] abbrev type (w : MemWidth) : Type := BitVec w.bits
 instance {w : MemWidth} : Coe Bool w.type where coe := fun b : Bool => BitVec.ofNat _ b.toNat
@@ -37,6 +37,9 @@ unif_hint (w : MemWidth) where
 
 unif_hint (w : MemWidth) where
   w =?= MemWidth.W64 |- MemWidth.type w =?= BitVec 64
+
+unif_hint (w : MemWidth) where
+  w =?= MemWidth.W128 |- MemWidth.type w =?= BitVec 128
 
 /--
 Architectural operand and register width for AArch64 instructions.
@@ -57,6 +60,8 @@ instance : Coe RegWidth MemWidth where coe := fun w : RegWidth =>
 @[kstep, simp, reducible] def bytes (w : RegWidth) : Nat := (w : MemWidth).bytes
 @[kstep] abbrev bytesv (w : RegWidth) {n} : BitVec n := (w : MemWidth).bytesv
 @[kstep] abbrev type (w : RegWidth) : Type := (w : MemWidth).type
+/-- The width of an access to a pair of `w` registers. -/
+@[kstep, simp, reducible] def pair : RegWidth → MemWidth | W32 => .W64 | W64 => .W128
 instance {w : RegWidth} : Coe Bool w.type where coe := fun b : Bool => BitVec.ofNat _ b.toNat
 end RegWidth
 
@@ -467,6 +472,28 @@ inductive Operation : RegWidth → Type
   | STLR {w} (src : RegOrZr w) (dst : BaseAddrExpr) : Operation w
   | STLRB (src : RegOrZr .W32) (dst : BaseAddrExpr) : Operation .W32
   | STLRH (src : RegOrZr .W32) (dst : BaseAddrExpr) : Operation .W32
+  --
+  -- Load-exclusive and store-exclusive, with their acquire and release forms (`ldaxr`, `stlxr`, ...;
+  -- ordinary in the sequential model), and clear-exclusive. A store-exclusive writes its status, 0 if
+  -- it stored and 1 if not, to the 32-bit `status`. The pairs access two registers at consecutive
+  -- addresses, `dst1`/`src1` at the lower one.
+  | LDXR {w} (dst : RegOrZr w) (src : BaseAddrExpr) : Operation w
+  | LDXRB (dst : RegOrZr .W32) (src : BaseAddrExpr) : Operation .W32
+  | LDXRH (dst : RegOrZr .W32) (src : BaseAddrExpr) : Operation .W32
+  | LDAXR {w} (dst : RegOrZr w) (src : BaseAddrExpr) : Operation w
+  | LDAXRB (dst : RegOrZr .W32) (src : BaseAddrExpr) : Operation .W32
+  | LDAXRH (dst : RegOrZr .W32) (src : BaseAddrExpr) : Operation .W32
+  | LDXP {w} (dst1 : RegOrZr w) (dst2 : RegOrZr w) (src : BaseAddrExpr) : Operation w
+  | LDAXP {w} (dst1 : RegOrZr w) (dst2 : RegOrZr w) (src : BaseAddrExpr) : Operation w
+  | STXR {w} (status : RegOrZr .W32) (src : RegOrZr w) (dst : BaseAddrExpr) : Operation w
+  | STXRB (status : RegOrZr .W32) (src : RegOrZr .W32) (dst : BaseAddrExpr) : Operation .W32
+  | STXRH (status : RegOrZr .W32) (src : RegOrZr .W32) (dst : BaseAddrExpr) : Operation .W32
+  | STLXR {w} (status : RegOrZr .W32) (src : RegOrZr w) (dst : BaseAddrExpr) : Operation w
+  | STLXRB (status : RegOrZr .W32) (src : RegOrZr .W32) (dst : BaseAddrExpr) : Operation .W32
+  | STLXRH (status : RegOrZr .W32) (src : RegOrZr .W32) (dst : BaseAddrExpr) : Operation .W32
+  | STXP {w} (status : RegOrZr .W32) (src1 : RegOrZr w) (src2 : RegOrZr w) (dst : BaseAddrExpr) : Operation w
+  | STLXP {w} (status : RegOrZr .W32) (src1 : RegOrZr w) (src2 : RegOrZr w) (dst : BaseAddrExpr) : Operation w
+  | CLREX : Operation .W64
   --
   -- Arithmetic (instructions have an extended (_e) and shifted reg (_s) form).
   | ADD_e {w} (dst : RegOrSp w) (src1 : RegOrSp w) (src2 : ExtOrImmReg) : Operation w

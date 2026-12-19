@@ -300,6 +300,89 @@ theorem test_ldar_stlr :
 #guard_msgs in
 #check ⸨prog| ldarb x0, [x1] ⸩
 
+-- Test: load-exclusive, store-exclusive and their pairs at every width, and `clrex`
+theorem test_exclusives :
+  ⸨prog|
+    ldxr x0, [x1]
+    ldxr w2, [sp, #0]
+    ldxrb w3, [x4]
+    ldxrh wzr, [sp]
+    ldaxr x5, [x6]
+    ldaxrb w7, [x8]
+    ldaxrh w9, [x10]
+    ldxp x0, x1, [x2]
+    ldaxp w3, w4, [sp]
+    ldxp xzr, x1, [x4]
+    stxr w0, x1, [x2]
+    stxr wzr, w3, [sp]
+    stxrb w4, w5, [x6]
+    stxrh w7, wzr, [x8, #0]
+    stlxr w9, w10, [x11]
+    stlxrb w12, w13, [sp]
+    stlxrh w14, w15, [x16]
+    stxp w0, x1, x2, [x3]
+    stlxp w4, w5, w6, [sp]
+    clrex
+  ⸩ = [.instr ⟨.W64, .LDXR .X0 ⟨.X1⟩⟩, .instr ⟨.W32, .LDXR .W2 ⟨.SP⟩⟩,
+       .instr ⟨.W32, .LDXRB .W3 ⟨.X4⟩⟩, .instr ⟨.W32, .LDXRH .WZR ⟨.SP⟩⟩,
+       .instr ⟨.W64, .LDAXR .X5 ⟨.X6⟩⟩, .instr ⟨.W32, .LDAXRB .W7 ⟨.X8⟩⟩,
+       .instr ⟨.W32, .LDAXRH .W9 ⟨.X10⟩⟩,
+       .instr ⟨.W64, .LDXP .X0 .X1 ⟨.X2⟩⟩, .instr ⟨.W32, .LDAXP .W3 .W4 ⟨.SP⟩⟩,
+       .instr ⟨.W64, .LDXP .XZR .X1 ⟨.X4⟩⟩,
+       .instr ⟨.W64, .STXR .W0 .X1 ⟨.X2⟩⟩, .instr ⟨.W32, .STXR .WZR .W3 ⟨.SP⟩⟩,
+       .instr ⟨.W32, .STXRB .W4 .W5 ⟨.X6⟩⟩, .instr ⟨.W32, .STXRH .W7 .WZR ⟨.X8⟩⟩,
+       .instr ⟨.W32, .STLXR .W9 .W10 ⟨.X11⟩⟩, .instr ⟨.W32, .STLXRB .W12 .W13 ⟨.SP⟩⟩,
+       .instr ⟨.W32, .STLXRH .W14 .W15 ⟨.X16⟩⟩,
+       .instr ⟨.W64, .STXP .W0 .X1 .X2 ⟨.X3⟩⟩, .instr ⟨.W32, .STLXP .W4 .W5 .W6 ⟨.SP⟩⟩,
+       .instr ⟨.W64, .CLREX⟩] := rfl
+
+/-- info: fun a =>
+  ⸨prog|
+    ldaxrh w0, [sp]
+    stlxr w1, x2, ❰a❱
+    ldxp w3, w4, [x5]
+    stxp w6, x7, x8, [sp]
+    clrex⸩ : BaseAddrExpr → List Directive -/
+#guard_msgs (whitespace := lax) in
+#check fun a => ([.instr ⟨.W32, .LDAXRH .W0 ⟨.SP⟩⟩, .instr ⟨.W64, .STLXR .W1 .X2 a⟩,
+  .instr ⟨.W32, .LDXP .W3 .W4 ⟨.X5⟩⟩, .instr ⟨.W64, .STXP .W6 .X7 .X8 ⟨.SP⟩⟩,
+  .instr ⟨.W64, .CLREX⟩] : List Directive)
+
+-- The CONSTRAINED UNPREDICTABLE register overlaps, which GNU as assembles as written (with a warning):
+-- the semantics handles them.
+example : ⸨prog|
+    stxr w0, x0, [x1]
+    stlxrb wzr, wzr, [x1]
+    stxp w2, x1, x2, [x3]
+    stxr w1, w0, [x1]
+    stlxp w3, w0, w1, [x3]
+    ldxp x0, x0, [x1]
+    ldaxp wzr, wzr, [x1]
+  ⸩ = [.instr ⟨.W64, .STXR .W0 .X0 ⟨.X1⟩⟩, .instr ⟨.W32, .STLXRB .WZR .WZR ⟨.X1⟩⟩,
+       .instr ⟨.W64, .STXP .W2 .X1 .X2 ⟨.X3⟩⟩, .instr ⟨.W32, .STXR .W1 .W0 ⟨.X1⟩⟩,
+       .instr ⟨.W32, .STLXP .W3 .W0 .W1 ⟨.X3⟩⟩, .instr ⟨.W64, .LDXP .X0 .X0 ⟨.X1⟩⟩,
+       .instr ⟨.W32, .LDAXP .WZR .WZR ⟨.X1⟩⟩] := rfl
+
+/-- error: expected w32 register, got w64 -/
+#guard_msgs in
+#check ⸨prog| stxr x0, x1, [x2] ⸩
+
+/-- error: requires 32-bit registers (got 64-bit) -/
+#guard_msgs in
+#check ⸨prog| stxrb w0, x1, [x2] ⸩
+
+/-- error: expected #0 offset -/
+#guard_msgs in
+#check ⸨prog| ldxr x0, [x1, #8] ⸩
+
+-- `clrex #imm` ignores its immediate (`CRm`).
+example : ⸨prog| clrex #0
+                 clrex #15 ⸩ = [.instr ⟨.W64, .CLREX⟩, .instr ⟨.W64, .CLREX⟩] := rfl
+
+/-- error: clrex immediate 16 out of range [0, 15] -/
+#guard_msgs in
+#check ⸨prog| clrex #16 ⸩
+
 -- ============================================================================
 -- 2. Arithmetic Instructions (ADD, ADDS, SUB, SUBS, CMP, CMN, NEG, NEGS)
 -- ============================================================================

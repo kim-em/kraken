@@ -64,7 +64,8 @@ def adr_label(reg: str, label: str) -> str:
 
 def reset_state() -> str:
     """Assembly that sets up Kraken's initial state (`initData` in KrakenRunnerAArch64.lean): sp = STACK,
-    nzcv = 0, tpidr_el0 = 0, the stack filled with 0xff, and all other GPRs zero."""
+    nzcv = 0, tpidr_el0 = 0, the stack filled with 0xff, the exclusive monitor clear, and all other GPRs
+    zero."""
     zero_gprs = "\n    ".join(f"mov x{i}, #0" for i in range(31))
     return f"""
     {mov_imm("x0", STACK)}
@@ -77,6 +78,7 @@ def reset_state() -> str:
     b.ne 1b
     msr nzcv, xzr
     msr tpidr_el0, xzr
+    clrex
     {zero_gprs}
 """
 
@@ -153,6 +155,9 @@ def write_and_exit(buf: str, nbytes: int) -> str:
     svc #0
 """
 
+# The label at the test's first instruction in the hardware binary.
+TEST_START = "_kraken_test_start"
+
 def get_boilerplate(instruction_text: str) -> str:
     load_gprs = "\n    ".join(f"ldr x{i}, [x0, #{i * 8}]" for i in range(1, 31))
     return f"""
@@ -178,6 +183,7 @@ _start:
     {load_gprs}
     ldr x0, [x0, #0]
 
+{TEST_START}:
 # --- Test Code Start ---
 {instruction_text}
 # --- Test Code End ---
@@ -191,6 +197,9 @@ class ExecutionState:
     flags: Dict[str, bool]
     # The bytes of the stack mapping [STACK - STACK_SIZE, STACK).
     mem: List[int]
+    # For a state Kraken allows with UNKNOWN values: the same state with them all ones, where this one has
+    # them all zeros. A state agrees with it where the two agree.
+    alt: Optional[dict] = None
 
 def parse_raw_state(raw_bytes: bytes) -> ExecutionState:
     fmt = f"<{len(REGS)}Q Q"
@@ -228,7 +237,8 @@ def get_assembler() -> Optional[List[str]]:
         return [as_bin, MARCH]
     clang_bin = find_tool(["clang", "clang-19", "clang-18", "clang-17", "clang-16"])
     if clang_bin:
-        return [clang_bin, "--target=aarch64-linux-gnu", MARCH, "-c"]
+        # Assembled as written, not preprocessed, as GNU as does: the binary is the text Kraken checked.
+        return [clang_bin, "--target=aarch64-linux-gnu", MARCH, "-c", "-x", "assembler"]
     return None
 
 def get_linker() -> Optional[List[str]]:
@@ -240,7 +250,48 @@ def get_linker() -> Optional[List[str]]:
         return [elan_lld]
     return None
 
+# A line `<labels> <instruction> // .inst 0x<encoding>` is assembled as `<labels> .inst 0x<encoding>` for
+# QEMU, and read by Kraken as `<labels> <instruction>`: for a CONSTRAINED UNPREDICTABLE form that GNU as
+# assembles (with a warning) but Clang rejects (`hardware_source`).
+# The comment is the one the line's first `//` opens, and it is exactly the encoding: any other is an
+# ordinary comment, and does not change the binary.
+ENCODING = re.compile(r"[ \t]*(\.inst[ \t]+0x[0-9a-f]+)[ \t]*")
+
+def hardware_source(asm_path: Path) -> Tuple[Optional[str], Optional[str]]:
+    """The test `asm_path` as QEMU runs it, or why it cannot be the program Kraken runs. Kraken says where its
+    directives and instructions are (`krakenrunner_aarch64 --lines`). A directive, which Kraken drops, could
+    move the binary's instructions from the offsets Kraken's errors name, or add bytes Kraken does not run.
+    An encoding (`ENCODING`) replaces the instruction of its line, which must be exactly one instruction. On
+    a line with no instruction, such as a `#` comment, it is an ordinary comment, unless the line is only
+    the encoding, which would encode nothing."""
+    try:
+        res = subprocess.run([KRAKEN_RUNNER_AARCH64, "--lines", asm_path], capture_output=True, check=True,
+                             timeout=TIMEOUT_SECONDS)
+    except subprocess.CalledProcessError as e:
+        return None, f"Kraken Error:\n{(e.stderr or b'').decode(errors='replace').strip()}"
+    data = json.loads(res.stdout)
+    lines = asm_path.read_text().split("\n")
+    if data["directives"]:
+        return None, ("Kraken drops these directives, so the binary would not be the program Kraken runs:\n" +
+                      "\n".join(f"{n}: {lines[n - 1]}" for n in data["directives"]))
+    bare = []
+    for n, line in enumerate(lines, 1):
+        code, opened, comment = line.partition("//")
+        if opened and (m := ENCODING.fullmatch(comment)):
+            spans = [(start, column, end) for start, column, end in data["instructions"] if start <= n <= end]
+            if len(spans) == 1 and spans[0][0] == spans[0][2] == n:
+                lines[n - 1] = line[:spans[0][1]] + m.group(1)
+            elif spans or not code.strip():
+                bare.append(f"{n}: {line}")
+    if bare:
+        return None, ("These `// .inst` comments have no single instruction of their line to encode:\n" +
+                      "\n".join(bare))
+    return "\n".join(lines), None
+
 def compile_test_binary(asm_path: Path, tmp_dir: Path) -> Tuple[Optional[Path], Optional[str]]:
+    source, refused = hardware_source(asm_path)
+    if refused:
+        return None, refused
     as_cmd = get_assembler()
     ld_cmd = get_linker()
 
@@ -251,7 +302,7 @@ def compile_test_binary(asm_path: Path, tmp_dir: Path) -> Tuple[Optional[Path], 
     obj_file = tmp_dir / f"{asm_path.stem}.o"
     bin_file = tmp_dir / f"{asm_path.stem}.bin"
 
-    full_source = get_boilerplate(asm_path.read_text())
+    full_source = get_boilerplate(source)
     s_file.write_text(full_source)
 
     try:
@@ -267,11 +318,21 @@ def compile_test_binary(asm_path: Path, tmp_dir: Path) -> Tuple[Optional[Path], 
 def no_core_dump() -> None:
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
-def run_qemu(bin_file: Path, qemu_bin: str, init_regs: Dict[str, int], cpu: Optional[str]) -> subprocess.CompletedProcess:
+def run_qemu(bin_file: Path, qemu_bin: str, init_regs: Dict[str, int], cpu: Optional[str],
+             strace: bool = False) -> subprocess.CompletedProcess:
     raw_input = struct.pack("<31Q", *[init_regs[f"x{i}"] for i in range(31)])
     cpu_args = ["-cpu", cpu] if cpu else []
-    return subprocess.run([qemu_bin, *cpu_args, str(bin_file)], input=raw_input, capture_output=True,
-                          timeout=TIMEOUT_SECONDS, preexec_fn=no_core_dump)
+    strace_args = ["-strace"] if strace else []
+    return subprocess.run([qemu_bin, *cpu_args, *strace_args, str(bin_file)], input=raw_input,
+                          capture_output=True, timeout=TIMEOUT_SECONDS, preexec_fn=no_core_dump)
+
+def qemu_signal(res: subprocess.CompletedProcess) -> Tuple[int, int]:
+    """The `si_code` and `si_addr` of the signal that ends QEMU's run `res`, traced (`run_qemu`'s
+    `strace`), which `-strace` reports, as in
+    `--- SIGBUS {si_signo=SIGBUS, si_code=1, si_addr=0x000000000cafe1f4} ---`. Neither `-strace` nor
+    `-d int` reports the faulting PC in user mode."""
+    code, addr = re.findall(r"si_code=(\d+), si_addr=(0x[0-9a-f]+)", res.stderr.decode(errors="replace"))[-1]
+    return int(code), int(addr, 16)
 
 def run_real_aarch64_qemu(bin_file: Path, qemu_bin: str, init_regs: Dict[str, int], cpu: Optional[str] = None) -> Tuple[Optional[ExecutionState], Optional[str]]:
     res = run_qemu(bin_file, qemu_bin, init_regs, cpu)
@@ -298,6 +359,21 @@ def run_kraken_aarch64(path: Path, init_regs: Dict[str, int], tmp_dir: Path) -> 
         if tmp_json.exists():
             tmp_json.unlink()
 
+def run_kraken_aarch64_outcomes(path: Path, init_regs: Dict[str, int], tmp_dir: Path) -> Tuple[Optional[Tuple[List[ExecutionState], List[str]]], Optional[str]]:
+    """Every outcome Kraken allows (`--outcomes`): its final states and its errors."""
+    tmp_json = tmp_dir / f"init_{random.randint(0, 1000000)}.json"
+    tmp_json.write_text(json.dumps(init_regs))
+    try:
+        res = subprocess.run([KRAKEN_RUNNER_AARCH64, "--outcomes", path, str(tmp_json)], capture_output=True,
+                             check=True, timeout=TIMEOUT_SECONDS)
+        data = json.loads(res.stdout)
+        return ([ExecutionState(**s) for s in data["states"]], data["errors"]), None
+    except subprocess.CalledProcessError as e:
+        return None, f"Kraken Error:\n{(e.stderr or b'').decode(errors='replace').strip()}"
+    finally:
+        if tmp_json.exists():
+            tmp_json.unlink()
+
 def get_preamble(path: Path) -> Dict[str, str]:
     """The `# Key: value` lines among the `#` comment lines (and blank lines) at the top of a test."""
     preamble = {}
@@ -315,42 +391,164 @@ def get_undefined_flags(path: Path) -> List[str]:
     raw_flags = get_preamble(path).get("Undefined flags", "")
     return [f.strip() for f in raw_flags.split(",") if f.strip()]
 
-# The faults a test may expect (`# Expected fault: <kind>`): QEMU's signal, and the start of Kraken's error.
-FAULTS = {"alignment": (signal.SIGBUS, "Data Abort: Alignment fault")}
+# `si_code` of a misaligned access's SIGBUS (`<asm-generic/siginfo.h>`). QEMU reports it for an Alignment
+# fault, as for test_align_ldxr on cortex-a76.
+BUS_ADRALN = 1
+# `si_code`s of an illegal instruction's SIGILL (`<asm-generic/siginfo.h>`), which QEMU reports for `udf`:
+# `ILL_ILLOPC` on QEMU 10.2.1, which these tests run on, and `ILL_ILLOPN` on QEMU 7.2 to 10.1 (as on
+# 7.2.22).
+ILL_ILLOPC = 1
+ILL_ILLOPN = 2
+
+# The faults a test may expect (`# Expected fault: <kind>`): QEMU's signal, which values of its `si_code`
+# fit, and the start of Kraken's error, which names the address that QEMU's `si_addr` must be
+# (`kraken_fault_address`).
+FAULTS = {"alignment": (signal.SIGBUS, lambda code: code == BUS_ADRALN, "Data Abort: Alignment fault"),
+          # An external abort or an IMPLEMENTATION DEFINED MMU fault (`Effects.data_abort`), a SIGBUS
+          # with any other `si_code`. QEMU has not been seen to raise one in these tests.
+          "data abort": (signal.SIGBUS, lambda code: code != BUS_ADRALN, "Data Abort on "),
+          # An UNDEFINED instruction (`Effects.invalid_opcode`), whose `si_addr` is its PC.
+          "undefined": (signal.SIGILL, lambda code: code in (ILL_ILLOPC, ILL_ILLOPN), "#UD: Invalid opcode")}
+
+def symbol_address(elf: Path, name: str) -> int:
+    """The value of the symbol `name` in the symbol table of the ELF64 little-endian file `elf`."""
+    data = elf.read_bytes()
+    (shoff,) = struct.unpack_from("<Q", data, 0x28)
+    shentsize, shnum = struct.unpack_from("<HH", data, 0x3a)
+    sections = [struct.unpack_from("<IIQQQQIIQQ", data, shoff + i * shentsize) for i in range(shnum)]
+    for _, sh_type, _, _, offset, size, link, _, _, entsize in sections:
+        if sh_type == 2:  # SHT_SYMTAB
+            strtab = sections[link][4]
+            for entry in range(offset, offset + size, entsize):
+                st_name, _, _, _, value, _ = struct.unpack_from("<IBBHQQ", data, entry)
+                if data[strtab + st_name:data.index(b"\0", strtab + st_name)] == name.encode():
+                    return value
+    raise KeyError(name)
+
+def kraken_fault_address(error: str, test_start: int) -> Optional[int]:
+    """The address that Kraken's fault `error` names: an access's (`... access at 0x...`), or an UNDEFINED
+    instruction's, by its offset from the test's first instruction, at `test_start` in the hardware binary
+    (`... at offset <n>`, as a test has no directives that Kraken drops: `hardware_source`)."""
+    if m := re.search(r"access at (0x[0-9a-f]+)", error):
+        return int(m.group(1), 16)
+    if m := re.search(r"at offset (-?\d+)$", error):
+        return test_start + int(m.group(1))
+    return None
+
+def qemu_faults(res: subprocess.CompletedProcess, bin_file: Path, errors: List[str]) -> List[str]:
+    """The faults (`FAULTS`) that end QEMU's traced run `res` of `bin_file`, by its exit status and its
+    signal's `si_code` and `si_addr` (`qemu_signal`), that one of Kraken's `errors` names, at that address.
+    (An Alignment fault on the PC also raises SIGBUS with `BUS_ADRALN`, at the PC.)"""
+    if res.returncode >= 0:
+        return []
+    code, addr = qemu_signal(res)
+    test_start = symbol_address(bin_file, TEST_START)
+    return [f for f, (sig, fits, msg) in FAULTS.items() if res.returncode == -sig and fits(code) and
+            any(msg in e and kraken_fault_address(e, test_start) == addr for e in errors)]
 
 def test_file_fault(path: Path, fault: str, cpu: Optional[str], bin_file: Path, qemu_bin: str,
                     tmp_dir: Path, iterations: int, base_seed: int) -> Tuple[bool, str]:
     """Checks that QEMU and Kraken both end the test in the fault `fault`."""
-    sig, kraken_msg = FAULTS[fault]
+    sig, _, kraken_msg = FAULTS[fault]
     rng = random.Random(base_seed)
     for iter_idx in range(1, iterations + 1):
         init_regs = generate_random_regs(rng)
-        res = run_qemu(bin_file, qemu_bin, init_regs, cpu)
+        res = run_qemu(bin_file, qemu_bin, init_regs, cpu, strace=True)
         kraken, kraken_err = run_kraken_aarch64(path, init_regs, tmp_dir)
         problems = []
-        if res.returncode != -sig:
-            problems.append(f"QEMU exited with {res.returncode}, expected signal {sig.name}")
         if kraken is not None or kraken_msg not in (kraken_err or ""):
             problems.append(f"Kraken did not report '{kraken_msg}': {kraken_err or 'it completed'}")
+        elif fault not in qemu_faults(res, bin_file, [kraken_err]):
+            problems.append(f"QEMU exited with {res.returncode}, expected the {fault} fault (signal {sig.name}) "
+                            f"at Kraken's address: {kraken_err}")
         if problems:
             print(f"{path.name:50} [{Color.RED}FAIL{Color.RESET}]")
             return False, f"Iteration {iter_idx}:\n" + "\n".join(problems)
     print(f"{path.name:50} [{Color.GREEN}PASS{Color.RESET}]")
     return True, ""
 
+def test_file_rejected(path: Path, message: str, tmp_dir: Path) -> Tuple[bool, str]:
+    """Checks that Kraken allows no outcome of the test, with an error starting with `message`: either for
+    the whole run (`--outcomes` fails), or as the only outcomes. For tests that Kraken must refuse to predict
+    (`# Kraken rejects: <message>`); QEMU does not run them."""
+    allowed, kraken_err = run_kraken_aarch64_outcomes(path, generate_random_regs(random.Random(0)), tmp_dir)
+    if allowed:
+        states, errors = allowed
+        ok = not states and errors and all(e.startswith(message) for e in errors)
+        problem = None if ok else f"Kraken allows {len(states)} states, with errors {errors}"
+    else:
+        ok = message in kraken_err
+        problem = None if ok else kraken_err
+    print(f"{path.name:50} [{Color.GREEN + 'PASS' if ok else Color.RED + 'FAIL'}{Color.RESET}]")
+    return ok, problem or ""
+
+def outcome_problem(path: Path, bin_file: Path, qemu_bin: str, init_regs: Dict[str, int], cpu: Optional[str],
+                    tmp_dir: Path, undefined_flags: List[str]) -> Optional[str]:
+    """Why QEMU's outcome of the test `path` (compiled to `bin_file`) from `init_regs` on `cpu` is not one
+    of Kraken's, or `None` if it is: a final state Kraken allows, or a fault among Kraken's errors
+    (`FAULTS`)."""
+    res = run_qemu(bin_file, qemu_bin, init_regs, cpu, strace=True)
+    allowed, kraken_err = run_kraken_aarch64_outcomes(path, init_regs, tmp_dir)
+    if kraken_err:
+        return kraken_err
+    states, errors = allowed
+    if res.returncode == 0:
+        real = parse_raw_state(res.stdout)
+        diffs = [compare_states(real, s, undefined_flags) for s in states]
+        return None if any(not d for d in diffs) else (
+            f"QEMU's final state is none of Kraken's {len(states)} (errors: {errors}):\n" +
+            "\n--\n".join("\n".join(d) for d in diffs))
+    if qemu_faults(res, bin_file, errors):
+        return None
+    return f"QEMU exited with {res.returncode}, and Kraken's errors are {errors}"
+
+def test_file_outcomes(path: Path, cpus: List[Optional[str]], bin_file: Path, qemu_bin: str, tmp_dir: Path,
+                       iterations: int, base_seed: int) -> Tuple[bool, str]:
+    """Checks that QEMU's outcome, on each of `cpus`, is one of Kraken's (`outcome_problem`). For tests whose
+    outcome is a choice (`# Outcomes: any`)."""
+    undefined_flags = get_undefined_flags(path)
+    rng = random.Random(base_seed)
+    for iter_idx, cpu in itertools.product(range(1, iterations + 1), cpus):
+        init_regs = generate_random_regs(rng)
+        problem = outcome_problem(path, bin_file, qemu_bin, init_regs, cpu, tmp_dir, undefined_flags)
+        if problem:
+            print(f"{path.name:50} [{Color.RED}FAIL{Color.RESET}]")
+            return False, f"Iteration {iter_idx}" + (f" on {cpu}" if cpu else "") + f":\n{problem}"
+    print(f"{path.name:50} [{Color.GREEN}PASS{Color.RESET}]")
+    return True, ""
+
+def run_alone(seq: str, emu_cmd: List[str]) -> List[str]:
+    """The problems of the fuzzer sequence `seq`, whose outcomes include a fault, which would end the batch
+    it ran in: it runs alone, as a test whose outcome is a choice (`outcome_problem`), from Kraken's initial
+    registers, all zero."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = Path(tmp)
+        path = tmp_dir / "src" / "case.S"
+        path.parent.mkdir()
+        path.write_text(seq + "\n")
+        bin_file, compile_err = compile_test_binary(path, tmp_dir)
+        if compile_err:
+            return [compile_err]
+        init_regs = {r: STACK if r == "sp" else 0 for r in REGS}
+        problem = outcome_problem(path, bin_file, emu_cmd[0], init_regs, None, tmp_dir, [])
+        return [problem] if problem else []
+
 def compare_states(real: ExecutionState, kraken: ExecutionState, undefined_flags: List[str]) -> List[str]:
+    """The differences of `real` from `kraken`, outside `kraken`'s UNKNOWN bits (those that differ in `alt`)."""
+    alt = ExecutionState(**kraken.alt) if kraken.alt else kraken
     diffs = []
     for r in REGS:
-        rv, kv = real.regs[r], kraken.regs[r]
-        if rv != kv:
-            diffs.append(f"{r}: QEMU={rv:#x} ({rv}), kraken={kv:#x} ({kv})")
+        rv, kv, unknown = real.regs[r], kraken.regs[r], kraken.regs[r] ^ alt.regs[r]
+        if (rv ^ kv) & ~unknown:
+            diffs.append(f"{r}: QEMU={rv:#x} ({rv}), kraken={kv:#x} ({kv})" +
+                         (f", UNKNOWN bits {unknown:#x}" if unknown else ""))
 
     for f in [f for f in FLAG_MAP if f not in undefined_flags]:
-        if real.flags[f] != kraken.flags[f]:
+        if real.flags[f] != kraken.flags[f] and kraken.flags[f] == alt.flags[f]:
             diffs.append(f"flag {f}: QEMU={real.flags[f]} | kraken={kraken.flags[f]}")
 
-    differs = lambda i: real.mem[i] != kraken.mem[i]
-    for differ, run in itertools.groupby(range(STACK_SIZE), key=differs):
+    differs = lambda i: (real.mem[i] ^ kraken.mem[i]) & ~(kraken.mem[i] ^ alt.mem[i])
+    for differ, run in itertools.groupby(range(STACK_SIZE), key=lambda i: bool(differs(i))):
         if differ:
             run = list(run)
             lo, hi = run[0], run[-1] + 1
@@ -365,16 +563,22 @@ def test_file_fuzz(path: Path, iterations: int, base_seed: int) -> Tuple[bool, s
 
     with tempfile.TemporaryDirectory() as tmp_dir_str:
         tmp_dir = Path(tmp_dir_str)
+        preamble = get_preamble(path)
+        cpu = preamble.get("QEMU CPU")
+        # QEMU does not run such a test, so it is not assembled.
+        if "Kraken rejects" in preamble:
+            return test_file_rejected(path, preamble["Kraken rejects"], tmp_dir)
         bin_file, compile_err = compile_test_binary(path, tmp_dir)
         if compile_err:
             print(f"{path.name:50} [{Color.RED}COMPILE ERROR{Color.RESET}]")
             return False, compile_err
 
-        preamble = get_preamble(path)
-        cpu = preamble.get("QEMU CPU")
         if "Expected fault" in preamble:
             return test_file_fault(path, preamble["Expected fault"], cpu, bin_file, qemu_bin, tmp_dir,
                                    iterations, base_seed)
+        if preamble.get("Outcomes") == "any":
+            cpus = [c.strip() for c in cpu.split(",")] if cpu else [None]
+            return test_file_outcomes(path, cpus, bin_file, qemu_bin, tmp_dir, iterations, base_seed)
         undefined_flags = get_undefined_flags(path)
         rng = random.Random(base_seed)
 
