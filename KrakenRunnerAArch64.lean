@@ -107,13 +107,13 @@ structure Outcomes where
   errors : Array String
   labelled : Bool
 
-/-- The most labelled store-exclusives `outcomes` follows in one run. -/
+/-- The most labelled store-exclusives `runOutcomes` follows in one run. -/
 def maxLabelled : Nat := 8
 
 /-- Every outcome of `exe` from `init` to `until_`: for every choice of the outcomes of its labelled
 store-exclusives (`Executable.evalWith`), with its other choices (`undefined`) resolved all to zeros and
 all to ones. That covers both branches of each unlabelled choice of a run with at most one. -/
-def outcomes (exe : Executable) (init : MachineState) (until_ : MachineState → Bool) : Except String Outcomes := do
+def runOutcomes (exe : Executable) (init : MachineState) (until_ : MachineState → Bool) : Except String Outcomes := do
   let mut found : Outcomes := ⟨#[], #[], false⟩
   for len in [0 : maxLabelled + 1] do
     let mut longer := false
@@ -218,6 +218,32 @@ def genSeed : GenM String := do
   -- and post-indexed [sp, ...] accesses are in bounds and see non-0xff data.
   return s!"{ldr}\nstr {r}, [sp, #-16]!"
 
+/-- A load-exclusive and then a store-exclusive, on a 16-byte aligned slot of the stack mapping. Two
+in three store to the reserved address and size, the rest to another address in its granule, perhaps
+with another size; never to the same address with another size, where QEMU may store and still
+return status 1. The registers are distinct, so no constraint is unpredictable. -/
+def genChoice : GenM String := do
+  let mut free := (List.range 29).toArray
+  let mut regs := #[]
+  for _ in [0 : 7] do
+    let r ← pick free
+    free := free.erase r
+    regs := regs.push r
+  let (b, c, s, t, t2, u, u2) := (regs[0]!, regs[1]!, regs[2]!, regs[3]!, regs[4]!, regs[5]!, regs[6]!)
+  -- (mnemonic stem, bytes, transfer register width, a pair?)
+  let kinds := #[("xrb", 1, "w", false), ("xrh", 2, "w", false), ("xr", 4, "w", false),
+    ("xr", 8, "x", false), ("xp", 8, "w", true), ("xp", 16, "x", true)]
+  let lkind ← pick kinds
+  let ((sstem, _, sw, spair), off) ← oneOf #[pure (lkind, 0), pure (lkind, 0), do
+    let k ← pick kinds; return (k, k.2.1 * (1 + (← nextNat 4)))]
+  let (lstem, _, lw, lpair) := lkind
+  let load := s!"{← pick #["ld", "lda"]}{lstem} {lw}{t}, " ++ (if lpair then s!"{lw}{t2}, " else "") ++ s!"[x{b}]"
+  let store := s!"{← pick #["st", "stl"]}{sstem} w{s}, {sw}{u}, " ++ (if spair then s!"{sw}{u2}, " else "") ++
+    (if off == 0 then s!"[x{b}]" else s!"[x{c}]")
+  -- Below the at most 64 bytes that `genSeed` pushes, with room for `off` and the access.
+  let addr := s!"sub x{b}, sp, #{16 * (6 + (← nextNat 39))}"
+  return "\n".intercalate ([addr] ++ (if off == 0 then [] else [s!"add x{c}, x{b}, #{off}"]) ++ [load, store])
+
 def fuzzConfig : FuzzConfig MachineData StatusFlags StateSummary where
   initData := initData
   getStatus := (·.status)
@@ -235,6 +261,11 @@ def fuzzConfig : FuzzConfig MachineData StatusFlags StateSummary where
   runAssembler := runAssembler
   genSeed := genSeed
   defineAllFlagsInstr := "adds x0, x0, x0"
+  genChoice := genChoice
+  outcomes asmCode := do
+    let .ok (exe, init, until_) ← (parseProgram asmCode initData.regs).toBaseIO | return none
+    let .ok o := runOutcomes exe init until_ | return none
+    return if o.errors.isEmpty && !o.states.isEmpty then some (o.states, o.labelled) else none
 
 public def main (args : List String) : IO UInt32 := do
   if let some code ← fuzzConfig.handleCli? args then return code
@@ -257,7 +288,7 @@ public def main (args : List String) : IO UInt32 := do
   if allOutcomes then
     let result ← try
         let (exe, init, until_) ← parseProgram asmCode initRegs
-        pure (outcomes exe init until_)
+        pure (runOutcomes exe init until_)
       catch e => pure (.error e.toString)
     match result with
     | .ok o =>

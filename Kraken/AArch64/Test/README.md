@@ -79,6 +79,14 @@ signs and authenticates in pairs, so it also passes with FEAT_PAuth (`QEMU_CPU=m
 `fuzz_aarch64.py` runs semi-random sequences of instructions under qemu, checking them
 against Kraken semantics. More details are in `Kraken/X64/Test/README.md`.
 
+Each batch also has `--choices` (by default 10) load-exclusive/store-exclusive pairs, each after
+four random initializations. A pair's outcome is a choice, so Kraken runs it whole and lists every
+final state it allows (`krakenrunner_aarch64 --outcomes` does the same for one file): the outcome of
+the store-exclusive's labelled choice (`Effects.exclusive_pass`), and both branches of its unlabelled
+one. QEMU's state must be one of them. Two in three pairs store to the reserved address and size; the
+rest store to another address in the same granule. The run fails if no pair of a batch reaches the
+labelled choice.
+
 ```bash
 # Default run; reports the pool size and the mnemonics run least often.
 python3 Kraken/AArch64/Test/fuzz_aarch64.py --batches 1 --batch-size 50

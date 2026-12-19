@@ -115,6 +115,12 @@ structure FuzzConfig (MachineData StatusFlags StateSummary : Type) where
   runAssembler : System.FilePath → IO IO.Process.Output
   genSeed : GenM String
   defineAllFlagsInstr : String
+  /-- A short sequence whose outcome is a choice, such as a load-exclusive/store-exclusive pair. It
+  is run whole rather than instruction by instruction, so it may leave the state nondeterministic. -/
+  genChoice : GenM String := failure
+  /-- Every final state `asmCode` may reach from `initData`, and whether it made a labelled choice;
+  `none` if some run of it fails (does not parse, faults or jumps). -/
+  outcomes : String → IO (Option (Array MachineData × Bool)) := fun _ => pure none
 
 variable {MachineData StatusFlags StateSummary : Type}
   [BEq MachineData] [StatusFlagBits StatusFlags] [ToJson StateSummary]
@@ -150,11 +156,17 @@ def FuzzConfig.stepDeterministic (cfg : FuzzConfig MachineData StatusFlags State
     return (d, u)
 
 /-- The final states that `asmCode` may reach from `initData` (`states`): the hardware's must be one of
-them. -/
+them. A sequence that `stepDeterministic` rejects is run whole by `outcomes`, which also says whether it
+made a labelled choice (`labelled`). -/
 def FuzzConfig.predict (cfg : FuzzConfig MachineData StatusFlags StateSummary) (asmCode : String) : IO Json := do
+  let ok (states : Array MachineData) (labelled : Bool) := Json.mkObj
+    [("ok", toJson true), ("states", toJson (states.map cfg.summarize)), ("labelled", toJson labelled)]
   match ← (cfg.stepDeterministic cfg.initData .none asmCode).run with
-  | some (s, ⟨0⟩) => return Json.mkObj [("ok", toJson true), ("states", toJson [cfg.summarize s])]
-  | _ => return Json.mkObj [("ok", toJson false), ("error", toJson "unparseable, faulting, jumping, or non-deterministic")]
+  | some (s, ⟨0⟩) => return ok #[s] false
+  | _ =>
+    match ← cfg.outcomes asmCode with
+    | some (states, labelled) => return ok states labelled
+    | none => return Json.mkObj [("ok", toJson false), ("error", toJson "unparseable, faulting, jumping, or non-deterministic")]
 
 def FuzzConfig.genPool (cfg : FuzzConfig MachineData StatusFlags StateSummary) (n : Nat) : StateM StdGen (Array String) :=
   (Array.range n).filterMapM fun _ => cfg.genInstr.run
@@ -235,8 +247,23 @@ def FuzzConfig.genSequence (cfg : FuzzConfig MachineData StatusFlags StateSummar
   if undef != .none then lines := lines.push cfg.defineAllFlagsInstr
   return ("\n".intercalate lines.toList, drawn)
 
-/-- `--generate` reads `{"seed": n, "count": n, "length": n, "only": [prefixes]}` from stdin
-to produce test sequences. `--batch` reads a JSON string array of instruction sequences from
+/-- Generates a sequence of four random initializations from `genSeed` followed by one `genChoice`,
+trying `genChoice` up to 20 times for one that `outcomes` runs. -/
+def FuzzConfig.genChoiceSequence (cfg : FuzzConfig MachineData StatusFlags StateSummary) :
+    StateT StdGen IO (Option String) := do
+  let mut (d, undef, lines) := (cfg.initData, UndefFlags.none, (#[] : Array String))
+  for _ in [0 : 4] do
+    if let some (cand, d', undef') ← cfg.firstAccepted d undef cfg.genSeed 200 then
+      (d, undef, lines) := (d', undef', lines.push cand)
+  for _ in [0 : 20] do
+    let some choice ← modifyGet cfg.genChoice.run.run | continue
+    let seq := "\n".intercalate (lines.push choice).toList
+    if (← cfg.outcomes seq).isSome then return some seq
+  return none
+
+/-- `--generate` reads `{"seed": n, "count": n, "length": n, "only": [prefixes], "choices": n}` from
+stdin to produce test sequences, `count` from the pool and then up to `choices` (by default none) from
+`genChoiceSequence`. `--batch` reads a JSON string array of instruction sequences from
 stdin and runs them. -/
 def FuzzConfig.handleCli? (cfg : FuzzConfig MachineData StatusFlags StateSummary)
     (args : List String) : IO (Option UInt32) := do
@@ -247,8 +274,12 @@ def FuzzConfig.handleCli? (cfg : FuzzConfig MachineData StatusFlags StateSummary
     let count ← IO.ofExcept (req.getObjValAs? Nat "count")
     let length ← IO.ofExcept (req.getObjValAs? Nat "length")
     let only ← IO.ofExcept (req.getObjValAs? (Array String) "only")
+    let choices := (← IO.ofExcept (req.getObjValAs? (Option Nat) "choices")).getD 0
     let (pool, g) ← cfg.buildPool (mkStdGen seed) only
-    let gen := (List.range count).mapM fun _ => cfg.genSequence pool length
+    let gen := do
+      let seqs ← (List.range count).mapM fun _ => cfg.genSequence pool length
+      let choiceSeqs ← (List.range choices).filterMapM fun _ => cfg.genChoiceSequence
+      return seqs ++ choiceSeqs.map (·, #[])
     let results ← gen.run' g
     let runs := (results.toArray.flatMap (·.2)).foldl (init := ({} : Std.HashMap String Nat))
       fun acc m => acc.insert m (acc.getD m 0 + 1)

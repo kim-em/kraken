@@ -65,7 +65,7 @@ def non_negative(s):
     return n
 
 
-def run_fuzzer(asm_tests, as_cmd, ld_cmd, emu_cmd=(), description=None):
+def run_fuzzer(asm_tests, as_cmd, ld_cmd, emu_cmd=(), description=None, choices=0):
     p = argparse.ArgumentParser(description=description)
     p.add_argument("--seed", type=non_negative, default=42)
     p.add_argument("--batches", type=non_negative, default=5)
@@ -73,15 +73,18 @@ def run_fuzzer(asm_tests, as_cmd, ld_cmd, emu_cmd=(), description=None):
     p.add_argument("--length", type=non_negative, default=12)
     p.add_argument("--only", default="",
                    help="comma-separated mnemonic prefixes to restrict the instruction pool to, e.g. sha256,pshuf")
+    p.add_argument("--choices", type=non_negative, default=choices,
+                   help="sequences per batch whose outcome is a choice, run whole (default %(default)s)")
     args = p.parse_args()
     only = [s.strip() for s in args.only.split(",") if s.strip()]
 
     per_mnemonic = Counter()
-    failures = total = 0
+    failures = total = labelled = 0
     start = time.perf_counter()
     for b in range(args.batches):
         seed = args.seed + b
-        request = {"seed": seed, "count": args.batch_size, "length": args.length, "only": only}
+        request = {"seed": seed, "count": args.batch_size, "length": args.length, "only": only,
+                   "choices": args.choices}
         generated = kraken(asm_tests.KRAKEN_RUNNER, "--generate", inp=json.dumps(request).encode())
         pool = generated["pool"]
         unmatched = [prefix for prefix in only if not any(m.startswith(prefix) for m in pool)]
@@ -109,10 +112,17 @@ def run_fuzzer(asm_tests, as_cmd, ld_cmd, emu_cmd=(), description=None):
                 failures += 1
                 print(f"\n[FAIL] seed={seed} seq={i}:\n{seq}\n" + "\n".join(diffs))
         total += len(seqs)
+        # The pairs' matching attempts must be exercised.
+        batch_labelled = sum(k["ok"] and k["labelled"] for k in preds)
+        if args.choices and not batch_labelled:
+            raise RuntimeError(f"seed {seed}: no sequence reached a labelled choice")
+        labelled += batch_labelled
         print(f"batch {b + 1}/{args.batches}: {total} seqs, {total / (time.perf_counter() - start):.0f} seq/s, {failures} failures")
     never = sorted(m for m, n in per_mnemonic.items() if n == 0)
     least = [(m, n) for m, n in per_mnemonic.most_common()[::-1] if n][:5]
     if never:
         print("never accepted into a sequence (jumps, or every form faults): " + ", ".join(never))
+    if args.choices:
+        print(f"sequences that reached a labelled choice: {labelled}")
     print("least run: " + ", ".join(f"{m} ({n})" for m, n in least))
     return 1 if failures else 0
