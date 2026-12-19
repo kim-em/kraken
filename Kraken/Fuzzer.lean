@@ -119,9 +119,10 @@ structure FuzzConfig (MachineData StatusFlags StateSummary : Type) where
   is run whole rather than instruction by instruction, so it may leave the state nondeterministic. -/
   genChoice : GenM String := failure
   /-- Every final state `asmCode` may reach from `initData`, each with its UNKNOWN values all zeros and
-  all ones, and whether it made a labelled choice; `none` if it reaches none (it does not parse, or
-  always faults or jumps). -/
-  outcomes : String → IO (Option (Array (MachineData × MachineData) × Bool)) := fun _ => pure none
+  all ones, whether it made a labelled choice, and the faults it may end in instead; `none` if it reaches
+  no final state (it does not parse, or always faults or jumps). -/
+  outcomes : String → IO (Option (Array (MachineData × MachineData) × Bool × Array String)) :=
+    fun _ => pure none
 
 variable {MachineData StatusFlags StateSummary : Type}
   [BEq MachineData] [StatusFlagBits StatusFlags] [ToJson StateSummary]
@@ -164,15 +165,17 @@ def FuzzConfig.stateJson (cfg : FuzzConfig MachineData StatusFlags StateSummary)
 
 /-- The final states that `asmCode` may reach from `initData` (`states`): the hardware's must be one of
 them. A sequence that `stepDeterministic` rejects is run whole by `outcomes`, which also says whether it
-made a labelled choice (`labelled`). -/
+made a labelled choice (`labelled`), and the faults it may end in instead (`faults`): a fault would end the
+whole batch, so the harness runs such a sequence alone. -/
 def FuzzConfig.predict (cfg : FuzzConfig MachineData StatusFlags StateSummary) (asmCode : String) : IO Json := do
-  let ok (states : Array (MachineData × MachineData)) (labelled : Bool) := Json.mkObj [("ok", toJson true),
-    ("states", toJson (states.map fun (lo, hi) => cfg.stateJson lo hi)), ("labelled", toJson labelled)]
+  let ok (states : Array (MachineData × MachineData)) (labelled : Bool) (faults : Array String) :=
+    Json.mkObj [("ok", toJson true), ("states", toJson (states.map fun (lo, hi) => cfg.stateJson lo hi)),
+      ("labelled", toJson labelled), ("faults", toJson faults)]
   match ← (cfg.stepDeterministic cfg.initData .none asmCode).run with
-  | some (s, ⟨0⟩) => return ok #[(s, s)] false
+  | some (s, ⟨0⟩) => return ok #[(s, s)] false #[]
   | _ =>
     match ← cfg.outcomes asmCode with
-    | some (states, labelled) => return ok states labelled
+    | some (states, labelled, faults) => return ok states labelled faults
     | none => return Json.mkObj [("ok", toJson false), ("error", toJson "unparseable, faulting, jumping, or non-deterministic")]
 
 def FuzzConfig.genPool (cfg : FuzzConfig MachineData StatusFlags StateSummary) (n : Nat) : StateM StdGen (Array String) :=

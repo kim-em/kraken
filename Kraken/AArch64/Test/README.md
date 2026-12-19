@@ -105,7 +105,9 @@ and its UNKNOWN values, as for `# Outcomes: any`. QEMU's state must be one of th
 store-exclusives match the load-exclusive's address, size and number of registers; the rest are another
 store-exclusive at its address (of its size and another number of registers among them), or any aligned
 store-exclusive up to 64 bytes above. The run fails if no pair of a batch reaches the
-labelled choice.
+labelled choice. A pair that may also end in a fault (the Data Abort of a store-exclusive with another
+number of registers) would end the whole batch if QEMU took it, so it runs alone instead, as a test with
+`# Outcomes: any` from Kraken's initial registers, where QEMU's fault must be among Kraken's.
 
 ```bash
 # Default run; reports the pool size and the mnemonics run least often.

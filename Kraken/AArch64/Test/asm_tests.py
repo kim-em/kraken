@@ -408,36 +408,56 @@ def test_file_rejected(path: Path, message: str, tmp_dir: Path) -> Tuple[bool, s
     print(f"{path.name:50} [{Color.GREEN + 'PASS' if ok else Color.RED + 'FAIL'}{Color.RESET}]")
     return ok, problem or ""
 
+def outcome_problem(path: Path, bin_file: Path, qemu_bin: str, init_regs: Dict[str, int], cpu: Optional[str],
+                    tmp_dir: Path, undefined_flags: List[str]) -> Optional[str]:
+    """Why QEMU's outcome of the test `path` (compiled to `bin_file`) from `init_regs` on `cpu` is not one
+    of Kraken's, or `None` if it is: a final state Kraken allows, or a fault among Kraken's errors
+    (`FAULTS`)."""
+    res = run_qemu(bin_file, qemu_bin, init_regs, cpu)
+    allowed, kraken_err = run_kraken_aarch64_outcomes(path, init_regs, tmp_dir)
+    if kraken_err:
+        return kraken_err
+    states, errors = allowed
+    if res.returncode == 0:
+        real = parse_raw_state(res.stdout)
+        diffs = [compare_states(real, s, undefined_flags) for s in states]
+        return None if any(not d for d in diffs) else (
+            f"QEMU's final state is none of Kraken's {len(states)} (errors: {errors}):\n" +
+            "\n--\n".join("\n".join(d) for d in diffs))
+    if qemu_faults(res, lambda: qemu_signal(bin_file, qemu_bin, init_regs, cpu), errors):
+        return None
+    return f"QEMU exited with {res.returncode}, and Kraken's errors are {errors}"
+
 def test_file_outcomes(path: Path, cpus: List[Optional[str]], bin_file: Path, qemu_bin: str, tmp_dir: Path,
                        iterations: int, base_seed: int) -> Tuple[bool, str]:
-    """Checks that QEMU's outcome, on each of `cpus`, is one of Kraken's: a final state Kraken allows, or a
-    fault among Kraken's errors (`FAULTS`). For tests whose outcome is a choice (`# Outcomes: any`)."""
+    """Checks that QEMU's outcome, on each of `cpus`, is one of Kraken's (`outcome_problem`). For tests whose
+    outcome is a choice (`# Outcomes: any`)."""
     undefined_flags = get_undefined_flags(path)
     rng = random.Random(base_seed)
     for iter_idx, cpu in itertools.product(range(1, iterations + 1), cpus):
         init_regs = generate_random_regs(rng)
-        res = run_qemu(bin_file, qemu_bin, init_regs, cpu)
-        allowed, kraken_err = run_kraken_aarch64_outcomes(path, init_regs, tmp_dir)
-        if kraken_err:
-            problem = kraken_err
-        else:
-            states, errors = allowed
-            faults = qemu_faults(res, lambda: qemu_signal(bin_file, qemu_bin, init_regs, cpu), errors)
-            if res.returncode == 0:
-                real = parse_raw_state(res.stdout)
-                diffs = [compare_states(real, s, undefined_flags) for s in states]
-                problem = None if any(not d for d in diffs) else (
-                    f"QEMU's final state is none of Kraken's {len(states)} (errors: {errors}):\n" +
-                    "\n--\n".join("\n".join(d) for d in diffs))
-            elif faults:
-                problem = None
-            else:
-                problem = f"QEMU exited with {res.returncode}, and Kraken's errors are {errors}"
+        problem = outcome_problem(path, bin_file, qemu_bin, init_regs, cpu, tmp_dir, undefined_flags)
         if problem:
             print(f"{path.name:50} [{Color.RED}FAIL{Color.RESET}]")
             return False, f"Iteration {iter_idx}" + (f" on {cpu}" if cpu else "") + f":\n{problem}"
     print(f"{path.name:50} [{Color.GREEN}PASS{Color.RESET}]")
     return True, ""
+
+def run_alone(seq: str, emu_cmd: List[str]) -> List[str]:
+    """The problems of the fuzzer sequence `seq`, whose outcomes include a fault, which would end the batch
+    it ran in: it runs alone, as a test whose outcome is a choice (`outcome_problem`), from Kraken's initial
+    registers, all zero."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = Path(tmp)
+        path = tmp_dir / "src" / "case.S"
+        path.parent.mkdir()
+        path.write_text(seq + "\n")
+        bin_file, compile_err = compile_test_binary(path, tmp_dir)
+        if compile_err:
+            return [compile_err]
+        init_regs = {r: STACK if r == "sp" else 0 for r in REGS}
+        problem = outcome_problem(path, bin_file, emu_cmd[0], init_regs, None, tmp_dir, [])
+        return [problem] if problem else []
 
 def compare_states(real: ExecutionState, kraken: ExecutionState, undefined_flags: List[str]) -> List[str]:
     """The differences of `real` from `kraken`, outside `kraken`'s UNKNOWN bits (those that differ in `alt`)."""

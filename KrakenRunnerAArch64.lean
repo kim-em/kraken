@@ -429,7 +429,8 @@ def genSeed : GenM String := do
 five match the load-exclusive's address, size and number of registers. The others are any store-exclusive
 at its address, one of its size and another number of registers there (or none, so another try), or any
 aligned store-exclusive up to 64 bytes above. The registers are distinct, so no register constraint is
-unpredictable. -/
+unpredictable. A pair with another number of registers may end in a Data Abort, so the harness runs it
+alone (`FuzzConfig.predict`). -/
 def genChoice : GenM String := do
   let mut free := (List.range 29).toArray
   let mut regs := #[]
@@ -481,7 +482,7 @@ def fuzzConfig : FuzzConfig MachineData StatusFlags StateSummary where
   outcomes asmCode := do
     let .ok (exe, init, until_) ← (parseProgram asmCode initData.regs).toBaseIO | return none
     let .ok o := runOutcomes exe init until_ | return none
-    return if o.states.isEmpty then none else some (o.states, o.labelled)
+    return if o.states.isEmpty then none else some (o.states, o.labelled, o.errors)
 
 public def main (args : List String) : IO UInt32 := do
   if let some code ← fuzzConfig.handleCli? args then return code
