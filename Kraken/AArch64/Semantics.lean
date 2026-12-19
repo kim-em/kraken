@@ -1477,16 +1477,22 @@ partial def Executable.evalWith (e : Executable) (outs : List Bool) (s : Machine
 
 def Instr.fakeSize (_ : Instr) : Nat := 4
 
-def Program.fakeLayout (prog : Program) : Executable :=
-  let h := hash prog;
+/-- `prog` laid out from `start`, each instruction at its `fakeSize`. -/
+def Program.layoutFrom (prog : Program) (start : Int64) : Executable :=
   let layout : Layout prog := {
-    start := h.toInt64<<<16
+    start
     instrSize i := match prog[i]? with
       | some (.instr instr) => instr.fakeSize
       | _ => 4
     instrSize_pos i := by grind [Instr.fakeSize]
   }
   layout.apply prog
+
+/-- Where `fakeLayout` starts `prog`, an address that its hash picks. -/
+def Program.fakeStart (prog : Program) : Int64 := (hash prog).toInt64 <<< 16
+
+/-- `prog` laid out from `fakeStart`. -/
+def Program.fakeLayout (prog : Program) : Executable := prog.layoutFrom prog.fakeStart
 
 abbrev eval (prog : Program) [layout : Layout prog] := Executable.eval prog.toExecutable
 
