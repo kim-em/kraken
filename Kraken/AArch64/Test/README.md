@@ -36,9 +36,12 @@ ldar x0, [x1]
 ### Tests Whose Outcome Is a Choice
 
 A store-exclusive's outcome is a choice: whether a reservation is honoured (`Effects.exclusive_pass`),
-and, where Arm leaves it open, whether a misaligned one faults or which way a CONSTRAINED UNPREDICTABLE
-one goes (`Effects.undefined`). With `# Outcomes: any`, QEMU's outcome must be one of Kraken's: a final
-state among those `krakenrunner_aarch64 --outcomes` lists, or a fault among its errors. `# QEMU CPU:` may
+and, where Arm leaves it open, whether a misaligned one faults, which way a CONSTRAINED UNPREDICTABLE one
+goes, and UNKNOWN values (`Effects.undefined`). With `# Outcomes: any`, QEMU's outcome must be one of
+Kraken's: a final state among those `krakenrunner_aarch64 --outcomes` lists, or a fault among its errors.
+`--outcomes` follows every resolution of the labelled outcomes and of the choices of a `Bool`, up to 12 in
+a run (more is an error), and resolves the UNKNOWN values to all zeros and to all ones (`alt`): QEMU's
+state must agree with a listed state wherever the two resolutions agree. `# QEMU CPU:` may
 then list several CPU models, and the test runs on each: the misaligned store-exclusives run on every
 QEMU model that implements the exclusives but not FEAT_LSE2.
 ```assembly
@@ -49,7 +52,7 @@ stxr w2, x3, [x1]
 ```
 
 Every test starts with the exclusive monitor clear (`clrex`), as Kraken's initial state has it
-(`MachineData.excl = none`).
+(`MachineData.excl = .openAccess`).
 
 ## Running Tests
 

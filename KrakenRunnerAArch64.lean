@@ -14,8 +14,8 @@ Arguments:
 
 Output:
 - Json formatted Machine state of Kraken after running the assembly; with `--outcomes`, every final state
-  (`states`), every error (`errors`), and whether a store-exclusive reached its labelled outcome
-  (`labelled`).
+  (`states`, each with its UNKNOWN values all zeros, and in `alt` all ones), every error (`errors`), and
+  whether a store-exclusive reached its labelled outcome (`labelled`).
 -/
 
 import Kraken.AArch64.Parser
@@ -100,35 +100,75 @@ def runKraken (asmCode : String) (initRegs : Reg64s := initData.regs)
   catch e =>
     return .error e.toString
 
-/-- The outcomes of a run that may make choices: its final states, its errors (faults among them), and
-whether a store-exclusive in it reached its labelled outcome. -/
+/-- How a run resolves its choices: the outcomes of its labelled store-exclusives (`exclusive_pass`) and
+of its choices of a `Bool` (`undefined` of an `enumerated` type), each in order, and the hash that
+resolves its other choices, its UNKNOWN values. -/
+structure Resolution where
+  labelled : List Bool
+  branches : List Bool
+  unknown : UInt64
+
+/-- The error of a choice of a `Bool` reached with no branch left (`Resolution.run`). -/
+def noBranchLeft : String := "No branch left for a choice"
+
+/-- `Effects.run`, resolving the choices by `r`: the final state and what is left of `r`. -/
+def Resolution.run (r : Resolution) : Effects → Except String (MachineState × Resolution)
+  | .exclusive_pass k => match r.labelled with
+    | b :: bs => Resolution.run { r with labelled := bs } (k b)
+    | [] => .error Kraken.Effects.noOutcomeLeft
+  | @Kraken.Effects.undefined _ _ inst k =>
+    if inst.enumerated then match r.branches with
+      | b :: bs => Resolution.run { r with branches := bs } (k (inst.from_hash (if b then -1 else 0)))
+      | [] => .error noBranchLeft
+    else Resolution.run r (k (inst.from_hash r.unknown))
+  | .require_read_access _ ok | .require_write_access _ ok | .require_exec_access _ ok =>
+    Resolution.run r (ok ())
+  | e => (e.run 0).map (·, r)
+
+/-- `Executable.eval`, resolving the choices by `r`. -/
+partial def Resolution.eval (r : Resolution) (exe : Executable) (s : MachineState) (until_ : MachineState → Bool) :
+    Except String (MachineState × Resolution) :=
+  if until_ s then .ok (s, r) else do
+    let (s', r) ← r.run (Executable.step exe s .done)
+    r.eval exe s' until_
+
+/-- The outcomes of a run that may make choices: its final states, each with its UNKNOWN values resolved
+to all zeros and to all ones, its errors (faults among them), and whether a store-exclusive in it reached
+its labelled outcome. -/
 structure Outcomes where
-  states : Array MachineData
+  states : Array (MachineData × MachineData)
   errors : Array String
   labelled : Bool
 
-/-- The most labelled store-exclusives `runOutcomes` follows in one run. -/
-def maxLabelled : Nat := 8
+/-- The most labelled outcomes and choices of a `Bool` that `runOutcomes` follows in one run. -/
+def maxChoices : Nat := 12
 
-/-- Every outcome of `exe` from `init` to `until_`: for every choice of the outcomes of its labelled
-store-exclusives (`Executable.evalWith`), with its other choices (`undefined`) resolved all to zeros and
-all to ones. That covers both branches of each unlabelled choice of a run with at most one. -/
+/-- Every outcome of `exe` from `init` to `until_`: one for every resolution of its labelled outcomes and
+of its choices of a `Bool`, found by extending a resolution whenever a run needs one more. Its UNKNOWN
+values are resolved to all zeros and to all ones, which differ in every bit they decide, since Kraken
+stores an UNKNOWN value without computing with it. -/
 def runOutcomes (exe : Executable) (init : MachineState) (until_ : MachineState → Bool) : Except String Outcomes := do
   let mut found : Outcomes := ⟨#[], #[], false⟩
-  for len in [0 : maxLabelled + 1] do
-    let mut longer := false
-    for outs in (List.range (2 ^ len)).map fun i => (List.range len).map (i.testBit ·) do
-      for h in [0, -1] do
-        match exe.evalWith outs init until_ (fun _ => h) with
-        | .ok (s, []) =>
-          unless found.states.contains s.data do found := { found with states := found.states.push s.data }
-          if len > 0 then found := { found with labelled := true }
-        | .ok (_, _ :: _) => pure ()
-        | .error e =>
-          if e == Kraken.Effects.noOutcomeLeft then longer := true
-          else unless found.errors.contains e do found := { found with errors := found.errors.push e }
-    unless longer do return found
-  throw s!"more than {maxLabelled} labelled store-exclusives"
+  let mut todo : List (List Bool × List Bool) := [([], [])]
+  repeat
+    let (labelled, branches) :: rest := todo | break
+    todo := rest
+    let extend := fun (more : Bool → List Bool × List Bool) => do
+      if labelled.length + branches.length ≥ maxChoices then
+        throw s!"more than {maxChoices} labelled outcomes and choices of a Bool in a run"
+      return [more false, more true] ++ rest
+    match (Resolution.mk labelled branches 0).eval exe init until_,
+        (Resolution.mk labelled branches (-1)).eval exe init until_ with
+    | .ok (lo, _), .ok (hi, _) =>
+      unless found.states.contains (lo.data, hi.data) do
+        found := { found with states := found.states.push (lo.data, hi.data) }
+      unless labelled.isEmpty do found := { found with labelled := true }
+    | .ok _, .error e => throw s!"an UNKNOWN value decides how a run goes on: {e}"
+    | .error e, _ =>
+      if e == Kraken.Effects.noOutcomeLeft then todo ← extend (labelled ++ [·], branches)
+      else if e == noBranchLeft then todo ← extend (labelled, branches ++ [·])
+      else unless found.errors.contains e do found := { found with errors := found.errors.push e }
+  return found
 
 /-! ## Fuzzer instantiation -/
 
@@ -278,7 +318,7 @@ def fuzzConfig : FuzzConfig MachineData StatusFlags StateSummary where
   outcomes asmCode := do
     let .ok (exe, init, until_) ← (parseProgram asmCode initData.regs).toBaseIO | return none
     let .ok o := runOutcomes exe init until_ | return none
-    return if o.errors.isEmpty && !o.states.isEmpty then some (o.states, o.labelled) else none
+    return if o.states.isEmpty then none else some (o.states, o.labelled)
 
 public def main (args : List String) : IO UInt32 := do
   if let some code ← fuzzConfig.handleCli? args then return code
@@ -306,7 +346,7 @@ public def main (args : List String) : IO UInt32 := do
     match result with
     | .ok o =>
         IO.println (Json.mkObj [
-          ("states", toJson (o.states.map summarize)),
+          ("states", toJson (o.states.map fun (lo, hi) => fuzzConfig.stateJson lo hi)),
           ("errors", toJson o.errors),
           ("labelled", toJson o.labelled)]).compress
         return (0 : UInt32)

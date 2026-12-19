@@ -193,6 +193,9 @@ class ExecutionState:
     flags: Dict[str, bool]
     # The bytes of the stack mapping [STACK - STACK_SIZE, STACK).
     mem: List[int]
+    # For a state Kraken allows with UNKNOWN values: the same state with them all ones, where this one has
+    # them all zeros. A state agrees with it where the two agree.
+    alt: Optional[dict] = None
 
 def parse_raw_state(raw_bytes: bytes) -> ExecutionState:
     fmt = f"<{len(REGS)}Q Q"
@@ -388,18 +391,21 @@ def test_file_outcomes(path: Path, cpus: List[Optional[str]], bin_file: Path, qe
     return True, ""
 
 def compare_states(real: ExecutionState, kraken: ExecutionState, undefined_flags: List[str]) -> List[str]:
+    """The differences of `real` from `kraken`, outside `kraken`'s UNKNOWN bits (those that differ in `alt`)."""
+    alt = ExecutionState(**kraken.alt) if kraken.alt else kraken
     diffs = []
     for r in REGS:
-        rv, kv = real.regs[r], kraken.regs[r]
-        if rv != kv:
-            diffs.append(f"{r}: QEMU={rv:#x} ({rv}), kraken={kv:#x} ({kv})")
+        rv, kv, unknown = real.regs[r], kraken.regs[r], kraken.regs[r] ^ alt.regs[r]
+        if (rv ^ kv) & ~unknown:
+            diffs.append(f"{r}: QEMU={rv:#x} ({rv}), kraken={kv:#x} ({kv})" +
+                         (f", UNKNOWN bits {unknown:#x}" if unknown else ""))
 
     for f in [f for f in FLAG_MAP if f not in undefined_flags]:
-        if real.flags[f] != kraken.flags[f]:
+        if real.flags[f] != kraken.flags[f] and kraken.flags[f] == alt.flags[f]:
             diffs.append(f"flag {f}: QEMU={real.flags[f]} | kraken={kraken.flags[f]}")
 
-    differs = lambda i: real.mem[i] != kraken.mem[i]
-    for differ, run in itertools.groupby(range(STACK_SIZE), key=differs):
+    differs = lambda i: (real.mem[i] ^ kraken.mem[i]) & ~(kraken.mem[i] ^ alt.mem[i])
+    for differ, run in itertools.groupby(range(STACK_SIZE), key=lambda i: bool(differs(i))):
         if differ:
             run = list(run)
             lo, hi = run[0], run[-1] + 1

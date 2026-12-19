@@ -1,5 +1,9 @@
-// A store-exclusive after a reservation in another 2048-byte granule fails, with status 1. 0xcafe000
-// (in Kraken's stack mapping, below the initial sp 0xcafe200) is a granule boundary.
+# Outcomes: any
+
+// A store-exclusive to an address in another 2048-byte granule than its load-exclusive's is CONSTRAINED
+// UNPREDICTABLE too (B2.12.5 requires no address check): an UNKNOWN status, the data at both addresses
+// UNKNOWN, and the monitor UNKNOWN. QEMU fails, storing nothing. 0xcafe000 (in Kraken's stack mapping,
+// below the initial sp 0xcafe200) is a granule boundary.
 mov x1, #0xe000
 movk x1, #0xcaf, lsl #16
 sub x2, x1, #8
