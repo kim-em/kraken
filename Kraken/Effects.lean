@@ -9,12 +9,17 @@ namespace Kraken
 
 class NondetSupportingType (α : Type) where
   from_hash : UInt64 → α
+  /-- Whether `from_hash 0` and `from_hash (-1)` are all the values of `α`, as for `Bool`, so that a tool
+  can enumerate every resolution of a choice of `α`. A choice of another type is an UNKNOWN value; for
+  `BitVec n` with `n ≤ 64`, `from_hash 0` and `from_hash (-1)` are all zeros and all ones. -/
+  enumerated : Bool := false
 
 instance {n : Nat} : NondetSupportingType (BitVec n) where
   from_hash h := h.toBitVec.setWidth n
 
 instance : NondetSupportingType Bool where
   from_hash h := h % 2 != 0
+  enumerated := true
 
 abbrev AddressBound := Fin (UInt64.size + 1)
 
@@ -29,6 +34,9 @@ inductive Effects (Data : Type)
   /-- An AArch64 Alignment fault (a Data Abort): an access of `bytes` bytes at `addr`, which must be a
   multiple of `bytes`. -/
   | alignment_fault (addr : BitVec 64) (bytes : Nat)
+  /-- An AArch64 Data Abort other than an Alignment fault, on an access of `bytes` bytes at `addr`: an
+  external abort, or an IMPLEMENTATION DEFINED MMU fault. -/
+  | data_abort (addr : BitVec 64) (bytes : Nat)
   | breakpoint (imm : BitVec 16)
   | pac_fail
   | nonmem_load (dmem : DataMem) (addr : BitVec 64) (bits : Nat)
@@ -67,6 +75,7 @@ def Effects.run {Data : Type} (h : UInt64) : Effects Data → Except String (Mac
   | .unaligned_sp sp => .error s!"SP={sp} (is not 16-byte aligned)"
   | .alignment_fault addr bytes =>
     .error s!"Data Abort: Alignment fault on a {bytes}-byte access at {repr addr}"
+  | .data_abort addr bytes => .error s!"Data Abort on a {bytes}-byte access at {repr addr}"
   | .breakpoint imm => .error s!"Breakpoint instruction (immediate {imm.toNat})"
   | .pac_fail => .error "Pointer authentication failure"
   | .require_read_access _ ok | .require_write_access _ ok | .require_exec_access _ ok =>

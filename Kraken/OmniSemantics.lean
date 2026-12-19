@@ -80,6 +80,7 @@ namespace Kraken
   | .halt => False
   | .unaligned_sp .. => False
   | .alignment_fault .. => False
+  | .data_abort .. => False
   | .breakpoint .. => False
   | .pac_fail => False
   | .nonmem_load .. => False

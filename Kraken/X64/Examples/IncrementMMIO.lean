@@ -98,6 +98,7 @@ def handleEffects (ds : IncrementerState) (es : Effects)
   | .unaligned_sp sp => .error s!"SP={sp} (is not 16-byte aligned)"
   | .alignment_fault addr bytes =>
     .error s!"Data Abort: Alignment fault on a {bytes}-byte access at {repr addr}"
+  | .data_abort addr bytes => .error s!"Data Abort on a {bytes}-byte access at {repr addr}"
   | .breakpoint imm => .error s!"Breakpoint instruction (immediate {imm.toNat})"
   | .pac_fail => .error "Pointer authentication failure"
   | .divide_error => .error "#DE: Divide error"
