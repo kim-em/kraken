@@ -26,6 +26,8 @@ open Lean Kraken.Fuzzer Kraken.AArch64
 structure StateSummary where
   regs : List (String × UInt64)
   flags : List (String × Bool)
+  /-- The bytes of the stack mapping, `stackSize` bytes below `stackLocation`. -/
+  mem : List UInt8
 
 instance : ToJson StateSummary where
   toJson s :=
@@ -33,8 +35,13 @@ instance : ToJson StateSummary where
     let flags := s.flags.map (fun (k, v) => (k, toJson v))
     Json.mkObj [
       ("regs", Json.mkObj regs),
-      ("flags", Json.mkObj flags)
+      ("flags", Json.mkObj flags),
+      ("mem", toJson (s.mem.map (·.toNat)))
     ]
+
+-- Map the stack at a 16B/256B-aligned address that fits within qemu-aarch64's guest
+-- address space when linked with `--section-start=.stack=...`.
+def stackLocation : UInt64 := 0xcafe200
 
 def summarize (s : MachineData) : StateSummary :=
   let r := s.regs
@@ -47,11 +54,9 @@ def summarize (s : MachineData) : StateSummary :=
              ("x20", r.X20), ("x21", r.X21), ("x22", r.X22), ("x23", r.X23),
              ("x24", r.X24), ("x25", r.X25), ("x26", r.X26), ("x27", r.X27),
              ("x28", r.X28), ("x29", r.X29), ("x30", r.X30), ("sp", r.SP)],
-    flags := [("n", f.n), ("z", f.z), ("c", f.c), ("v", f.v)] }
+    flags := [("n", f.n), ("z", f.z), ("c", f.c), ("v", f.v)],
+    mem := readStack stackLocation s.dmem }
 
--- Map the stack at a 16B/256B-aligned address that fits within qemu-aarch64's guest
--- address space when linked with `--section-start=.stack=...`.
-def stackLocation : UInt64 := 0xcafe200
 def initData : MachineData := {regs := {SP := stackLocation}, dmem := initStack stackLocation}
 
 def parseInitRegs (jsonStr : String) : Except String Reg64s := do

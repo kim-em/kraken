@@ -16,7 +16,8 @@ def kraken(runner, *args, inp=None):
 
 def hardware_asm(asm_tests, seqs):
     """One binary that runs every sequence from Kraken's initial state and writes each final state
-    to stdout, in the layout `parse_raw_state` reads."""
+    to stdout, in the layout `parse_raw_state` reads. Each `save_state` runs before the next
+    sequence's `reset_state`, so it can snapshot memory that the reset overwrites."""
     state_bytes = asm_tests.STATE_BYTES
     blocks = [
         asm_tests.reset_state() + seq + asm_tests.save_state(f"_final_states + {i * state_bytes}")

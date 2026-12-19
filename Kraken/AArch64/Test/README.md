@@ -2,6 +2,11 @@
 
 This directory contains the assembly-level test suite used to validate Kraken’s AArch64 semantics against execution under QEMU (`qemu-aarch64`).
 
+Each test, and each fuzzer sequence, compares the registers, the flags, and the bytes of Kraken's
+stack mapping: the 800 bytes below the initial `sp`, filled with `0xff`. The harness reads the
+mapping back after the code runs, before the next sequence resets it, so a store is checked even
+when nothing loads it back (`test_*_readback.S`).
+
 ## Writing Tests
 
 Tests are written as sequences of ARM64/AArch64 instructions.

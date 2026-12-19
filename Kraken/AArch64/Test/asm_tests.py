@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import itertools
 import json
 import os
 import re
@@ -25,7 +26,9 @@ TIMEOUT_SECONDS = 50
 # (`stackLocation` in KrakenRunnerAArch64.lean; `stackSize` and `initStack` in Kraken/Fuzzer.lean).
 STACK = 0xcafe200
 STACK_SIZE = 800
-STATE_BYTES = (len(REGS) + 1) * 8
+# The registers and nzcv, then a snapshot of the stack mapping.
+REG_BYTES = (len(REGS) + 1) * 8
+STATE_BYTES = REG_BYTES + STACK_SIZE
 STACK_SECTION = f""".section .stack, "aw", @nobits
 .space {STACK_SIZE}"""
 LD_STACK = f"--section-start=.stack={STACK - STACK_SIZE:#x}"
@@ -66,7 +69,8 @@ def reset_state() -> str:
 
 def save_state(out: str) -> str:
     """Assembly that stores the machine state (STATE_BYTES bytes) at `out`, in the layout
-    `parse_raw_state` reads. Clobbers x0, x1, x2, and tpidr_el0."""
+    `parse_raw_state` reads: the registers, then the stack mapping, before a later `reset_state`
+    refills it. Clobbers x0-x4, nzcv, and tpidr_el0."""
     saves = [
         "msr tpidr_el0, x0",
         f"ldr x0, ={out}",
@@ -80,6 +84,13 @@ def save_state(out: str) -> str:
         "mov x1, sp",
         "mrs x2, nzcv",
         "stp x1, x2, [x0, #248]",
+        f"add x0, x0, #{REG_BYTES}",
+        f"ldr x1, ={STACK - STACK_SIZE}",
+        f"mov x2, #{STACK_SIZE // 16}",
+        "1: ldp x3, x4, [x1], #16",
+        "stp x3, x4, [x0], #16",
+        "subs x2, x2, #1",
+        "b.ne 1b",
     ]
     return "\n    " + "\n    ".join(saves) + "\n"
 
@@ -132,16 +143,19 @@ _start:
 class ExecutionState:
     regs: Dict[str, int]
     flags: Dict[str, bool]
+    # The bytes of the stack mapping [STACK - STACK_SIZE, STACK).
+    mem: List[int]
 
 def parse_raw_state(raw_bytes: bytes) -> ExecutionState:
     fmt = f"<{len(REGS)}Q Q"
-    unpacked = struct.unpack(fmt, raw_bytes)
+    unpacked = struct.unpack(fmt, raw_bytes[:REG_BYTES])
     reg_values = unpacked[:-1]
     nzcv = unpacked[-1]
 
     return ExecutionState(
         regs=dict(zip(REGS, reg_values)),
-        flags={name: bool(nzcv & (1 << bit)) for name, bit in FLAG_MAP.items()}
+        flags={name: bool(nzcv & (1 << bit)) for name, bit in FLAG_MAP.items()},
+        mem=list(raw_bytes[REG_BYTES:STATE_BYTES]),
     )
 
 def find_tool(names: List[str]) -> Optional[str]:
@@ -217,7 +231,7 @@ def run_kraken_aarch64(path: Path, init_regs: Dict[str, int], tmp_dir: Path) -> 
     try:
         res = subprocess.run([KRAKEN_RUNNER_AARCH64, path, str(tmp_json)], capture_output=True, check=True, timeout=TIMEOUT_SECONDS)
         data = json.loads(res.stdout)
-        return ExecutionState(regs=data["regs"], flags=data["flags"]), None
+        return ExecutionState(regs=data["regs"], flags=data["flags"], mem=data["mem"]), None
     except subprocess.CalledProcessError as e:
         return None, f"Kraken Error:\n{(e.stderr or b'').decode(errors='replace').strip()}"
     except subprocess.TimeoutExpired as e:
@@ -245,6 +259,14 @@ def compare_states(real: ExecutionState, kraken: ExecutionState, undefined_flags
     for f in [f for f in FLAG_MAP if f not in undefined_flags]:
         if real.flags[f] != kraken.flags[f]:
             diffs.append(f"flag {f}: QEMU={real.flags[f]} | kraken={kraken.flags[f]}")
+
+    differs = lambda i: real.mem[i] != kraken.mem[i]
+    for differ, run in itertools.groupby(range(STACK_SIZE), key=differs):
+        if differ:
+            run = list(run)
+            lo, hi = run[0], run[-1] + 1
+            diffs.append(f"mem [{STACK - STACK_SIZE + lo:#x}, {STACK - STACK_SIZE + hi:#x}): "
+                         f"QEMU={bytes(real.mem[lo:hi]).hex()}, kraken={bytes(kraken.mem[lo:hi]).hex()}")
     return diffs
 
 def test_file_fuzz(path: Path, iterations: int, base_seed: int) -> Tuple[bool, str]:

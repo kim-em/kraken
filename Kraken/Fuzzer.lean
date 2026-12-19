@@ -27,6 +27,10 @@ def stackSize : Nat := 800
 def initStack (stackLocation : UInt64) : Mem 64 :=
   (List.replicate stackSize 0xff).At (stackLocation - stackSize)
 
+/-- The bytes of `initStack stackLocation`'s mapping in `m`, in address order. -/
+def readStack (stackLocation : UInt64) (m : Mem 64) : List UInt8 :=
+  (m.loadBytes (stackLocation - stackSize) stackSize).get!
+
 /-! ## Determinism checking -/
 
 /-- Mapping between an architecture's `StatusFlags` structure and a compact `numBits`-bit integer. -/
