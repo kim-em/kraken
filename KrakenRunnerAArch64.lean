@@ -360,10 +360,20 @@ def runAssembler (path : System.FilePath) : IO IO.Process.Output := do
 /-- The register numbered `i` as in `Instr.reads`. -/
 def regNumbered (i : Nat) : XRegOrSp := if i < 31 then .reg (XReg.ofNat i) else .SP
 
+/-- The base, size and whether it is of a pair of a store-exclusive `i`'s access; `none` for other
+instructions. -/
+def storeExclusive? : Instr → Option (BaseAddrExpr × Nat × Bool)
+  | ⟨w, .STXR _ _ m⟩ | ⟨w, .STLXR _ _ m⟩ => some (m, w.bytes, false)
+  | ⟨_, .STXRB _ _ m⟩ | ⟨_, .STLXRB _ _ m⟩ => some (m, 1, false)
+  | ⟨_, .STXRH _ _ m⟩ | ⟨_, .STLXRH _ _ m⟩ => some (m, 2, false)
+  | ⟨w, .STXP _ _ _ m⟩ | ⟨w, .STLXP _ _ _ m⟩ => some (m, w.pair.bytes, true)
+  | _ => none
+
 /-- Checks `Instr.reads` against the semantics, on `count` random instructions from random states, from
 `seed`: setting a register an instruction does not read to another value changes nothing in the outcome
-of its step, with its choices resolved to all zeros and to all ones, but that register, where the
-instruction does not write it. Only the instructions that assemble are checked, as only those are fuzzed.
+of its step, with its choices resolved to all zeros and to all ones and its labelled outcome either way,
+but that register, where the instruction does not write it. Half the store-exclusives find the monitor
+marked by a matching load-exclusive at an aligned slot of the stack mapping, so that they may store. Only the instructions that assemble are checked, as only those are fuzzed.
 The number checked, and those for which that fails, with what they read. -/
 def checkReads (seed count : Nat) : IO (Nat × List String) := do
   let gen : GenM (Instr × MachineData) := do
@@ -371,7 +381,15 @@ def checkReads (seed count : Nat) : IO (Nat × List String) := do
     let regs ← (List.range 31).foldlM (init := initData.regs) fun regs r => do
       return regs.setXReg (XReg.ofNat r) (← genInt64 #[8, 16, 32, 64]).toUInt64.toBitVec
     let sp := stackLocation - 16 * (← nextNat 25).toUInt64
-    return (i, { initData with regs := { regs with SP := sp }, status := StatusFlagBits.ofBits (← nextNat 16).toUInt64 })
+    let s := { initData with regs := { regs with SP := sp }, status := StatusFlagBits.ofBits (← nextNat 16).toUInt64 }
+    let marked ← pick #[false, true]
+    return (i, match storeExclusive? i with
+      | some (m, bytes, pair) =>
+        if marked then
+          let addr := (stackLocation - 64).toBitVec
+          { s with regs := s.regs.setRegOrSp m.base addr, excl := .exclusiveAccess ⟨addr, bytes, pair⟩ }
+        else s
+      | none => s)
   -- A draw fails where an operand has no generator, as a label.
   let draws := ((List.range count).foldl (init := ([], mkStdGen seed)) fun (acc, g) _ =>
     let (x, g) := gen.run.run g
@@ -379,14 +397,15 @@ def checkReads (seed count : Nat) : IO (Nat × List String) := do
   let assembled ← filterAssemblable runAssembler (draws.map (Print.instr ·.1)).toArray
   let draws := draws.filter (assembled.contains <| Print.instr ·.1)
   letI : Kraken.Labels := ⟨fun _ => none⟩
-  let step (i : Instr) (s : MachineData) (h : UInt64) :=
-    (Directive.interp (.instr i) s ⟨0, 4⟩ (fun s => .done ⟨s, 4⟩) (fun a s => .done ⟨s, a⟩)).run h
+  let step (i : Instr) (s : MachineData) (h : UInt64) (out : Bool) :=
+    ((Directive.interp (.instr i) s ⟨0, 4⟩ (fun s => .done ⟨s, 4⟩) (fun a s => .done ⟨s, a⟩)).runWith h [out]).map (·.1)
   return (draws.length, draws.filterMap fun (i, s) =>
     let ok := (List.range 32).all fun r =>
       i.reads.contains r ||
       let reg := regNumbered r
       let v := ~~~(s.regs.getRegOrSp64 reg)
-      [0, -1].all fun h => match step i s h, step i { s with regs := s.regs.setRegOrSp64 reg v } h with
+      [(0, false), (0, true), (-1, false), (-1, true)].all fun (h, out) =>
+        match step i s h out, step i { s with regs := s.regs.setRegOrSp64 reg v } h out with
         | .ok a, .ok b =>
           a.pc == b.pc && { b.data with regs := b.data.regs.setRegOrSp64 reg (a.data.regs.getRegOrSp64 reg) } == a.data &&
           (b.data.regs.getRegOrSp64 reg == a.data.regs.getRegOrSp64 reg || b.data.regs.getRegOrSp64 reg == v)
