@@ -49,12 +49,23 @@ def generate_random_regs(rng: random.Random) -> Dict[str, int]:
             init_regs[r] = rng.randint(0, (1 << 64) - 1)
     return init_regs
 
+def mov_imm(reg: str, value: int) -> str:
+    """`movz`/`movk` instructions that set `reg` to the 64-bit `value`."""
+    chunks = [(value >> s) & 0xffff for s in range(0, 64, 16)]
+    movs = [f"movz {reg}, #{chunks[0]}"]
+    movs += [f"movk {reg}, #{c}, lsl #{i * 16}" for i, c in enumerate(chunks) if i and c]
+    return "\n    ".join(movs)
+
+def adr_label(reg: str, label: str) -> str:
+    """`adrp`/`add` instructions that set `reg` to the address of `label` (+/- 4 GiB)."""
+    return f"adrp {reg}, {label}\n    add {reg}, {reg}, :lo12:{label}"
+
 def reset_state() -> str:
     """Assembly that sets up Kraken's initial state (`initData` in KrakenRunnerAArch64.lean): sp = STACK,
     nzcv = 0, tpidr_el0 = 0, the stack filled with 0xff, and all other GPRs zero."""
     zero_gprs = "\n    ".join(f"mov x{i}, #0" for i in range(31))
     return f"""
-    ldr x0, ={STACK}
+    {mov_imm("x0", STACK)}
     mov sp, x0
     sub x0, x0, #{STACK_SIZE}
     mov x1, #-1
@@ -70,10 +81,14 @@ def reset_state() -> str:
 def save_state(out: str) -> str:
     """Assembly that stores the machine state (STATE_BYTES bytes) at `out`, in the layout
     `parse_raw_state` reads: the registers, then the stack mapping, before a later `reset_state`
-    refills it. Clobbers x0-x4, nzcv, and tpidr_el0."""
+    refills it. Clobbers x0-x4, nzcv, and tpidr_el0.
+
+    Like `reset_state`, it loads no literals: Clang reuses a literal throughout a file, even out of
+    its 1 MiB reach, and then misencodes the load. It ends with a literal pool that execution
+    branches over, which keeps the literals of each case's sequence in reach."""
     saves = [
         "msr tpidr_el0, x0",
-        f"ldr x0, ={out}",
+        adr_label("x0", out),
         "str x1, [x0, #8]",
     ]
     saves += [f"stp x{i}, x{i + 1}, [x0, #{i * 8}]" for i in range(2, 30, 2)]
@@ -85,12 +100,15 @@ def save_state(out: str) -> str:
         "mrs x2, nzcv",
         "stp x1, x2, [x0, #248]",
         f"add x0, x0, #{REG_BYTES}",
-        f"ldr x1, ={STACK - STACK_SIZE}",
+        mov_imm("x1", STACK - STACK_SIZE),
         f"mov x2, #{STACK_SIZE // 16}",
         "1: ldp x3, x4, [x1], #16",
         "stp x3, x4, [x0], #16",
         "subs x2, x2, #1",
         "b.ne 1b",
+        "b 9f",
+        ".ltorg",
+        "9:",
     ]
     return "\n    " + "\n    ".join(saves) + "\n"
 
@@ -98,8 +116,8 @@ def write_and_exit(buf: str, nbytes: int) -> str:
     """Assembly that writes the `nbytes` bytes at label `buf` to stdout, then exits with status 0."""
     return f"""
     mov x0, #1          // stdout
-    ldr x1, ={buf}
-    ldr x2, ={nbytes}
+    {adr_label("x1", buf)}
+    {mov_imm("x2", nbytes)}
     mov x8, #64         // __NR_write
     svc #0
     mov x0, #0
