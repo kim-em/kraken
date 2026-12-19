@@ -573,7 +573,7 @@ an UNKNOWN store to a device. -/
     if s.mapped addr n then s.unknownAt addr n k
     else .undefined fun v : BitVec (8 * n) => nonmem_store s.dmem addr v fun dmem => k { s with dmem })
 
-/-- A store-exclusive of the value `v`, of `bytes` bytes (of a pair of registers if `pair`), at `addr`,
+/-- A store-exclusive of the value `v` (an UNKNOWN value if `none`), of `bytes` bytes (of a pair of registers if `pair`), at `addr`,
 after the check of `sp` (`BaseAddrExpr.interpStoreExclusive`). It writes its status to `status`: 0 if it
 stored, 1 if not. The order of checks (Arm ARM C6.2.450 STXR and C6.2.449 STXP, "Aborts and alignment"
 and Operation), without FEAT_LSE2:
@@ -594,8 +594,8 @@ and Operation), without FEAT_LSE2:
    the status it would fail with), an `undefined` choice of `Access`:
    - Open: it fails;
    - marked by a load-exclusive of the same address, size and number of registers: the environment's
-     outcome, `exclusive_pass`: after the validity of the store (`checkStore`), the store and status 0,
-     or the failure. The outcome comes first, so that `Effects.run`, which takes the store, does not
+     outcome, `exclusive_pass`: after the validity of the store (`checkStore`), the store and status 0
+     (of UNKNOWN bytes, `unknownStore`, for an UNKNOWN value), or the failure. The outcome comes first, so that `Effects.run`, which takes the store, does not
      reach the choice of `Access`: a retry loop terminates whatever the registers;
    - of the same address and size, but another number of registers (B2.12.5.1, CONSTRAINED
      UNPREDICTABLE): an external Data Abort or an IMPLEMENTATION DEFINED MMU fault (`data_abort`), or it
@@ -612,7 +612,7 @@ and Operation), without FEAT_LSE2:
    permits. UNKNOWN bytes stay UNKNOWN until stored to, each load of one taking a fresh value
    (`MachineData.unknownMem`). Every other outcome opens the monitor. -/
 @[kstep] def MachineData.storeExclusiveAt (s : MachineData) (addr : BitVec 64) (status : RegOrZr .W32)
-    (bytes : Nat) (pair : Bool) {n : Nat} (v : BitVec n) (next : MachineData → Effects) : Effects :=
+    (bytes : Nat) (pair : Bool) {n : Nat} (v : Option (BitVec n)) (next : MachineData → Effects) : Effects :=
   let monitor := s.excl
   let s := { s with excl := .openAccess }
   let fail := s.setRegOrZr status 1#32 next
@@ -627,8 +627,11 @@ and Operation), without FEAT_LSE2:
     if r.addr.toNat ≤ addr.toNat && addr.toNat + bytes ≤ r.addr.toNat + r.bytes then other
     else .undefined fun reject : Bool =>
       if reject then { s with excl := .exclusiveAccess r }.setRegOrZr status 1#32 next else other
-  let pass := (s.write addr (Int.toBytes bytes v.toInt)).setRegOrZr status 0#32 next
-  let device := fun dmem => { s with dmem }.setRegOrZr status 0#32 next
+  -- The store, after its validity, and status 0.
+  let pass := match v with
+    | some v => s.checkStore addr bytes v (fun _unit => (s.write addr (Int.toBytes bytes v.toInt)).setRegOrZr status 0#32 next)
+        (fun dmem => { s with dmem }.setRegOrZr status 0#32 next)
+    | none => s.unknownStore addr bytes (·.setRegOrZr status 0#32 next)
   -- After a mismatch with `r`: the monitor UNKNOWN after another address, else Open.
   let after (r : Reservation) : Monitor := if r.addr = addr then .openAccess else .unknown r
   let unknownStatus (s : MachineData) (r : Reservation) :=
@@ -640,10 +643,10 @@ and Operation), without FEAT_LSE2:
     else faultOr (rejectOr r (checked (unknownStatus s r)))
   let aligned (r : Reservation) :=
     if r = ⟨addr, bytes, pair⟩ then
-      .exclusive_pass fun ok => if ok then s.checkStore addr bytes v (fun _unit => pass) device else checked fail
+      .exclusive_pass fun ok => if ok then pass else checked fail
     else if r.addr = addr && r.bytes = bytes then
       .undefined fun abort : Bool => if abort then .data_abort addr bytes else
-        .undefined fun ok : Bool => if ok then s.checkStore addr bytes v (fun _unit => pass) device else checked fail
+        .undefined fun ok : Bool => if ok then pass else checked fail
     else rejectOr r <| (accessOr · (unknownStatus s r)) <| s.unknownStore addr bytes fun s =>
       if r.addr = addr then s.unknownAt (addr + BitVec.ofNat 64 bytes) (r.bytes - bytes) (unknownStatus · r)
       else s.unknownAt r.addr r.bytes (unknownStatus · r)
@@ -658,7 +661,7 @@ and Operation), without FEAT_LSE2:
 with `sp` as the base (`CheckSPAlignment`, before the monitor). -/
 @[kstep] def BaseAddrExpr.interpStoreExclusive (mem : BaseAddrExpr) (s : MachineData) (status : RegOrZr .W32)
     (bytes : Nat) (pair : Bool) {n : Nat} (v : BitVec n) (next : MachineData → Effects) : Effects :=
-  mem.checkSPAlignment s (fun _unit => s.storeExclusiveAt (mem.eval s) status bytes pair v next)
+  mem.checkSPAlignment s (fun _unit => s.storeExclusiveAt (mem.eval s) status bytes pair (some v) next)
 
 /-- A CONSTRAINED UNPREDICTABLE register overlap (the `Constraint_UNDEF`, `Constraint_NOP` and
 `Constraint_UNKNOWN` cases of the decode pseudocode, K1.2.17): the instruction is UNDEFINED, or executes as
@@ -678,15 +681,18 @@ def RegOrZr.isBase {w : RegWidth} : RegOrZr w → RegOrSp .W64 → Bool
 
 /-- A store-exclusive (`interpStoreExclusive`) with its CONSTRAINED UNPREDICTABLE register overlaps
 (C6.2.449-452 decode): with the status register a transfer register (`dataOverlap`), the value stored is
-UNKNOWN; with the status register the base other than `sp`, the address is UNKNOWN. Each overlap may instead make the instruction UNDEFINED or a NOP (`overlap`). -/
+UNKNOWN, so the bytes it stores are UNKNOWN memory; with the status register the base other than `sp`,
+the address is UNKNOWN. Each overlap may instead make the instruction UNDEFINED or a NOP (`overlap`). -/
 @[kstep] def BaseAddrExpr.interpStoreExclusiveOverlaps (mem : BaseAddrExpr) (s : MachineData)
     (status : RegOrZr .W32) (dataOverlap : Bool) (bytes : Nat) (pair : Bool) {n : Nat} (v : BitVec n)
     (next : MachineData → Effects) : Effects :=
-  let store (v : BitVec n) :=
+  let store (v : Option (BitVec n)) :=
     if status.isBase mem.base then
       s.overlap next (.undefined fun addr : BitVec 64 => s.storeExclusiveAt addr status bytes pair v next)
-    else mem.interpStoreExclusive s status bytes pair v next
-  if dataOverlap then s.overlap next (.undefined store) else store v
+    else match v with
+      | some v => mem.interpStoreExclusive s status bytes pair v next
+      | none => mem.checkSPAlignment s (fun _unit => s.storeExclusiveAt (mem.eval s) status bytes pair (n := n) none next)
+  if dataOverlap then s.overlap next (store none) else store (some v)
 
 theorem BaseAddrExpr.checkSPAlignment_ok (mem : BaseAddrExpr) (s : MachineData) (ok : Unit → Effects)
     (h : mem.base = .SP → s.regs.SP.toBitVec % 16#64 = 0#64) :

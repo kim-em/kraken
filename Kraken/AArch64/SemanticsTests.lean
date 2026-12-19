@@ -671,8 +671,19 @@ UNKNOWN address. -/
   | ([.choice true], .error e) :: ([.choice false, .choice true], .ok sn) :: rest =>
     e.startsWith "#UD" && sn == exclusive.reserve ⟨0x1000, 8, false⟩ &&
     rest.any fun
-      | ([.choice false, .choice false, .unknown, .label true, .write 0x1000 0x1008], .ok s) =>
-        bytesAt s 0x1000 8 == List.replicate 8 0 && s.regs.X0 == 0
+      | (es, .ok s) =>
+        es == [.choice false, .choice false, .label true, .write 0x1000 0x1008] ++ unknowns 8 &&
+        bytesAt s 0x1000 8 == List.replicate 8 0 && s.regs.X0 == 0 &&
+        (List.range 8).all fun i => s.unknownMem.contains (0x1000 + BitVec.ofNat 64 i)
+      | _ => false
+  | _ => false
+
+-- Both registers of a pair: each stored byte is UNKNOWN, the upper half's among them.
+#guard match paths (-1) (runOp (.STXP .W2 .X2 .X3 ⟨.X1⟩) (exclusive.reserve ⟨0x1000, 16, true⟩)) with
+  | _ :: _ :: rest => rest.any fun
+      | (es, .ok s) =>
+        es == [.choice false, .choice false, .label true, .write 0x1000 0x1010] ++ unknowns 16 &&
+        bytesAt s 0x1000 16 == List.replicate 16 0xff && s.dmem.size + 16 == exclusive.dmem.size
       | _ => false
   | _ => false
 
