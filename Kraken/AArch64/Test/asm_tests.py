@@ -106,27 +106,37 @@ def save_state(out: str) -> str:
     ]
     return "\n    " + "\n    ".join(saves) + "\n"
 
-LITERAL_LOAD = re.compile(r"^\s*ldr\s+([xw]\d+)\s*,\s*=\s*(.+?)\s*$", re.MULTILINE)
+# `ldr Rt, =value` and `ldrsw Xt, =value`, Kraken's literal-pool loads, with every register
+# spelling `Print.regOrZr` produces.
+LITERAL_LOAD = re.compile(r"^\s*(ldr|ldrsw)\s+([xw](?:\d+|zr))\s*,\s*=\s*(.+?)\s*$", re.MULTILINE)
 
 def batch_case(seq: str, out: str, case: int) -> str:
     """Case number `case` of a batch binary: `seq` from Kraken's initial state, saving the final
     state at `out`. Each `ldr Rt, =value` in `seq` becomes a load of a literal of the case's own,
     placed after the case: Clang shares one literal for a value throughout a file, even across
-    `.ltorg` and out of the load's 1 MiB reach, and then misencodes the load."""
+    `.ltorg` and out of the load's 1 MiB reach, and then misencodes the load. Any other `=` in
+    `seq` is an error."""
     lits = []
     def own_literal(m: re.Match) -> str:
-        reg, value = m.groups()
+        mnemonic, reg, value = m.groups()
         label = f".Lcase{case}_lit{len(lits)}"
-        lits.append(f"{label}: {'.quad' if reg[0] == 'x' else '.word'} {value}")
-        return f"ldr {reg}, {label}"
-    body = reset_state() + LITERAL_LOAD.sub(own_literal, seq) + save_state(out)
+        size = ".quad" if mnemonic == "ldr" and reg[0] == "x" else ".word"
+        lits.append(f"{label}: {size} {value}")
+        return f"{mnemonic} {reg}, {label}"
+    rewritten = LITERAL_LOAD.sub(own_literal, seq)
+    if "=" in rewritten:
+        raise ValueError(f"batch_case cannot give this sequence's literal loads their own literals:\n{seq}")
+    body = reset_state() + rewritten + save_state(out)
     if lits:
         body += "    b 1f\n    .balign 8\n" + "\n".join(lits) + "\n1:\n"
     return body
 
-# A case that loads the same literal as every other copy of itself: the fuzzer runs it first and
-# last in each batch, to check the harness at the cases farthest apart.
-BATCH_SENTINEL = "ldr x1, =0x0123456789abcdef"
+# A case whose literals are the same in every copy of it, loaded into each register spelling:
+# the fuzzer runs it first and last in each batch, to check the harness at the cases farthest apart.
+BATCH_SENTINEL = """ldr x1, =0x0123456789abcdef
+ldr xzr, =0x0123456789abcdef
+ldr w2, =0x12345678
+ldr wzr, =0x12345678"""
 
 def write_and_exit(buf: str, nbytes: int) -> str:
     """Assembly that writes the `nbytes` bytes at label `buf` to stdout, then exits with status 0."""
