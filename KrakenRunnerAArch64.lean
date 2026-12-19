@@ -85,12 +85,34 @@ def parseInitRegs (jsonStr : String) : Except String Reg64s := do
     X28 := getVal "x28", X29 := getVal "x29", X30 := getVal "x30", SP := getVal "sp" stackLocation
   }
 
-/-- The program of `asmCode` between the labels `_start` and `_end`, its initial state with registers
-`initRegs`, and its stopping condition, reaching `_end`. -/
+/-- Whether `i`'s outcome may depend on where the code is, as it reads the PC: `adr` and `adrp`, `bl` and
+`blr`, which write it to `x30`, and any instruction whose operands hold a label, a literal's address or
+the address of an instruction (`.`), other than a branch target: a branch within the code goes to the
+same instruction wherever the code is. -/
+def Kraken.AArch64.Instr.readsPC (i : Instr) : Bool :=
+  match i with
+  | ⟨_, .ADR ..⟩ | ⟨_, .ADRP ..⟩ | ⟨_, .BL _⟩ | ⟨_, .BLR _⟩ => true
+  | ⟨_, .B _⟩ | ⟨_, .B_cond ..⟩ | ⟨_, .CBZ ..⟩ | ⟨_, .CBNZ ..⟩ | ⟨_, .TBZ ..⟩ | ⟨_, .TBNZ ..⟩ => false
+  | ⟨_, op⟩ => (toExpr op).getUsedConstants.any [``ConstExpr.label, ``ConstExpr.before_current_instruction,
+      ``ConstExpr.after_current_instruction, ``LitAddrExpr.mk].contains
+
+/-- The start of the error of a program with an instruction that reads the PC (`Instr.readsPC`). -/
+def readsPCError : String := "An instruction that reads the PC is not predicted"
+
+/-- Fails, with `readsPCError`, if an instruction of `prog` reads the PC (`Instr.readsPC`): its outcome on
+Kraken's layout, `Program.fakeLayout`, is not the hardware's, which Kraken's are compared with. -/
+def checkLayout (prog : Program) : IO Unit := do
+  if let some (.instr i) := prog.find? fun | .instr i => i.readsPC | _ => false then
+    throw (.userError s!"{readsPCError} (Kraken's layout is not the hardware's): {Print.instr i}")
+
+/-- The program of `asmCode` between the labels `_start` and `_end`, with no instruction that reads the PC
+(`checkLayout`), its initial state with registers `initRegs`, and its stopping condition, reaching
+`_end`. -/
 def parseProgram (asmCode : String) (initRegs : Reg64s) :
     IO (Executable × MachineState × (MachineState → Bool)) := do
   let stripped := Kraken.Parser.stripDirectives (_start ++ ":\n" ++ asmCode ++ "\n" ++ _end ++ ":\n")
   let prog ← Kraken.AArch64.Parser.parse stripped
+  checkLayout prog
   let exe := Program.fakeLayout prog
   let some start := exe.labels.label? _start
     | throw (.userError s!"Missing start label {_start}")
@@ -217,16 +239,6 @@ def Kraken.AArch64.Instr.reads (i : Instr) : List Nat :=
     | ⟨_, .RETA _⟩ | ⟨_, .PACISP _⟩ | ⟨_, .AUTISP _⟩ => [30, 31]
     | _ => []
   (held (.low .XZR) (.low .SP)).filter (held (.low (.reg .X0)) (.low (.reg .X0))).contains ++ implicit
-
-/-- Whether `i`'s outcome may depend on where the code is, as it reads the PC: `adr` and `adrp`, `bl` and
-`blr`, which write it to `x30`, and any instruction whose operands hold a label, a literal's address or
-the address of an instruction (`.`). A relative branch target does not count: a branch within the code
-goes to the same instruction wherever the code is. -/
-def Kraken.AArch64.Instr.readsPC (i : Instr) : Bool :=
-  match i with
-  | ⟨_, .ADR ..⟩ | ⟨_, .ADRP ..⟩ | ⟨_, .BL _⟩ | ⟨_, .BLR _⟩ => true
-  | ⟨_, op⟩ => (toExpr op).getUsedConstants.any [``ConstExpr.label, ``ConstExpr.before_current_instruction,
-      ``ConstExpr.after_current_instruction, ``LitAddrExpr.mk].contains
 
 /-- Where `lo` and `hi` differ: the registers, by number (31 for `sp`), the stack bytes, by address, and
 whether the flags do. -/
@@ -491,6 +503,7 @@ def fuzzConfig : FuzzConfig MachineData StatusFlags StateSummary where
   setStatus s status := { s with status }
   parseSteps asmCode := do
     let .ok prog ← (Kraken.AArch64.Parser.parse asmCode).toBaseIO | failure
+    let .ok () ← (checkLayout prog).toBaseIO | failure
     let exe := Program.fakeLayout prog
     let := exe.labels
     return exe.withAddresses.map fun d : Kraken.Addressable Directive =>
@@ -509,14 +522,9 @@ def fuzzConfig : FuzzConfig MachineData StatusFlags StateSummary where
   defineAllFlagsInstr := "adds x0, x0, x0"
   genChoice := genChoice
   outcomes asmCode := do
-    -- `stepDeterministic` checks each step's dependence on the code address, which does not carry over
-    -- to a run of the whole sequence, so this refuses what it cannot predict as the hardware runs it: a
-    -- directive, which `parseProgram` drops, and an instruction that reads the PC (`Instr.readsPC`), as
-    -- Kraken's layout is not the hardware's.
+    -- A directive, which `parseProgram` drops, is not the program the hardware runs.
     if (asmCode.splitOn "\n").any Kraken.Parser.isDirective then return none
     let .ok (exe, init, until_) ← (parseProgram asmCode initData.regs).toBaseIO | return none
-    if exe.withAddresses.any (fun d => match d.directive with | .instr i => i.readsPC | _ => false) then
-      return none
     let .ok o := runOutcomes exe init until_ | return none
     return if o.states.isEmpty then none else some (o.states, o.labelled, o.errors)
 
