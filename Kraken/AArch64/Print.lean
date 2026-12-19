@@ -58,8 +58,6 @@ def symOperator : ConstExpr → Option String
   | .lo12 (.sym .gottprel l) => some s!":gottprel_lo12:{symbol l}"
   | .pg_hi21 (.sym .tlsdesc l) => some s!":tlsdesc:{symbol l}"
   | .lo12 (.sym .tlsdesc l) => some s!":tlsdesc_lo12:{symbol l}"
-  | .hi12 e => (s!":tprel_hi12:{·}") <$> tprelOperand e
-  | .lo12 e => (s!":tprel_lo12_nc:{·}") <$> tprelOperand e
   | _ => none
 
 def constRaw (e : ConstExpr) : String :=
@@ -107,6 +105,18 @@ def extOrImm : ExtOrImmReg → String
   | .ext { reg, ext := { type, amount } } => s!"{regOrZr reg.reg}, {extendType type} {extendAmount amount}"
   | .imm { imm, shift := .S0 } => immConst imm
   | .imm { imm, shift := .S12 } => s!"{immConst imm}, lsl #12"
+
+/-- The source of `add`, with the local-exec operators where GNU as encodes them as the AST is:
+`:tprel_hi12:` with `lsl #12`, which GNU as sets even when it is not written, and `:tprel_lo12_nc:`
+unshifted. Elsewhere, and in any other instruction, `hi12` and `lo12` of `sym tprel` are printed
+as `:hi12:`/`:lo12:` of `sym@tprel`, which GNU as rejects. -/
+def addSrc (s : ExtOrImmReg) : String :=
+  match s with
+  | .imm { imm := .hi12 e, shift := .S12 } =>
+    if let some o := tprelOperand e then s!":tprel_hi12:{o}, lsl #12" else extOrImm s
+  | .imm { imm := .lo12 e, shift := .S0 } =>
+    if let some o := tprelOperand e then s!":tprel_lo12_nc:{o}" else extOrImm s
+  | _ => extOrImm s
 
 def shiftReg {w} (s : ShiftRegExpr w) : String :=
   if s.shift == .LSL && s.amount == 0 then regOrZr s.reg
@@ -163,7 +173,7 @@ def operation {w} (op : Operation w) : String :=
   | .LDRSW d s => two "ldrsw" (regOrZr d) (addrOrLit s)
   | .LDURSW d s => two "ldursw" (regOrZr d) (unscaledAddr s)
   | .LDPSW d1 d2 s => three "ldpsw" (regOrZr d1) (regOrZr d2) (addr s)
-  | .ADD_e d s1 s2 => three "add" (regOrSp d) (regOrSp s1) (extOrImm s2)
+  | .ADD_e d s1 s2 => three "add" (regOrSp d) (regOrSp s1) (addSrc s2)
   | .ADD_s d s1 s2 => three "add" (regOrZr d) (regOrZr s1) (shiftReg s2)
   | .ADDS_e d s1 s2 => three "adds" (regOrZr d) (regOrSp s1) (extOrImm s2)
   | .ADDS_s d s1 s2 => three "adds" (regOrZr d) (regOrZr s1) (shiftReg s2)

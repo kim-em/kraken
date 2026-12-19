@@ -111,3 +111,19 @@ run_meta do
   "add x0, x0, :tprel_lo12_nc:\"tv+4\"+8"
 #guard print [.instr ⟨.W64, .BLR_tlsdesc "t-v" .X1⟩] == ".tlsdesccall \"t-v\"\nblr x1"
 #guard print [.instr ⟨.W64, .B (.label "a\"b\\c")⟩] == "b \"a\\\"b\\\\c\""
+
+-- The local-exec operators are printed only where GNU as encodes them as the AST is: in `add`, with
+-- `lsl #12` on `:tprel_hi12:` and no shift on `:tprel_lo12_nc:`. Elsewhere the printed form is one
+-- that GNU as rejects (GNU as would set the shift of an unshifted `:tprel_hi12:`, and gives a load
+-- offset a relocation that drops the low bits).
+#guard print [.instr ⟨.W64, .ADD_e .X0 .X1 (.imm { imm := .hi12 (.sym .tprel "tv"), shift := .S0 })⟩] ==
+  "add x0, x1, :hi12:tv@tprel"
+#guard print [.instr ⟨.W64, .ADD_e .X0 .X1
+    (.imm { imm := .hi12 (.add (.sym .tprel "tv") (.int64 4096)), shift := .S0 })⟩] ==
+  "add x0, x1, :hi12:(tv@tprel + 4096)"
+#guard print [.instr ⟨.W64, .ADD_e .X0 .X1 (.imm { imm := .lo12 (.sym .tprel "tv"), shift := .S12 })⟩] ==
+  "add x0, x1, :lo12:tv@tprel, lsl #12"
+#guard print [.instr ⟨.W64, .SUB_e .X0 .X1 (.imm { imm := .lo12 (.sym .tprel "tv"), shift := .S0 })⟩] ==
+  "sub x0, x1, :lo12:tv@tprel"
+#guard print [.instr ⟨.W64, .LDR .X0 (.addr { base := .X1, off := .imm { imm := .lo12 (.sym .tprel "tv"), index := none } })⟩] ==
+  "ldr x0, [x1, :lo12:tv@tprel]"
