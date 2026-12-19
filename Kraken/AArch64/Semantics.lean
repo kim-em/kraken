@@ -643,6 +643,11 @@ and Operation), without FEAT_LSE2:
     else faultOr (rejectOr r (checked (unknownStatus s r)))
   let aligned (r : Reservation) :=
     if r = ⟨addr, bytes, pair⟩ then
+      -- Each failure is a free labelled choice, even of an uncontended retry loop. Arm requires that
+      -- clearings of the monitor not delay forward progress indefinitely (B2.12.1.1), nor be
+      -- systematically repeated so as to prevent it in finite time for at least one thread (B2.12.5). That is a liveness property: the contracts of blocks that retry state it as a rely,
+      -- per invocation, that the labelled failure is taken only finitely often, rather than by
+      -- restricting this step.
       .exclusive_pass fun ok => if ok then pass else checked fail
     else if r.addr = addr && r.bytes = bytes then
       .undefined fun abort : Bool => if abort then .data_abort addr bytes else
