@@ -400,15 +400,16 @@ permission, and so is the status; the monitor opens. -/
     bytesAt s 0x1000 9 == List.replicate 8 byte ++ [0xee] && s.regs.X0 == status && s.excl == .openAccess
   | _ => false
 
-/-! Another address, in the granule or not: the data at both addresses is UNKNOWN (blocks of the larger
-size), and so are the status and the monitor. -/
+/-! Another address, in the granule or not: the data of the load-exclusive's access and of the
+store-exclusive's is UNKNOWN, each at its own size, and so are the status and the monitor, which is Open or
+still marked by the load-exclusive. -/
 
 #guard [((0 : UInt64), (0x00 : UInt8), (0 : UInt64)), (-1, 0xff, 0xffffffff)].all fun (u, byte, status) =>
   match paths u (runOp (.STXR .W0 .W2 ⟨.X4⟩) (exclusive.reserve ⟨0x1008, 8, false⟩)) with
   | [(es, .ok s)] =>
-    es == .write 0x1008 0x1010 :: unknowns 8 ++ .write 0x1004 0x100c :: unknowns 9 &&
+    es == .write 0x1008 0x1010 :: unknowns 8 ++ .write 0x1004 0x1008 :: unknowns 5 &&
     bytesAt s 0x1000 0x11 == List.replicate 4 0xee ++ List.replicate 12 byte ++ [0xee] &&
-    s.regs.X0 == status && s.excl == .unknown
+    s.regs.X0 == status && s.excl == .unknown ⟨0x1008, 8, false⟩
   | _ => false
 
 #guard match paths (-1) (runOp (.STXRB .W0 .W2 ⟨.X1⟩) (exclusive.reserve ⟨0x1800, 1, false⟩)) with
@@ -417,12 +418,32 @@ size), and so are the status and the monitor. -/
     bytesAt s 0x1800 1 == [0xff] && bytesAt s 0x1000 1 == [0xff] && s.regs.X0 == 0xffffffff
   | _ => false
 
-/-! With the monitor UNKNOWN, a store-exclusive passes, after the validity of the store, or fails. -/
+-- A 16-byte `ldxp` reservation and a byte store-exclusive at the last byte of memory: each block at its
+-- own size, so nothing outside memory is touched.
+#guard match paths (-1) (runOp (.STXRB .W0 .W2 ⟨.X1⟩)
+    { exclusive.reserve ⟨0x18e0, 16, true⟩ with regs.X1 := 0x18ff }) with
+  | [(es, .ok s)] =>
+    es == .write 0x18e0 0x18f0 :: unknowns 16 ++ .write 0x18ff 0x1900 :: unknowns 2 &&
+    bytesAt s 0x18e0 0x20 == List.replicate 16 0xff ++ List.replicate 15 0xee ++ [0xff]
+  | _ => false
 
-#guard match paths 0 (runOp (.STXR .W0 .X2 ⟨.X1⟩) { exclusive with excl := .unknown }) with
-  | [([.choice true, .write 0x1000 0x1008], .ok s1), ([.choice false, .write 0x1000 0x1008], .ok s0)] =>
+/-! With the monitor UNKNOWN, it is Open (so the store-exclusive fails), or still marked by its
+load-exclusive, against which the store-exclusive is classified again: here an exact match, and another
+size. -/
+
+#guard match paths 0 (runOp (.STXR .W0 .X2 ⟨.X1⟩) { exclusive with excl := .unknown ⟨0x1000, 8, false⟩ }) with
+  | [([.choice true, .write 0x1000 0x1008, .label true], .ok s1),
+     ([.choice true, .write 0x1000 0x1008, .label false], .ok s0),
+     ([.choice false, .write 0x1000 0x1008], .ok s0')] =>
     s1.regs.X0 == 0 && bytesAt s1 0x1000 8 == List.replicate 8 0x11 && s1.excl == .openAccess &&
-    s0.regs.X0 == 1 && s0.dmem == exclusive.dmem && s0.excl == .openAccess
+    s0.regs.X0 == 1 && s0.dmem == exclusive.dmem && s0' == s0
+  | _ => false
+
+#guard match paths (-1) (runOp (.STXR .W0 .W2 ⟨.X1⟩) { exclusive with excl := .unknown ⟨0x1000, 8, false⟩ }) with
+  | [(es, .ok s1), ([.choice false, .write 0x1000 0x1004], .ok s0)] =>
+    es == .choice true :: .write 0x1000 0x1008 :: unknowns 9 &&
+    s1.regs.X0 == 0xffffffff && bytesAt s1 0x1000 8 == List.replicate 8 0xff && s1.excl == .openAccess &&
+    s0.regs.X0 == 1 && s0.dmem == exclusive.dmem
   | _ => false
 
 /-! A misaligned store-exclusive never stores. With an exact match (unreachable from a load-exclusive,
@@ -433,19 +454,34 @@ whatever the monitor. -/
   | .alignment_fault addr bytes => addr == 0x1004#64 && bytes == 8
   | _ => false
 
-#guard [exclusive, exclusive.reserve ⟨0x1000, 8, false⟩, exclusive.reserve ⟨0x1004, 4, false⟩,
-    exclusive.reserve ⟨0x1004, 8, true⟩, exclusive.reserve ⟨0x1800, 8, false⟩,
-    { exclusive with excl := .unknown }].all fun s =>
-  match paths 0 (runOp (.STXR .W0 .X2 ⟨.X4⟩) s) with
+-- Open: status 1.
+#guard match paths 0 (runOp (.STXR .W0 .X2 ⟨.X4⟩) exclusive) with
   | [([.choice true], .error e), ([.choice false, .write 0x1004 0x100c], .ok s0)] =>
     e.startsWith "Data Abort: Alignment fault on a 8-byte access" &&
     s0.regs.X0 == 1 && s0.dmem == exclusive.dmem && s0.excl == .openAccess
   | _ => false
 
+-- Mismatched: an UNKNOWN status, the monitor UNKNOWN after another address.
+#guard [(⟨0x1000, 8, false⟩, Monitor.unknown ⟨0x1000, 8, false⟩), (⟨0x1004, 4, false⟩, .openAccess),
+    (⟨0x1004, 8, true⟩, .openAccess), (⟨0x1800, 8, false⟩, .unknown ⟨0x1800, 8, false⟩)].all fun (r, after) =>
+  [((0 : UInt64), (0 : UInt64)), (-1, 0xffffffff)].all fun (u, status) =>
+  match paths u (runOp (.STXR .W0 .X2 ⟨.X4⟩) (exclusive.reserve r)) with
+  | [([.choice true], .error e), ([.choice false, .write 0x1004 0x100c, .unknown], .ok s0)] =>
+    e.startsWith "Data Abort: Alignment fault on a 8-byte access" &&
+    s0.regs.X0 == status && s0.dmem == exclusive.dmem && s0.excl == after
+  | _ => false
+
+-- UNKNOWN: Open, or still marked.
+#guard match paths 0 (runOp (.STXR .W0 .X2 ⟨.X4⟩) { exclusive with excl := .unknown ⟨0x1000, 8, false⟩ }) with
+  | [([.choice true, .choice true], .error _), ([.choice true, .choice false, .write 0x1004 0x100c, .unknown], .ok s1),
+     ([.choice false, .choice true], .error _), ([.choice false, .choice false, .write 0x1004 0x100c], .ok s0)] =>
+    s1.regs.X0 == 0 && s1.dmem == exclusive.dmem && s0.regs.X0 == 1 && s0.dmem == exclusive.dmem
+  | _ => false
+
 #guard match paths 0 (runOp (.STXP .W0 .X2 .X3 ⟨.X1⟩)
     { exclusive.reserve ⟨0x1000, 16, true⟩ with regs.X1 := 0x1008 }) with
-  | [([.choice true], .error _), ([.choice false, .write 0x1008 0x1018], .ok s0)] =>
-    s0.regs.X0 == 1 && s0.dmem == exclusive.dmem
+  | [([.choice true], .error _), ([.choice false, .write 0x1008 0x1018, .unknown], .ok s0)] =>
+    s0.regs.X0 == 0 && s0.dmem == exclusive.dmem
   | _ => false
 
 /-! With `sp` as the base, `sp`'s alignment is checked first, even with a matching reservation. -/
@@ -456,7 +492,7 @@ whatever the monitor. -/
 
 /-! `clrex` opens the monitor; other loads and stores leave it as it is. -/
 
-#guard [exclusive.reserve ⟨0x1000, 8, false⟩, { exclusive with excl := .unknown }].all fun s =>
+#guard [exclusive.reserve ⟨0x1000, 8, false⟩, { exclusive with excl := .unknown ⟨0x1000, 8, false⟩ }].all fun s =>
   match runOp .CLREX s with
   | .done st => st.data == exclusive
   | _ => false
