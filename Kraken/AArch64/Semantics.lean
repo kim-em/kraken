@@ -318,7 +318,9 @@ takes one (`readBytes`). -/
 /-- `s` after a device callback that saw `view` (`deviceView`) and returned `dmem`. An UNKNOWN byte that
 the callback changed or removed is no longer UNKNOWN. One it returned with the value it saw stays UNKNOWN,
 even if the device wrote that value: the interface does not say which bytes a callback wrote, and staying
-UNKNOWN, a set of values that includes this one, is a sound over-approximation. -/
+UNKNOWN, a set of values that includes this one, is a sound over-approximation. With UNKNOWN bytes, it
+takes time in the capacity of `unknownMem`, which erasing bytes does not shrink: `ExtHashMap` exposes no
+iteration to rebuild it from its entries, so compacting it would need an iterable representation. -/
 def MachineData.afterDevice (s : MachineData) (view dmem : DataMem) : MachineData :=
   if s.unknownMem.isEmpty then { s with dmem } else
   let unknownMem := s.unknownMem.filter fun a _ => dmem.get? a == view.get? a
