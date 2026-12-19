@@ -1256,6 +1256,26 @@ info: ⸨prog|
 #guard ⸨instr| add x0, x0, :tprel_lo12_nc:tv ⸩ ==
   ⟨.W64, .ADD_e .X0 .X0 (.imm { imm := .lo12 (.sym .tprel "tv"), shift := .S0 })⟩
 
+-- Test: local-exec TLS with an addend, which applies to `TPREL(tv)` before either half is taken
+/--
+info: ⸨prog|
+  add x0, x1, :tprel_hi12:tv+16, lsl #12
+  add x0, x0, :tprel_lo12_nc:tv+16
+  add w2, w1, :tprel_hi12:tv-8, lsl #12
+  add w2, w2, :tprel_lo12_nc:tv-8⸩ : List Directive
+-/
+#guard_msgs (whitespace := lax) in
+#check ⸨prog|
+  add x0, x1, #:tprel_hi12:tv+0x10, lsl #12
+  add x0, x0, :tprel_lo12_nc:tv + 16
+  add w2, w1, :tprel_hi12:tv-8, lsl #12
+  add w2, w2, #:tprel_lo12_nc:tv - 010 ⸩
+
+#guard ⸨instr| add x0, x1, :tprel_hi12:tv+16, lsl #12 ⸩ ==
+  ⟨.W64, .ADD_e .X0 .X1 (.imm { imm := .hi12 (.add (.sym .tprel "tv") (.int64 16)), shift := .S12 })⟩
+#guard ⸨instr| add x0, x0, :tprel_lo12_nc:tv-8 ⸩ ==
+  ⟨.W64, .ADD_e .X0 .X0 (.imm { imm := .lo12 (.sub (.sym .tprel "tv") (.int64 8)), shift := .S0 })⟩
+
 -- Test: initial-exec TLS
 /--
 info: ⸨prog|
@@ -1667,6 +1687,22 @@ local elab "elabAArch64% " s:str : term => elabAArch64 s.getString
 /-- error: :tlsdesc_lo12: requires an 8-byte access -/
 #guard_msgs in
 #check ⸨prog| ldrb w1, [x0, :tlsdesc_lo12:tv] ⸩
+
+/-- error: :tprel_hi12: must be shifted with lsl #12 -/
+#guard_msgs in
+#check ⸨prog| add x1, x1, :tprel_hi12:tv+8 ⸩
+
+/-- error: addends are only supported on :tprel_hi12: and :tprel_lo12_nc:, not on :gottprel_lo12: -/
+#guard_msgs in
+#check ⸨prog| ldr x0, [x0, :gottprel_lo12:tv+8] ⸩
+
+/-- error: addends are only supported on :tprel_hi12: and :tprel_lo12_nc:, not on :tlsdesc: -/
+#guard_msgs in
+#check ⸨prog| adrp x0, :tlsdesc:tv+8 ⸩
+
+/-- error: addends are only supported on :tprel_hi12: and :tprel_lo12_nc:, not on :lo12: -/
+#guard_msgs in
+#check ⸨prog| add x0, x0, :lo12:main+8 ⸩
 
 /-- error: unknown relocation modifier: tprel_lo12 -/
 #guard_msgs in

@@ -118,8 +118,16 @@ private def evalSymModifier? (e : Expr) : Option SymModifier :=
   | SymModifier.tlsdesc => some .tlsdesc | SymModifier.tprel => some .tprel
   | _ => none
 
+/-- Whether `e` is a local-exec operand with an addend, the `add` or `sub` of `sym tprel` and an
+    integer (see `Print.tprelOperand`). -/
+private def isTprelAddend (e : Expr) : Bool :=
+  (e.isAppOfArity ``ConstExpr.add 2 || e.isAppOfArity ``ConstExpr.sub 2) &&
+  (e.getArg! 0 matches mkApp2 (.const ``ConstExpr.sym _) (.const ``SymModifier.tprel _) _) &&
+  (e.getArg! 1).isAppOfArity ``ConstExpr.int64 1
+
 /-- The relocation operator (`pg_hi21`, `got_lo12`, ...) that spells the `ConstExpr` `e`, if any: a
-    `pg_hi21`, `lo12` or `hi12` of a label or of a `ConstExpr.sym` (see `Print.symOperator`). -/
+    `pg_hi21`, `lo12` or `hi12` of a label or of a `ConstExpr.sym`, or a local-exec operator with an
+    addend (see `Print.symOperator`). -/
 private def relocOperator? (e : Expr) : Option String := do
   let #[inner] := e.getAppArgs | none
   let .const outer _ := e.getAppFn | none
@@ -127,6 +135,7 @@ private def relocOperator? (e : Expr) : Option String := do
     if outer == ``ConstExpr.pg_hi21 then return "pg_hi21"
     if outer == ``ConstExpr.lo12 then return "lo12"
     none
+  let inner := if isTprelAddend inner then inner.getArg! 0 else inner
   let_expr ConstExpr.sym mExpr _ := inner | none
   match outer, ← evalSymModifier? mExpr with
   | ``ConstExpr.pg_hi21, .got => some "got"
@@ -254,8 +263,19 @@ def delabConstExpr : DelabM (TSyntax `aarch64_const) := do
       | _ =>
         let some op := relocOperator? (← getExpr) | failure
         let modId := mkIdentStx op
-        let lbl ← withAppArg (withAppArg delabLabel)
-        `(aarch64_const| : $modId:aarch64_ident : $lbl:aarch64_label)
+        if isTprelAddend (← getExpr).appArg! then
+          let lbl ← withAppArg (withNaryArg 0 (withAppArg delabLabel))
+          -- The parser writes the addend's magnitude; a negative one has no spelling.
+          let some a ← withAppArg (withNaryArg 1 (withAppArg (evalInt64? <$> getExpr))) | failure
+          if a < 0 then failure
+          let n := Syntax.mkNumLit (toString a.toNat)
+          if (← getExpr).appArg!.isAppOfArity ``ConstExpr.add 2 then
+            `(aarch64_const| : $modId:aarch64_ident : $lbl:aarch64_label + $n:num)
+          else
+            `(aarch64_const| : $modId:aarch64_ident : $lbl:aarch64_label - $n:num)
+        else
+          let lbl ← withAppArg (withAppArg delabLabel)
+          `(aarch64_const| : $modId:aarch64_ident : $lbl:aarch64_label)
     annotateStx stx
   catch _ =>
     let t ← delab

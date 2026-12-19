@@ -34,6 +34,14 @@ def regOrZr {w} : RegOrZr w → String
 def symModifier : SymModifier → String
   | .got => "got" | .gottprel => "gottprel" | .tlsdesc => "tlsdesc" | .tprel => "tprel"
 
+/-- The operand of the local-exec operators: `sym tprel` of a symbol, with an optional addend
+(`sym+8`, `sym-8`). -/
+def tprelOperand : ConstExpr → Option String
+  | .sym .tprel l => some l
+  | .add (.sym .tprel l) (.int64 a) => some s!"{l}+{a}"
+  | .sub (.sym .tprel l) (.int64 a) => some s!"{l}-{a}"
+  | _ => none
+
 /-- The GNU as relocation operators: `:got:` (`pg_hi21` of `sym got`), `:got_lo12:` (`lo12` of
 `sym got`), and so on. -/
 def symOperator : ConstExpr → Option String
@@ -43,8 +51,8 @@ def symOperator : ConstExpr → Option String
   | .lo12 (.sym .gottprel l) => some s!":gottprel_lo12:{l}"
   | .pg_hi21 (.sym .tlsdesc l) => some s!":tlsdesc:{l}"
   | .lo12 (.sym .tlsdesc l) => some s!":tlsdesc_lo12:{l}"
-  | .hi12 (.sym .tprel l) => some s!":tprel_hi12:{l}"
-  | .lo12 (.sym .tprel l) => some s!":tprel_lo12_nc:{l}"
+  | .hi12 e => (s!":tprel_hi12:{·}") <$> tprelOperand e
+  | .lo12 e => (s!":tprel_lo12_nc:{·}") <$> tprelOperand e
   | _ => none
 
 def constRaw (e : ConstExpr) : String :=
