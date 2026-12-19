@@ -34,10 +34,12 @@ failure, with status 1, and opens the monitor in both. -/
       ({ s with excl := .openAccess, dmem := Mem.storeInt s.dmem (mem.eval s) bytes v.toInt }.setRegOrZr
           status 0#32 next).All post ∧
         ({ s with excl := .openAccess }.setRegOrZr status 1#32 next).All post := by
-  rw [BaseAddrExpr.interpStoreExclusive, BaseAddrExpr.checkSPAlignment_ok mem s _ hsp]
+  rw [BaseAddrExpr.interpStoreExclusive, BaseAddrExpr.checkSPAlignment_ok mem s _ hsp,
+    MachineData.storeExclusiveAt]
   obtain ⟨i, hi⟩ := Option.isSome_iff_exists.mp hmem
   simp only [hexcl, halign, hi, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, MachineData.checkStore,
-    Kraken.Effects.All_require_write_access, Kraken.Effects.All, Bool.forall_bool, and_self_left, and_comm]
+    Kraken.Effects.All_require_write_access, Kraken.Effects.All, Access.forall, Bool.forall_bool,
+    and_self_left, and_comm]
 
 theorem Directives.interp_directivesAtAddress_of_zeroSizePrefix {_ : Labels}
     {p : Program} [l : Layout p] {pc : Int64} {rest : List (Kraken.Sized Directive)}

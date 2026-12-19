@@ -399,14 +399,14 @@ the store's write permission. -/
   | _ => false
 
 /-! The same address and another size: without an access, an UNKNOWN status; otherwise the block of the
-larger size is UNKNOWN too, after its write permission. The monitor opens. A smaller store-exclusive is
+larger size is UNKNOWN too, after the write permission of the store's own bytes. The monitor opens. A smaller store-exclusive is
 within the reservation, so it is never rejected early. -/
 
 #guard [((0 : UInt64), (0x00 : UInt8), (0 : UInt64)), (-1, 0xff, 0xffffffff)].all fun (u, byte, status) =>
   match paths u (runOp (.STXR .W0 .W2 ⟨.X1⟩) (exclusive.reserve ⟨0x1000, 8, false⟩)) with
   | [([.choice true, .unknown], .ok sf), (es, .ok s)] =>
     sf.regs.X0 == status && sf.dmem == exclusive.dmem && sf.excl == .openAccess &&
-    es == .choice false :: .write 0x1000 0x1008 :: unknowns 9 &&
+    es == .choice false :: .write 0x1000 0x1004 :: unknowns 9 &&
     bytesAt s 0x1000 9 == List.replicate 8 byte ++ [0xee] && s.regs.X0 == status && s.excl == .openAccess
   | _ => false
 
@@ -421,14 +421,14 @@ marked. -/
   | [([.choice true], .ok sr), ([.choice false, .choice true, .unknown], .ok sf), (es, .ok s)] =>
     sr.regs.X0 == 1 && sr.dmem == exclusive.dmem && sr.excl == .exclusiveAccess ⟨0x1008, 8, false⟩ &&
     sf.regs.X0 == status && sf.dmem == exclusive.dmem && sf.excl == .unknown ⟨0x1008, 8, false⟩ &&
-    es == [.choice false, .choice false] ++ .write 0x1008 0x1010 :: unknowns 8 ++ .write 0x1004 0x1008 :: unknowns 5 &&
+    es == [.choice false, .choice false] ++ .write 0x1004 0x1008 :: unknowns 13 &&
     bytesAt s 0x1000 0x11 == List.replicate 4 0xee ++ List.replicate 12 byte ++ [0xee] &&
     s.regs.X0 == status && s.excl == .unknown ⟨0x1008, 8, false⟩
   | _ => false
 
 #guard match paths (-1) (runOp (.STXRB .W0 .W2 ⟨.X1⟩) (exclusive.reserve ⟨0x1800, 1, false⟩)) with
   | [([.choice true], .ok _), ([.choice false, .choice true, .unknown], .ok _), (es, .ok s)] =>
-    es == [.choice false, .choice false] ++ .write 0x1800 0x1801 :: unknowns 1 ++ .write 0x1000 0x1001 :: unknowns 2 &&
+    es == [.choice false, .choice false] ++ .write 0x1000 0x1001 :: unknowns 3 &&
     bytesAt s 0x1800 1 == [0xff] && bytesAt s 0x1000 1 == [0xff] && s.regs.X0 == 0xffffffff
   | _ => false
 
@@ -437,8 +437,16 @@ marked. -/
 #guard match paths (-1) (runOp (.STXRB .W0 .W2 ⟨.X1⟩)
     { exclusive.reserve ⟨0x18e0, 16, true⟩ with regs.X1 := 0x18ff }) with
   | [([.choice true], .ok _), ([.choice false, .choice true, .unknown], .ok _), (es, .ok s)] =>
-    es == [.choice false, .choice false] ++ .write 0x18e0 0x18f0 :: unknowns 16 ++ .write 0x18ff 0x1900 :: unknowns 2 &&
+    es == [.choice false, .choice false] ++ .write 0x18ff 0x1900 :: unknowns 18 &&
     bytesAt s 0x18e0 0x20 == List.replicate 16 0xff ++ List.replicate 15 0xee ++ [0xff]
+  | _ => false
+
+-- Only the store-exclusive's own bytes require the write permission: the load-exclusive's, here outside
+-- memory, are not accessed.
+#guard match paths 0 (runOp (.STXR .W0 .X2 ⟨.X1⟩) (exclusive.reserve ⟨0xdead0000, 8, false⟩)) with
+  | [([.choice true], .ok _), ([.choice false, .choice true, .unknown], .ok _), (es, .ok s)] =>
+    es == [.choice false, .choice false] ++ .write 0x1000 0x1008 :: unknowns 9 &&
+    bytesAt s 0x1000 8 == List.replicate 8 0 && s.excl == .unknown ⟨0xdead0000, 8, false⟩
   | _ => false
 
 /-! With the monitor UNKNOWN, it is Open (so the store-exclusive fails), or still marked by its
@@ -457,7 +465,7 @@ size. -/
 #guard match paths (-1) (runOp (.STXR .W0 .W2 ⟨.X1⟩) { exclusive with excl := .unknown ⟨0x1000, 8, false⟩ }) with
   | [([.choice true, .choice true, .unknown], .ok _), (es, .ok s1), ([.choice false, .choice true], .ok s0),
      ([.choice false, .choice false, .write 0x1000 0x1004], .ok _)] =>
-    es == [.choice true, .choice false] ++ .write 0x1000 0x1008 :: unknowns 9 &&
+    es == [.choice true, .choice false] ++ .write 0x1000 0x1004 :: unknowns 9 &&
     s1.regs.X0 == 0xffffffff && bytesAt s1 0x1000 8 == List.replicate 8 0xff && s1.excl == .openAccess &&
     s0.regs.X0 == 1 && s0.dmem == exclusive.dmem
   | _ => false
@@ -552,15 +560,14 @@ whatever the monitor, and a failure makes no access or checks the write permissi
   | .error _ => false
 
 /-! `evalWith` takes the outcome of each labelled store-exclusive from its list, and fails when the list
-runs out. Its other choices are resolved by the hash 0, so that a store-exclusive checks its access. -/
+runs out. -/
 
 private def runWith (ops : List (Operation .W64)) (outs : List Bool) (data : MachineData) :
     Except String MachineData :=
   let prog := .label "main" :: ops.map (fun op => .instr ⟨.W64, op⟩)
   let exe := Program.fakeLayout prog
   letI := exe.labels
-  (Executable.evalWith exe outs { data, pc := Kraken.label! "main" } (·.pc == exe.addrOf prog.length)
-    (fun _ => 0)).map (·.1.data)
+  (Executable.evalWith exe outs { data, pc := Kraken.label! "main" } (·.pc == exe.addrOf prog.length)).map (·.1.data)
 
 private def retry : List (Operation .W64) :=
   [.LDXR .X0 ⟨.X1⟩, .STXR .W3 .X2 ⟨.X1⟩, .LDXR .X0 ⟨.X1⟩, .STXR .W4 .X2 ⟨.X1⟩]
@@ -577,6 +584,28 @@ private def retry : List (Operation .W64) :=
 #guard match runWith [.STXR .W3 .X2 ⟨.X1⟩] [] exclusive with
   | .ok s => s.regs.X3 == 1
   | .error _ => false
+
+/-! A retry loop, `ldxr; stxr; cbnz`, on memory it may write: the default evaluator (`Executable.eval`,
+which resolves the choices by a hash of the registers) takes the access and the store, so it ends after
+one pass; `evalWith` retries as often as its outcomes fail. -/
+
+private def retryLoop : List (Operation .W64) :=
+  [.LDXR .X0 ⟨.X1⟩, .STXR .W3 .X2 ⟨.X1⟩, .CBNZ .X3 (.label "main")]
+
+#guard
+  let prog := .label "main" :: retryLoop.map (fun op => .instr ⟨.W64, op⟩)
+  let exe := Program.fakeLayout prog
+  letI := exe.labels
+  match Executable.eval exe { data := exclusive, pc := Kraken.label! "main" } (·.pc == exe.addrOf prog.length) with
+  | .ok s => s.data.regs.X3 == 0 && bytesAt s.data 0x1000 8 == List.replicate 8 0x11
+  | .error _ => false
+
+#guard match runWith retryLoop [false, false, true] exclusive with
+  | .ok s => s.regs.X3 == 0 && bytesAt s 0x1000 8 == List.replicate 8 0x11
+  | .error _ => false
+#guard match runWith retryLoop [false, false] exclusive with
+  | .error e => e == Kraken.Effects.noOutcomeLeft
+  | .ok _ => false
 
 /-! `exclusive_pass` is a demonic choice: `All` requires both outcomes. -/
 

@@ -47,7 +47,8 @@ inductive Effects (Data : Type)
   /-- The outcome of an AArch64 store-exclusive that may pass: `true` when the store is performed
   (status 0), `false` when it is not (status 1). The environment chooses it (interrupts, other
   observers, the global monitor), so it is a labelled choice, which `Effects.runWith` resolves
-  from a given list of outcomes. -/
+  from a given list of outcomes. `Effects.run` takes `true`, the store, whatever its hash, so that a
+  retry loop terminates. -/
   | exclusive_pass (ret : Bool → Effects Data)
   | require_read_access (span : Std.Rco AddressBound) (ok : Unit → Effects Data)
   | require_write_access (span : Std.Rco AddressBound) (ok : Unit → Effects Data)
@@ -83,7 +84,7 @@ def Effects.run {Data : Type} (h : UInt64) : Effects Data → Except String (Mac
   | .nonmem_load _ addr _ _ => .error s!"Load at unmapped address {repr addr}"
   | .nonmem_store _ addr _ _ => .error s!"Store at unmapped address {repr addr}"
   | @Effects.undefined _ _ t cont => (cont (t.from_hash h)).run h
-  | .exclusive_pass cont => (cont (NondetSupportingType.from_hash h)).run h
+  | .exclusive_pass cont => (cont true).run h
 
 /-- The error of an `exclusive_pass` reached with no outcome left (`Effects.runWith`). -/
 def Effects.noOutcomeLeft : String := "No outcome left for a store-exclusive"
