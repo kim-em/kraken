@@ -262,6 +262,22 @@ private def pairs : MachineData := { ordered with regs := { ordered.regs with
   | .error _ => false
 #guard bothRuns (runOp (.CASP .release .X4 .X5 .X6 .X7 ⟨.X1⟩) { pairs with regs.X5 := 0 }) ==
   [some pairs, some pairs]
+#guard bothRuns (runOp (.CASP .plain .X4 .X5 .X6 .X7 ⟨.X1⟩) { pairs with regs.X4 := 0 }) ==
+  [some pairs, some pairs]
+#guard
+  let s : MachineData := { pairs with regs.X5 := 0x88776655 }
+  let s' : MachineData := { s with regs.X4 := 0x44332211 }
+  bothRuns (runOp (.CASP .plain .W4 .W5 .W6 .W7 ⟨.X1⟩) { s with regs.X4 := 0 }) == [some s', some s']
+
+/-- The non-memory load that `e` reaches after its permission requirements. -/
+private partial def nonmemLoad : Effects → Option (BitVec 64 × Nat)
+  | .require_read_access _ ok | .require_write_access _ ok => nonmemLoad (ok ())
+  | .nonmem_load _ addr bits _ => some (addr, bits)
+  | _ => none
+
+-- The pair is one access, which reaches beyond memory as a whole.
+#guard nonmemLoad (runOp (.CASP .plain .X4 .X5 .X6 .X7 ⟨.X1⟩)
+  { pairs with dmem := (List.replicate 8 7).At 0x1000 }) == some (0x1000, 128)
 
 /-! Every atomic access requires read and write permission for all its bytes before it reads, on every
 continuation. Then its load requires read permission, and each store that it performs requires write
@@ -288,13 +304,11 @@ private partial def accessTrace (h : UInt64) : Effects → Option (List (Char ×
 #guard accessTrace 1 (runOp (.CAS .plain .X0 .X2 ⟨.X1⟩) ordered) ==
   some [('r', 0x1000, 0x1008), ('w', 0x1000, 0x1008), ('r', 0x1000, 0x1008), ('w', 0x1000, 0x1008)]
 #guard accessTrace 0 (runOp (.CASP .plain .X4 .X5 .X6 .X7 ⟨.X1⟩) { pairs with regs.X5 := 0 }) ==
-  some [('r', 0x1000, 0x1010), ('w', 0x1000, 0x1010), ('r', 0x1000, 0x1008), ('r', 0x1008, 0x1010)]
+  some [('r', 0x1000, 0x1010), ('w', 0x1000, 0x1010), ('r', 0x1000, 0x1010)]
 #guard accessTrace 1 (runOp (.CASP .plain .X4 .X5 .X6 .X7 ⟨.X1⟩) { pairs with regs.X5 := 0 }) ==
-  some [('r', 0x1000, 0x1010), ('w', 0x1000, 0x1010), ('r', 0x1000, 0x1008), ('r', 0x1008, 0x1010),
-    ('w', 0x1000, 0x1008), ('w', 0x1008, 0x1010)]
+  some [('r', 0x1000, 0x1010), ('w', 0x1000, 0x1010), ('r', 0x1000, 0x1010), ('w', 0x1000, 0x1010)]
 #guard accessTrace 0 (runOp (.CASP .plain .W4 .W5 .W6 .W7 ⟨.X1⟩) { pairs with regs.X5 := 0x88776655 }) ==
-  some [('r', 0x1000, 0x1008), ('w', 0x1000, 0x1008), ('r', 0x1000, 0x1004), ('r', 0x1004, 0x1008),
-    ('w', 0x1000, 0x1004), ('w', 0x1004, 0x1008)]
+  some [('r', 0x1000, 0x1008), ('w', 0x1000, 0x1008), ('r', 0x1000, 0x1008), ('w', 0x1000, 0x1008)]
 
 /-! An atomic access at an address that is not a multiple of its size (twice the register size for a
 pair) raises an Alignment fault, before any access. With `sp` as the base, `sp`'s own alignment is checked

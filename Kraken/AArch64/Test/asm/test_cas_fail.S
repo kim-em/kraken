@@ -31,3 +31,14 @@ stp w1, w2, [x3]
 mov w12, w1
 mov w13, w1
 caspa w12, w13, w8, w9, [x3]
+// Only the first register of the pair differs.
+sub x3, sp, #112
+stp x1, x2, [x3]
+mov x14, x2
+mov x15, x2
+caspl x14, x15, x8, x9, [x3]
+sub x3, sp, #128
+stp w1, w2, [x3]
+mov w16, w2
+mov w17, w2
+caspal w16, w17, w8, w9, [x3]

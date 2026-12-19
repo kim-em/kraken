@@ -487,20 +487,18 @@ unlabelled. Only the write requires write permission of its own. -/
       if old == cmp then s'.store addr (w := w) new (ret old)
       else writeFailedCAS s' (s'.store addr (w := w) old) (ret old)))
 
-/-- Compare and swap pair on two `w` values at `[Xn|SP]`, a single access of twice their size: reads
-`old1` and `old2` (at the higher address), stores `new1` and `new2` if they equal `cmp1` and `cmp2`,
-and returns them. -/
-@[kstep] def BaseAddrExpr.interpCASP {w : MemWidth} (mem : BaseAddrExpr) (s : MachineData)
+/-- Compare and swap pair on two `w` registers at `[Xn|SP]`: a single access of twice their size, whose
+lower half belongs to the first register of each pair. Reads `old`, stores `new2 ++ new1` if `old` is
+`cmp2 ++ cmp1`, and returns the halves of `old`. -/
+@[kstep] def BaseAddrExpr.interpCASP {w : RegWidth} (mem : BaseAddrExpr) (s : MachineData)
     (cmp1 cmp2 new1 new2 : w.type) (ret : w.type → w.type → MachineData → Effects) : Effects :=
-  mem.interpAtomic s (2 * w.bytes) (fun addr =>
-    let addr2 := addr + w.bytesv
-    s.load addr w (fun old1 s' =>
-      s'.load addr2 w (fun old2 s'' =>
-        if old1 == cmp1 && old2 == cmp2 then
-          s''.store addr (w := w) new1 (fun s''' => s'''.store addr2 (w := w) new2 (ret old1 old2))
-        else
-          writeFailedCAS s'' (fun k => s''.store addr (w := w) old1 (fun s''' => s'''.store addr2 (w := w) old2 k))
-            (ret old1 old2))))
+  mem.interpAtomic s w.pair.bytes (fun addr =>
+    s.load addr w.pair (fun old s' =>
+      let old1 : w.type := old.extractLsb' 0 w.bits
+      let old2 : w.type := old.extractLsb' w.bits w.bits
+      if old1 == cmp1 && old2 == cmp2 then
+        s'.store addr (w := w.pair) ((new2 ++ new1).setWidth w.pair.bits) (ret old1 old2)
+      else writeFailedCAS s' (s'.store addr (w := w.pair) old) (ret old1 old2)))
 
 @[kstep] def Literal.interpLoad [Labels] {w : MemWidth} (expr : Literal) (s : MachineData) (p : Std.Rco Int64) (ret : w.type → MachineData → Effects) : Effects :=
   match expr with
