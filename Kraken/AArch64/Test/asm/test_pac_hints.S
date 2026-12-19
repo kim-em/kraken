@@ -22,3 +22,7 @@ mov x30, xzr
 ldr x30, [sp]
 add sp, sp, #16
 autiasp
+
+// The saved slot holds the signed value only with FEAT_PAuth, so overwrite it with the
+// authenticated one, which is the same on every CPU
+str x30, [sp, #-16]
