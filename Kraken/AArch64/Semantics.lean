@@ -586,6 +586,18 @@ user code does not use exclusives on device memory. So every exclusive of a span
 outside memory is this error, which a contract must exclude. -/
 @[kstep] def exclusiveOutsideMemory : Effects := .unimplemented exclusiveOutsideMemoryError
 
+/-- The error of an exclusive outside memory through a tagged pointer (`exclusiveOutsideMemoryAt`). -/
+def exclusiveTaggedError : String := "Exclusive access through a tagged pointer (top-byte-ignore) is not modelled"
+
+/-- The error of an exclusive at `addr` outside memory (`exclusiveOutsideMemory`), or, if `addr`'s top byte
+is not zero, through a tagged pointer. Arm64 Linux gives EL0 data addresses top-byte-ignore
+(`TCR_EL1.TBI0`, the Arm ARM's `EffectiveTBI`), so the hardware ignores their top byte, but Kraken models
+no top-byte-ignore: an address is the whole register, for a plain load or store too, whose access through
+a tagged pointer is outside memory, a device's. This error says that, rather than that the access is
+outside memory. -/
+@[kstep] def exclusiveOutsideMemoryAt (addr : BitVec 64) : Effects :=
+  if addr >>> 56 != 0 then .unimplemented exclusiveTaggedError else exclusiveOutsideMemory
+
 /-- A load-exclusive of `bytes` bytes at the address in `mem` (of a pair of registers if `pair`), with the
 alignment checks of `interpLoad`, of bytes in memory (`exclusiveOutsideMemory`). It marks the monitor with
 its access, then `load` loads from the address (`AArch64.SetExclusiveMonitors`, then `Mem`). -/
@@ -595,7 +607,7 @@ its access, then `load` loads from the address (`AArch64.SetExclusiveMonitors`, 
     let addr := mem.eval s
     if s.mapped addr bytes then
       checkAlignment addr bytes (fun _unit => load addr (s.reserve ⟨addr, bytes, pair, mem.tagChecked⟩))
-    else exclusiveOutsideMemory)
+    else exclusiveOutsideMemoryAt addr)
 
 /-- `s` with each of the `n` bytes from `addr` that is in memory UNKNOWN, with no access: data that a
 store-exclusive leaves UNKNOWN (B2.12.5, or an UNKNOWN value it stores). Each moves to `unknownMem`, with
@@ -709,7 +721,7 @@ and C6.2.449 STXP, "Aborts and alignment" and Operation), without FEAT_LSE2:
     | .openAccess => open_
     | .exclusiveAccess r => marked r
     | .unknown r => .undefined fun kept : Bool => if kept then marked r else open_
-  if !s.mapped addr bytes then exclusiveOutsideMemory
+  if !s.mapped addr bytes then exclusiveOutsideMemoryAt addr
   else if addr % BitVec.ofNat 64 bytes != 0#64 then onMonitor (faultOr (checked fail)) misaligned
   else onMonitor (checked fail) aligned
 

@@ -281,7 +281,7 @@ of its choices of a `Bool`, found by extending a resolution whenever a run needs
 UNKNOWN values resolved to all zeros and to all ones (`runPair`). Since no instruction reads an UNKNOWN
 value, the two differ in exactly the bits UNKNOWN values decide, and those bits may take any value. A run
 in which an instruction may read one is an error of the whole, as is one with too many choices, one with
-an exclusive outside memory, which Kraken does not model (`exclusiveOutsideMemory`), and one with an
+an exclusive outside memory, which Kraken does not model (`exclusiveOutsideMemoryAt`), and one with an
 access outside the stack mapping: that is a rule of the harness, which maps only the stack, not of the
 model. -/
 def runOutcomes (exe : Executable) (init : MachineState) (until_ : MachineState → Bool) : Except String Outcomes := do
@@ -304,7 +304,7 @@ def runOutcomes (exe : Executable) (init : MachineState) (until_ : MachineState 
       if e == Kraken.Effects.noOutcomeLeft then todo ← extend (labelled ++ [·], branches)
       else if e == noBranchLeft then todo ← extend (labelled, branches ++ [·])
       else if e == readsUnknown || e.startsWith "more than" || e.startsWith outsideStackError ||
-        e == exclusiveOutsideMemoryError then throw e
+        e == exclusiveOutsideMemoryError || e == exclusiveTaggedError then throw e
       else unless found.errors.contains e do found := { found with errors := found.errors.push e }
   return found
 
