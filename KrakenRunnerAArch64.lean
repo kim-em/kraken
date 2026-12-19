@@ -244,6 +244,19 @@ def genChoice : GenM String := do
   let addr := s!"sub x{b}, sp, #{16 * (6 + (← nextNat 39))}"
   return "\n".intercalate ([addr] ++ (if off == 0 then [] else [s!"add x{c}, x{b}, #{off}"]) ++ [load, store])
 
+/-- `Effects.run`, with an access outside the stack mapping, the only memory the hardware harness maps,
+an error. That includes a required access that then loads or stores nothing, as a failing
+store-exclusive's. -/
+def runInStack (h : UInt64) : Effects → Except String MachineState
+  | .require_read_access p ok | .require_write_access p ok =>
+    if (stackLocation - stackSize.toUInt64).toNat ≤ p.lower.val ∧ p.upper.val ≤ stackLocation.toNat then
+      runInStack h (ok ())
+    else .error s!"Access outside the stack mapping at {p.lower.val}"
+  | .require_exec_access _ ok => runInStack h (ok ())
+  | @Kraken.Effects.undefined _ _ t cont => runInStack h (cont (t.from_hash h))
+  | .exclusive_pass cont => runInStack h (cont (Kraken.NondetSupportingType.from_hash h))
+  | e => e.run h
+
 def fuzzConfig : FuzzConfig MachineData StatusFlags StateSummary where
   initData := initData
   getStatus := (·.status)
@@ -255,7 +268,7 @@ def fuzzConfig : FuzzConfig MachineData StatusFlags StateSummary where
     return exe.withAddresses.map fun d : Kraken.Addressable Directive =>
       { d with directive := fun s p h =>
           let e := d.directive.interp s p (fun s => .done ⟨s, p.upper⟩) (fun _ _ => .unimplemented "jump")
-          (e.run h).toOption.map fun st => (st.data, e.deterministic) }
+          (runInStack h e).toOption.map fun st => (st.data, e.deterministic) }
   summarize := summarize
   genInstr := Kraken.AArch64.Print.instr <$> gen
   runAssembler := runAssembler
