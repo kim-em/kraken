@@ -115,8 +115,7 @@ partial def labelRefs : Expr → List String
 def undefinedLabelError : String := "A reference to a label that the program does not define is not predicted"
 
 /-- Fails, with `undefinedLabelError`, if an instruction of `prog` refers to a label that `prog` does not
-define: such as `_end`, which the runner adds after the program and which the hardware binary's linker
-defines elsewhere. -/
+define: such as `_end`, which the hardware binary's linker defines at the end of its data. -/
 def checkLabels (prog : Program) : IO Unit := do
   let defined := prog.filterMap fun | .label l => some l | _ => none
   for d in prog do
@@ -124,22 +123,18 @@ def checkLabels (prog : Program) : IO Unit := do
       if let some l := (labelRefs (toExpr i.operation)).find? (!defined.contains ·) then
         throw (.userError s!"{undefinedLabelError}: {l}")
 
-/-- The program of `asmCode` between the labels `_start` and `_end`, with no instruction that reads the PC
-(`checkLayout`) and no reference to a label it does not define (`checkLabels`), its initial state with registers `initRegs`, and its stopping condition, reaching
-`_end`. -/
+/-- The program of `asmCode`, with no instruction that reads the PC (`checkLayout`) and no reference to a
+label it does not define (`checkLabels`), its initial state with registers `initRegs` at its first
+instruction, and its stopping condition, reaching the address after its last. Those come from the
+layout, not from labels, which the program could define itself. -/
 def parseProgram (asmCode : String) (initRegs : Reg64s) :
     IO (Executable × MachineState × (MachineState → Bool)) := do
-  let stripped := Kraken.Parser.stripDirectives (_start ++ ":\n" ++ asmCode ++ "\n" ++ _end ++ ":\n")
-  let prog ← Kraken.AArch64.Parser.parse stripped
-  -- The program without the labels `_start` and `_end` around it.
-  let own := (prog.drop 1).dropLast
-  checkLayout own
-  checkLabels own
+  let prog ← Kraken.AArch64.Parser.parse (Kraken.Parser.stripDirectives asmCode)
+  checkLayout prog
+  checkLabels prog
   let exe := Program.fakeLayout prog
-  let some start := exe.labels.label? _start
-    | throw (.userError s!"Missing start label {_start}")
-  let endPc := exe.labels.label? _end
-  return (exe, ⟨{regs := initRegs, dmem := initStack stackLocation}, start⟩, fun s => some s.pc == endPc)
+  let endPc := exe.addrOf exe.program.length
+  return (exe, ⟨{regs := initRegs, dmem := initStack stackLocation}, exe.startAddr⟩, fun s => s.pc == endPc)
 
 /-- The error `e` of a run from `start` that ended at the instruction at `pc`. An UNDEFINED instruction's
 names its offset from `start`, for the harness to compare with the PC of the hardware's SIGILL, as it
