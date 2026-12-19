@@ -52,7 +52,9 @@ instruction reads are those it names, except those it only writes, and its impli
 (`krakenrunner_aarch64 --check-reads`, which `fuzz_aarch64.py` runs first, checks them against the
 semantics). A fault QEMU raises is an Alignment fault for a `SIGBUS` with `si_code` `BUS_ADRALN`, and a
 Data Abort (`Effects.data_abort`) for one with any other, and either only at the address Kraken's fault
-names (`si_addr`): an Alignment fault on the PC also raises `SIGBUS` with `BUS_ADRALN`. QEMU does not
+names (`si_addr`): an Alignment fault on the PC also raises `SIGBUS` with `BUS_ADRALN`. A `SIGILL` with
+`si_code` `ILL_ILLOPC` is an UNDEFINED instruction (`Effects.invalid_opcode`, `# Expected fault:
+undefined`), whose error names no address. QEMU does not
 report the faulting PC in user mode. `# QEMU CPU:` may
 then list several CPU models, and the test runs on each: the misaligned store-exclusives run on every
 QEMU model that implements the exclusives but not FEAT_LSE2.

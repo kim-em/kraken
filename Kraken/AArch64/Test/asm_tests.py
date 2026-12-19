@@ -353,13 +353,18 @@ def get_undefined_flags(path: Path) -> List[str]:
 # `si_code` of a misaligned access's SIGBUS (`<asm-generic/siginfo.h>`). QEMU reports it for an Alignment
 # fault, as for test_align_ldxr on cortex-a76.
 BUS_ADRALN = 1
+# `si_code` of an illegal opcode's SIGILL, which QEMU reports for `udf`.
+ILL_ILLOPC = 1
 
 # The faults a test may expect (`# Expected fault: <kind>`): QEMU's signal, which values of its `si_code`
-# fit, and the start of Kraken's error.
-FAULTS = {"alignment": (signal.SIGBUS, lambda code: code == BUS_ADRALN, "Data Abort: Alignment fault"),
+# fit, the start of Kraken's error, and whether that error names the access at QEMU's `si_addr`.
+FAULTS = {"alignment": (signal.SIGBUS, lambda code: code == BUS_ADRALN, "Data Abort: Alignment fault", True),
           # An external abort or an IMPLEMENTATION DEFINED MMU fault (`Effects.data_abort`), a SIGBUS
           # with any other `si_code`. QEMU has not been seen to raise one in these tests.
-          "data abort": (signal.SIGBUS, lambda code: code != BUS_ADRALN, "Data Abort on ")}
+          "data abort": (signal.SIGBUS, lambda code: code != BUS_ADRALN, "Data Abort on ", True),
+          # An UNDEFINED instruction (`Effects.invalid_opcode`). Its `si_addr` is the PC, which Kraken's
+          # error does not name.
+          "undefined": (signal.SIGILL, lambda code: code == ILL_ILLOPC, "#UD: Invalid opcode", False)}
 
 def kraken_fault_address(error: str) -> Optional[int]:
     """The address of the access that Kraken's fault `error` names (`... access at 0x...`)."""
@@ -369,18 +374,18 @@ def kraken_fault_address(error: str) -> Optional[int]:
 def qemu_faults(res: subprocess.CompletedProcess, qemu_sig: Callable[[], Tuple[int, int]],
                 errors: List[str]) -> List[str]:
     """The faults (`FAULTS`) that end QEMU's run `res`, with its signal's `si_code` and `si_addr` being
-    `qemu_sig()`, that one of Kraken's `errors` names at the same address. (An Alignment fault on the PC
-    also raises SIGBUS with `BUS_ADRALN`, at the PC.)"""
+    `qemu_sig()`, that one of Kraken's `errors` names, at the same address if it names one. (An Alignment
+    fault on the PC also raises SIGBUS with `BUS_ADRALN`, at the PC.)"""
     if res.returncode >= 0:
         return []
     code, addr = qemu_sig()
-    return [f for f, (sig, fits, msg) in FAULTS.items() if res.returncode == -sig and fits(code) and
-            any(msg in e and kraken_fault_address(e) == addr for e in errors)]
+    return [f for f, (sig, fits, msg, located) in FAULTS.items() if res.returncode == -sig and fits(code) and
+            any(msg in e and (not located or kraken_fault_address(e) == addr) for e in errors)]
 
 def test_file_fault(path: Path, fault: str, cpu: Optional[str], bin_file: Path, qemu_bin: str,
                     tmp_dir: Path, iterations: int, base_seed: int) -> Tuple[bool, str]:
     """Checks that QEMU and Kraken both end the test in the fault `fault`."""
-    sig, _, kraken_msg = FAULTS[fault]
+    sig, _, kraken_msg, _ = FAULTS[fault]
     rng = random.Random(base_seed)
     for iter_idx in range(1, iterations + 1):
         init_regs = generate_random_regs(rng)
