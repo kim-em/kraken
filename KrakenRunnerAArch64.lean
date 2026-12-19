@@ -111,17 +111,20 @@ def outsideStack (p : Std.Rco Kraken.AddressBound) : Option String :=
   if (stackLocation - stackSize.toUInt64).toNat ≤ p.lower.val ∧ p.upper.val ≤ stackLocation.toNat then none
   else some s!"{outsideStackError} at {p.lower.val}"
 
-/-- `Effects.run`, with an access outside the stack mapping an error. That includes a required access
-that then loads or stores nothing, as a failing store-exclusive's. -/
-def runInStack (h : UInt64) : Effects → Except String MachineState
+/-- The results of `Effects.run`, with an access outside the stack mapping an error, one for each
+resolution of the labelled outcomes and the choices of a `Bool`, with the other choices resolved by
+`h`. An access outside the stack mapping is an error even when nothing is then loaded or stored. -/
+def resolutions (h : UInt64) : Effects → List (Except String MachineState)
   | .require_read_access p ok | .require_write_access p ok =>
     match outsideStack p with
-    | some e => .error e
-    | none => runInStack h (ok ())
-  | .require_exec_access _ ok => runInStack h (ok ())
-  | @Kraken.Effects.undefined _ _ t cont => runInStack h (cont (t.from_hash h))
-  | .exclusive_pass cont => runInStack h (cont (Kraken.NondetSupportingType.from_hash h))
-  | e => e.run h
+    | some e => [.error e]
+    | none => resolutions h (ok ())
+  | .require_exec_access _ ok => resolutions h (ok ())
+  | @Kraken.Effects.undefined _ _ t cont =>
+    if t.enumerated then resolutions h (cont (t.from_hash 0)) ++ resolutions h (cont (t.from_hash (-1)))
+    else resolutions h (cont (t.from_hash h))
+  | .exclusive_pass cont => resolutions h (cont false) ++ resolutions h (cont true)
+  | e => [e.run h]
 
 /-- How a run resolves its choices: the outcomes of its labelled store-exclusives (`exclusive_pass`) and
 of its choices of a `Bool` (`undefined` of an `enumerated` type), each in order, and the hash that
@@ -134,7 +137,7 @@ structure Resolution where
 /-- The error of a choice of a `Bool` reached with no branch left (`Resolution.run`). -/
 def noBranchLeft : String := "No branch left for a choice"
 
-/-- `runInStack`, resolving the choices by `r`: the final state, what is left of `r`, and the spans
+/-- `Effects.run`, with an access outside the stack mapping an error, resolving the choices by `r`: the final state, what is left of `r`, and the spans
 read, as `[lower, upper)`. -/
 def Resolution.run (r : Resolution) (reads : List (Nat × Nat)) :
     Effects → Except String (MachineState × Resolution × List (Nat × Nat))
@@ -463,7 +466,12 @@ def fuzzConfig : FuzzConfig MachineData StatusFlags StateSummary where
     return exe.withAddresses.map fun d : Kraken.Addressable Directive =>
       { d with directive := fun s p h =>
           let e := d.directive.interp s p (fun s => .done ⟨s, p.upper⟩) (fun _ _ => .unimplemented "jump")
-          (runInStack h e).toOption.map fun st => (st.data, e.deterministic) }
+          -- A step whose resolutions differ is not deterministic, whatever `h`.
+          match resolutions h e with
+          | r :: rs => if rs.all (·.toOption.map (·.data) == r.toOption.map (·.data)) then
+              r.toOption.map fun st => (st.data, e.deterministic)
+            else none
+          | [] => none }
   summarize := summarize
   genInstr := Kraken.AArch64.Print.instr <$> gen
   runAssembler := runAssembler
