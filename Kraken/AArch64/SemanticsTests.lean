@@ -295,8 +295,9 @@ private def exclusive : MachineData := {
             X4 := 0x1004, X5 := 0x1800, SP := 0x1000 },
   dmem := (List.replicate 0x900 0xee).At 0x1000 }
 
+/-- The `n` bytes from `addr`, each UNKNOWN one as the state holds it (`MachineData.unknownMem`). -/
 private def bytesAt (s : MachineData) (addr : BitVec 64) (n : Nat) : List UInt8 :=
-  (Mem.loadBytes s.dmem addr n).getD []
+  (Mem.loadBytes (s.dmem.union s.unknownMem) addr n).getD []
 
 private def unknowns (n : Nat) : List Event := List.replicate n .unknown
 
@@ -409,6 +410,36 @@ within the reservation, so it is never rejected early. -/
     es == .choice false :: .write 0x1000 0x1004 :: unknowns 9 &&
     bytesAt s 0x1000 9 == List.replicate 8 byte ++ [0xee] && s.regs.X0 == status && s.excl == .openAccess
   | _ => false
+
+/-! The UNKNOWN bytes leave `dmem` for `unknownMem`. A load of one takes a fresh UNKNOWN value, whatever the
+state holds and whatever an earlier load took, and leaves it UNKNOWN; a store makes it known again. -/
+
+private def mismatched : MachineData :=
+  match paths 0 (runOp (.STXR .W0 .W2 ⟨.X1⟩) (exclusive.reserve ⟨0x1000, 8, false⟩)) with
+  | [_, (_, .ok s)] => s
+  | _ => exclusive
+
+#guard (List.range 8).all fun i =>
+  let a := 0x1000 + BitVec.ofNat 64 i
+  !mismatched.dmem.contains a && mismatched.unknownMem.get? a == some 0
+
+#guard match paths 0 (runOp (.LDR .X5 (.addr { base := .X4, off := 0 })) mismatched) with
+  | [(es, .ok s)] =>
+    es == .read 0x1004 0x100c :: unknowns 4 && s.regs.X5 == 0xeeeeeeee00000000 &&
+    s.unknownMem == mismatched.unknownMem
+  | _ => false
+
+#guard [((0 : UInt64), (0 : UInt64)), (-1, 0xffffffffffffffff)].all fun (u, v) =>
+  match (runOp (.LDAR .X5 ⟨.X1⟩) mismatched).run u with
+  | .ok s => s.data.regs.X5 == v
+  | .error _ => false
+
+#guard match (runOp (.STR .X2 { base := .X1, off := 0 }) mismatched).run 0 with
+  | .ok s => s.data.unknownMem.isEmpty && bytesAt s.data 0x1000 8 == List.replicate 8 0x11 &&
+    match paths 0 (runOp (.LDAR .X5 ⟨.X1⟩) s.data) with
+    | [([.read 0x1000 0x1008], .ok s')] => s'.regs.X5 == 0x1111111111111111
+    | _ => false
+  | .error _ => false
 
 /-! Another address, in the granule or not: the data of the load-exclusive's access and of the
 store-exclusive's is UNKNOWN, each at its own size, and so are the status and the monitor, which is Open or

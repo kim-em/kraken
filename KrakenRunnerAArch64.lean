@@ -60,7 +60,7 @@ def summarize (s : MachineData) : StateSummary :=
              ("x24", r.X24), ("x25", r.X25), ("x26", r.X26), ("x27", r.X27),
              ("x28", r.X28), ("x29", r.X29), ("x30", r.X30), ("sp", r.SP)],
     flags := [("n", f.n), ("z", f.z), ("c", f.c), ("v", f.v)],
-    mem := readStack stackLocation s.dmem }
+    mem := readStack stackLocation (s.dmem.union s.unknownMem) }
 
 def initData : MachineData := {regs := {SP := stackLocation}, dmem := initStack stackLocation}
 

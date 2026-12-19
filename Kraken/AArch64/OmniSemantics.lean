@@ -29,15 +29,15 @@ access, with status 1, and opens the monitor in both. -/
     (post : MachineState → Prop)
     (hsp : mem.base = .SP → s.regs.SP.toBitVec % 16#64 = 0#64)
     (hexcl : s.excl = .exclusiveAccess ⟨mem.eval s, bytes, pair⟩)
-    (halign : mem.eval s % BitVec.ofNat 64 bytes = 0#64) (hmem : (Mem.loadInt s.dmem (mem.eval s) bytes).isSome) :
+    (halign : mem.eval s % BitVec.ofNat 64 bytes = 0#64) (hmem : s.mapped (mem.eval s) bytes) :
     (mem.interpStoreExclusive s status bytes pair v next).All post ↔
-      ({ s with excl := .openAccess, dmem := Mem.storeInt s.dmem (mem.eval s) bytes v.toInt }.setRegOrZr
+      (({ s with excl := .openAccess }.write (mem.eval s) (Int.toBytes bytes v.toInt)).setRegOrZr
           status 0#32 next).All post ∧
         ({ s with excl := .openAccess }.setRegOrZr status 1#32 next).All post := by
   rw [BaseAddrExpr.interpStoreExclusive, BaseAddrExpr.checkSPAlignment_ok mem s _ hsp,
     MachineData.storeExclusiveAt]
-  obtain ⟨i, hi⟩ := Option.isSome_iff_exists.mp hmem
-  simp only [hexcl, halign, hi, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, MachineData.checkStore,
+  have hmem' : ({ s with excl := .openAccess } : MachineData).mapped (mem.eval s) bytes := hmem
+  simp only [hexcl, halign, hmem', bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, MachineData.checkStore,
     Kraken.Effects.All_require_write_access, Kraken.Effects.All, Access.forall, Bool.forall_bool,
     and_self, and_comm]
 

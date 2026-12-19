@@ -243,6 +243,11 @@ structure MachineData where -- does not include code or program position
   allows, `exclusive_pass`'s `false` for an exact match among them. -/
   excl : Monitor := .openAccess
   dmem : DataMem := ∅
+  /-- The bytes of memory whose values are UNKNOWN (B2.12.5, after a mismatched store-exclusive), which
+  are not in `dmem`. Each holds one of its values, which a final state shows, but an UNKNOWN value may
+  differ from one read to the next, so each load of the byte takes a fresh one (`MachineData.load`). A
+  store makes it known again (`MachineData.write`). -/
+  unknownMem : DataMem := ∅
   deriving Repr, BEq, DecidableEq
 
 open Kraken (NondetSupportingType require_access)
@@ -277,6 +282,25 @@ def RegOrZr.interp {w} (r : RegOrZr w) (s : MachineData) (_ : Std.Rco Int64)
   (ret : w.type → MachineData → Effects) : Effects :=
   ret (s.regs.getRegOrZr r) s
 
+/-- Whether each of the `n` bytes from `addr` is in memory, known (`dmem`) or UNKNOWN (`unknownMem`). -/
+def MachineData.mapped (s : MachineData) (addr : BitVec 64) (n : Nat) : Bool :=
+  (List.range n).all fun i => let a := addr + .ofNat 64 i; s.dmem.contains a || s.unknownMem.contains a
+
+/-- The `n` bytes from `addr`, each of them in memory (`mapped`): a fresh UNKNOWN value, an `undefined`
+choice, for each UNKNOWN one. -/
+@[kstep] def MachineData.readBytes (s : MachineData) (addr : BitVec 64) : Nat → (List UInt8 → Effects) → Effects
+  | 0, k => k []
+  | n + 1, k =>
+    let rest (b : UInt8) := s.readBytes (addr + 1) n fun bs => k (b :: bs)
+    match s.dmem.get? addr with
+    | .some b => rest b
+    | .none => .undefined fun b : BitVec 8 => rest ⟨b⟩
+
+/-- `s` with the bytes `bs` stored from `addr`, each of them known. -/
+def MachineData.write (s : MachineData) (addr : BitVec 64) (bs : List UInt8) : MachineData :=
+  { s with dmem := Mem.storeBytes s.dmem addr bs,
+           unknownMem := (List.range bs.length).foldl (fun m i => m.erase (addr + .ofNat 64 i)) s.unknownMem }
+
 -- Since MMIO can cause devices to do arbitrary actions, a load might actually
 -- *modify* memory. For instance:
 -- A TEST instruction might load a flag from an MMIO address and bitwise-and it with
@@ -295,14 +319,18 @@ def MachineData.load
   require_access require_read_access addr (UInt64.ofNat w.bytes) (fun _unit =>
     match Mem.loadInt s.dmem addr w.bytes with
     | .some i => ret (.ofInt _ i) s
-    | .none => nonmem_load s.dmem addr w.bits (fun v dmem => ret v { s with dmem }))
+    | .none =>
+      if s.mapped addr w.bytes then s.readBytes addr w.bytes fun bs => ret (.ofInt _ (Int.ofBytes bs)) s
+      else nonmem_load s.dmem addr w.bits (fun v dmem => ret v { s with dmem }))
 
 def MachineData.store (s : MachineData) (addr : BitVec 64) {w : MemWidth} (v : w.type) (ret: MachineData → Effects) : Effects :=
   require_access require_write_access addr (UInt64.ofNat w.bytes) (fun _unit =>
     match Mem.loadInt s.dmem addr w.bytes with
     | .some _ =>
         ret { s with dmem := Mem.storeInt s.dmem addr w.bytes v.toInt }
-    | .none => nonmem_store s.dmem addr v (fun dmem' => ret { s with dmem := dmem' }))
+    | .none =>
+      if s.mapped addr w.bytes then ret (s.write addr (Int.toBytes w.bytes v.toInt))
+      else nonmem_store s.dmem addr v (fun dmem' => ret { s with dmem := dmem' }))
 
 open Kraken (Labels label!)
 @[kstep] def ConstExpr.interp! [Labels] : ConstExpr → Std.Rco Int64 → Int64
@@ -520,37 +548,30 @@ address (`AArch64.SetExclusiveMonitors`, then `Mem`). -/
       load addr (s.reserve ⟨addr, bytes, pair⟩)))
 
 /-- The validity of a store of `bytes` bytes at `addr`, as a permission check with nothing stored: the
-write permission for the span, then the presence of every byte in `dmem`. A span outside `dmem` is the
-store of `v` to a device (`nonmem_store`), continued by `device`. -/
+write permission for the span, then the presence of every byte in memory (`mapped`). A span outside it is
+the store of `v` to a device (`nonmem_store`), continued by `device`. -/
 @[kstep] def MachineData.checkStore (s : MachineData) (addr : BitVec 64) (bytes : Nat) {n : Nat} (v : BitVec n)
     (valid : Unit → Effects) (device : DataMem → Effects) : Effects :=
   require_access require_write_access addr (UInt64.ofNat bytes) (fun _unit =>
-    match Mem.loadInt s.dmem addr bytes with
-    | .some _ => valid ()
-    | .none => nonmem_store s.dmem addr v device)
+    if s.mapped addr bytes then valid () else nonmem_store s.dmem addr v device)
 
-/-- `n` UNKNOWN bytes: an `undefined` choice of each. -/
-@[kstep] def undefinedBytes : Nat → (List UInt8 → Effects) → Effects
-  | 0, k => k []
-  | n + 1, k => .undefined fun b : BitVec 8 => undefinedBytes n fun bs => k (⟨b⟩ :: bs)
+/-- `s` with each of the `n` bytes from `addr` that is in memory UNKNOWN, with no access: data that a
+mismatched store-exclusive leaves UNKNOWN beyond its own bytes (B2.12.5). Each moves to `unknownMem`, with
+one of its values there, an `undefined` choice. -/
+@[kstep] def MachineData.unknownAt (s : MachineData) (addr : BitVec 64) : Nat → (MachineData → Effects) → Effects
+  | 0, k => k s
+  | n + 1, k =>
+    if s.mapped addr 1 then .undefined fun b : BitVec 8 =>
+      { s with dmem := s.dmem.erase addr, unknownMem := s.unknownMem.insert addr ⟨b⟩ }.unknownAt (addr + 1) n k
+    else s.unknownAt (addr + 1) n k
 
-/-- A store of `n` UNKNOWN bytes at `addr`, after its write permission. Outside `dmem` it is an UNKNOWN
-store to a device. -/
+/-- A store of `n` UNKNOWN bytes at `addr`, after its write permission (`unknownAt`). Outside memory it is
+an UNKNOWN store to a device. -/
 @[kstep] def MachineData.unknownStore (s : MachineData) (addr : BitVec 64) (n : Nat) (k : MachineData → Effects) :
     Effects :=
   require_access require_write_access addr (UInt64.ofNat n) (fun _unit =>
-    match Mem.loadInt s.dmem addr n with
-    | .some _ => undefinedBytes n fun bs => k { s with dmem := Mem.storeBytes s.dmem addr bs }
-    | .none => .undefined fun v : BitVec (8 * n) => nonmem_store s.dmem addr v fun dmem => k { s with dmem })
-
-/-- `s` with each of the `n` bytes from `addr` that is in `dmem` UNKNOWN, with no access: data that a
-mismatched store-exclusive leaves UNKNOWN beyond its own bytes (B2.12.5). -/
-@[kstep] def MachineData.unknownAt (s : MachineData) (addr : BitVec 64) : Nat → (MachineData → Effects) → Effects
-  | 0, k => k s
-  | n + 1, k => match Mem.loadInt s.dmem addr 1 with
-    | .some _ => .undefined fun b : BitVec 8 =>
-      { s with dmem := Mem.storeBytes s.dmem addr [⟨b⟩] }.unknownAt (addr + 1) n k
-    | .none => s.unknownAt (addr + 1) n k
+    if s.mapped addr n then s.unknownAt addr n k
+    else .undefined fun v : BitVec (8 * n) => nonmem_store s.dmem addr v fun dmem => k { s with dmem })
 
 /-- A store-exclusive of the value `v`, of `bytes` bytes (of a pair of registers if `pair`), at `addr`,
 after the check of `sp` (`BaseAddrExpr.interpStoreExclusive`). It writes its status to `status`: 0 if it
@@ -588,7 +609,8 @@ and Operation), without FEAT_LSE2:
    of it. The only access is the store-exclusive's own, so only its bytes require the write permission
    (`unknownStore`). The load-exclusive's bytes beyond them become UNKNOWN where they are in memory,
    without an access (`unknownAt`), even if they are not writable: that excludes no outcome Arm
-   permits. Every other outcome opens the monitor. -/
+   permits. UNKNOWN bytes stay UNKNOWN until stored to, each load of one taking a fresh value
+   (`MachineData.unknownMem`). Every other outcome opens the monitor. -/
 @[kstep] def MachineData.storeExclusiveAt (s : MachineData) (addr : BitVec 64) (status : RegOrZr .W32)
     (bytes : Nat) (pair : Bool) {n : Nat} (v : BitVec n) (next : MachineData → Effects) : Effects :=
   let monitor := s.excl
@@ -605,7 +627,7 @@ and Operation), without FEAT_LSE2:
     if r.addr.toNat ≤ addr.toNat && addr.toNat + bytes ≤ r.addr.toNat + r.bytes then other
     else .undefined fun reject : Bool =>
       if reject then { s with excl := .exclusiveAccess r }.setRegOrZr status 1#32 next else other
-  let pass := { s with dmem := Mem.storeInt s.dmem addr bytes v.toInt }.setRegOrZr status 0#32 next
+  let pass := (s.write addr (Int.toBytes bytes v.toInt)).setRegOrZr status 0#32 next
   let device := fun dmem => { s with dmem }.setRegOrZr status 0#32 next
   -- After a mismatch with `r`: the monitor UNKNOWN after another address, else Open.
   let after (r : Reservation) : Monitor := if r.addr = addr then .openAccess else .unknown r
