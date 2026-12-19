@@ -1275,6 +1275,12 @@ info: ⸨prog|
   ⟨.W64, .ADD_e .X0 .X1 (.imm { imm := .hi12 (.add (.sym .tprel "tv") (.int64 16)), shift := .S12 })⟩
 #guard ⸨instr| add x0, x0, :tprel_lo12_nc:tv-8 ⸩ ==
   ⟨.W64, .ADD_e .X0 .X0 (.imm { imm := .lo12 (.sub (.sym .tprel "tv") (.int64 8)), shift := .S0 })⟩
+#guard ⸨instr| add x0, x0, :tprel_lo12_nc:tv+0b101 ⸩ == ⸨instr| add x0, x0, :tprel_lo12_nc:tv+5 ⸩
+#guard ⸨instr| add x0, x0, :tprel_lo12_nc:tv+0X1F ⸩ == ⸨instr| add x0, x0, :tprel_lo12_nc:tv+31 ⸩
+#guard ⸨instr| add x0, x0, :tprel_lo12_nc:tv-0x7fffffffffffffff ⸩ ==
+  ⟨.W64, .ADD_e .X0 .X0 (.imm { imm := .lo12 (.sub (.sym .tprel "tv") (.int64 Int64.maxValue)), shift := .S0 })⟩
+#guard ⸨instr| add sp, sp, :tprel_lo12_nc:tv+8 ⸩ ==
+  ⟨.W64, .ADD_e .SP .SP (.imm { imm := .lo12 (.add (.sym .tprel "tv") (.int64 8)), shift := .S0 })⟩
 
 -- Test: initial-exec TLS
 /--
@@ -1703,6 +1709,106 @@ local elab "elabAArch64% " s:str : term => elabAArch64 s.getString
 /-- error: addends are only supported on :tprel_hi12: and :tprel_lo12_nc:, not on :lo12: -/
 #guard_msgs in
 #check ⸨prog| add x0, x0, :lo12:main+8 ⸩
+
+/-- error: :tprel_hi12: must be shifted with lsl #12 -/
+#guard_msgs in
+#check ⸨prog| add x1, x1, :tprel_hi12:tv+8, lsl #0 ⸩
+
+/-- error: relocation modifiers and labels cannot be shifted with lsl in immediate operands -/
+#guard_msgs in
+#check ⸨prog| add x1, x1, :tprel_lo12_nc:tv+8, lsl #0 ⸩
+
+/-- error: relocation modifiers and labels cannot be shifted with lsl in immediate operands -/
+#guard_msgs in
+#check ⸨prog| add x1, x1, :tprel_lo12_nc:tv+8, lsl #12 ⸩
+
+/-- error: :tprel_hi12: is only supported in the immediate of add -/
+#guard_msgs in
+#check ⸨prog| adrp x0, :tprel_hi12:tv+8 ⸩
+
+/-- error: :tprel_hi12: is only supported in the immediate of add -/
+#guard_msgs in
+#check ⸨prog| adrp x0, :tprel_hi12:tv ⸩
+
+/-- error: :tprel_lo12_nc: is only supported in the immediate of add -/
+#guard_msgs in
+#check ⸨prog| sub x0, x1, :tprel_lo12_nc:tv+8 ⸩
+
+/-- error: :tprel_hi12: is only supported in the immediate of add -/
+#guard_msgs in
+#check ⸨prog| sub x0, x1, :tprel_hi12:tv, lsl #12 ⸩
+
+/-- error: :tprel_lo12_nc: is only supported in the immediate of add -/
+#guard_msgs in
+#check ⸨prog| adds x0, x1, :tprel_lo12_nc:tv ⸩
+
+/-- error: :tprel_lo12_nc: is only supported in the immediate of add -/
+#guard_msgs in
+#check ⸨prog| cmn x1, :tprel_lo12_nc:tv ⸩
+
+/-- error: :tprel_lo12_nc: is only supported in the immediate of add -/
+#guard_msgs in
+#check ⸨prog| ldr x0, [x1, :tprel_lo12_nc:tv+8] ⸩
+
+/-- error: :tprel_lo12_nc: is only supported in the immediate of add -/
+#guard_msgs in
+#check ⸨prog| ldr x0, [x1, :tprel_lo12_nc:tv] ⸩
+
+/-- error: unsupported addend literal 0x0_0_1_0: use a decimal, octal, 0x or 0b literal without `_` -/
+#guard_msgs in
+#check ⸨prog| add x0, x0, :tprel_lo12_nc:tv+0x0_0_1_0 ⸩
+
+/-- error: unsupported addend literal 1_0: use a decimal, octal, 0x or 0b literal without `_` -/
+#guard_msgs in
+#check ⸨prog| add x0, x0, :tprel_lo12_nc:tv+1_0 ⸩
+
+/-- error: unsupported addend literal 08: use a decimal, octal, 0x or 0b literal without `_` -/
+#guard_msgs in
+#check ⸨prog| add x0, x0, :tprel_lo12_nc:tv+08 ⸩
+
+/-- error: unsupported addend literal 0o17: use a decimal, octal, 0x or 0b literal without `_` -/
+#guard_msgs in
+#check ⸨prog| add x0, x0, :tprel_lo12_nc:tv+0o17 ⸩
+
+/-- error: addend 9223372036854775808 out of range: it must be below 2^63 -/
+#guard_msgs in
+#check ⸨prog| add x0, x0, :tprel_lo12_nc:tv+0x8000000000000000 ⸩
+
+/-- error: addend 9223372036854775808 out of range: it must be below 2^63 -/
+#guard_msgs in
+#check ⸨prog| add x0, x0, :tprel_lo12_nc:tv-0x8000000000000000 ⸩
+
+/-- error: addend 18446744073709551615 out of range: it must be below 2^63 -/
+#guard_msgs in
+#check ⸨prog| add x0, x0, :tprel_lo12_nc:tv+0xffffffffffffffff ⸩
+
+/-- error: unsupported addend: `--` after it is a comment, not two minus signs as in GNU as -/
+#guard_msgs in
+#check ⸨prog| add x0, x0, :tprel_lo12_nc:tv-8--1
+⸩
+
+/-- error: unsupported `--` (GNU as reads it as two minus signs): add x0, x0, :tprel_lo12_nc:tv-8 --1 -/
+#guard_msgs in
+#check elabAArch64% "add x0, x0, :tprel_lo12_nc:tv-8 --1"
+
+-- A comment after an addend, from `//` in an assembly string.
+#guard (elabAArch64% "add x0, x0, :tprel_lo12_nc:tv+8 // comment" : List Directive) ==
+  ⸨prog| add x0, x0, :tprel_lo12_nc:tv+8 ⸩
+#guard (elabAArch64% "add x0, x0, :tprel_lo12_nc:tv+8// comment" : List Directive) ==
+  ⸨prog| add x0, x0, :tprel_lo12_nc:tv+8 ⸩
+
+-- Expressions in the addend are refused.
+/-- error: <input>:1:30: expected numeral -/
+#guard_msgs in
+#check elabAArch64% "add x0, x0, :tprel_lo12_nc:tv+-8"
+
+/-- error: <input>:1:30: expected numeral -/
+#guard_msgs in
+#check elabAArch64% "add x0, x0, :tprel_lo12_nc:tv+(1<<3)"
+
+/-- error: <input>:1:31: unexpected element -/
+#guard_msgs in
+#check elabAArch64% "add x0, x0, :tprel_lo12_nc:tv+8+1"
 
 /-- error: unknown relocation modifier: tprel_lo12 -/
 #guard_msgs in

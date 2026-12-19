@@ -72,12 +72,13 @@ end
 -- ============================================================================
 
 /-- Replace line comments introduced by `marker` with Lean `--` comments, so that they are preserved
-    as trivia in the parsed `Syntax`. -/
+    as trivia in the parsed `Syntax`. A space precedes each `--`, so that a comment never directly
+    follows a token (see `Kraken.AArch64.Parser.elabAddend`). -/
 public def replaceLineComments (marker : String) (input : String) : String :=
   "\n".intercalate <| input.splitOn "\n" |>.map fun line =>
     match line.splitOn marker with
     | [] => ""
-    | code :: rest => if rest.isEmpty then code else code ++ "--" ++ marker.intercalate rest
+    | code :: rest => if rest.isEmpty then code else code ++ " --" ++ marker.intercalate rest
 
 /-- Drop assembler directives (lines starting with `.`, other than labels such as `.LBB0_1:` and the
     AArch64 `.tlsdesccall`, which is part of a `blr`), which Kraken does not model, so that

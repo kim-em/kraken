@@ -69,6 +69,7 @@ def corpus : List String := [
   "adrp x0, :got:foo", "ldr x0, [x0, :got_lo12:foo]", "str x1, [x0, :got_lo12:foo]",
   "add x0, x1, :tprel_hi12:tv, lsl #12", "add w0, w0, :tprel_lo12_nc:tv",
   "add x0, x1, :tprel_hi12:tv+16, lsl #12", "add x0, x0, :tprel_lo12_nc:tv-8",
+  "add sp, sp, :tprel_lo12_nc:tv+0", "add x0, x0, :tprel_lo12_nc:tv-9223372036854775807",
   "adrp x0, :gottprel:tv", "ldr x0, [x0, :gottprel_lo12:tv]",
   "adrp x0, :tlsdesc:tv", "ldr x1, [x0, :tlsdesc_lo12:tv]", "add x0, x0, :tlsdesc_lo12:tv",
   ".tlsdesccall tv\nblr x1",

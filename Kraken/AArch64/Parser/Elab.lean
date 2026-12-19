@@ -703,13 +703,17 @@ def elabLabel (stx : TSyntax `aarch64_label) : TermElabM Expr := withRef stx do
     `:pg_hi21:` and `:lo12:` of the label, or the page (`pg_hi21`), low 12 bits (`lo12`) or bits
     [23:12] (`hi12`) of a `SymModifier` value of the symbol. An addend, `ConstExpr.add` or
     `ConstExpr.sub` of an integer (`:tprel_hi12:sym+8`), is admitted only by the local-exec operators,
-    whose relocations take bits of `TPREL(S+A)` (AAELF64). -/
-def elabRelocation (stx : TSyntax `aarch64_ident) (lbl : Expr) (addend? : Option (Name × Expr) := none) :
-    TermElabM Expr := withRef stx do
+    whose relocations take bits of `TPREL(S+A)` (AAELF64). The local-exec operators are admitted only
+    where `tprel` (the immediate of `add`, the only instruction whose relocations, TLSLE_ADD_TPREL_HI12
+    and _LO12_NC, Kraken models). -/
+def elabRelocation (stx : TSyntax `aarch64_ident) (lbl : Expr) (addend? : Option (Name × Expr) := none)
+    (tprel : Bool := false) : TermElabM Expr := withRef stx do
   let label := mkApp (mkConst ``ConstExpr.label) lbl
   let sym (m : SymModifier) := mkApp2 (mkConst ``ConstExpr.sym) (toExpr m) lbl
   let name := (← getAsmIdent stx).toLower
-  let tprel ← match addend? with
+  if (name == "tprel_hi12" || name == "tprel_lo12_nc") && !tprel then
+    throwError ":{name}: is only supported in the immediate of add"
+  let tprelSym ← match addend? with
     | none => pure (sym .tprel)
     | some (op, a) =>
       unless name == "tprel_hi12" || name == "tprel_lo12_nc" do
@@ -724,13 +728,37 @@ def elabRelocation (stx : TSyntax `aarch64_ident) (lbl : Expr) (addend? : Option
   | "gottprel_lo12"  => pure (mkApp (mkConst ``ConstExpr.lo12) (sym .gottprel))
   | "tlsdesc"        => pure (mkApp (mkConst ``ConstExpr.pg_hi21) (sym .tlsdesc))
   | "tlsdesc_lo12"   => pure (mkApp (mkConst ``ConstExpr.lo12) (sym .tlsdesc))
-  | "tprel_hi12"     => pure (mkApp (mkConst ``ConstExpr.hi12) tprel)
-  | "tprel_lo12_nc"  => pure (mkApp (mkConst ``ConstExpr.lo12) tprel)
+  | "tprel_hi12"     => pure (mkApp (mkConst ``ConstExpr.hi12) tprelSym)
+  | "tprel_lo12_nc"  => pure (mkApp (mkConst ``ConstExpr.lo12) tprelSym)
   | name             => throwError "unknown relocation modifier: {name}"
 
-/-- The magnitude of a relocation addend, an `Expr` of type `ConstExpr`, checking the 64-bit range. -/
+/-- Whether `s` is an integer literal that GNU as reads as Lean does (`getAsmNat`): decimal, octal
+    with a leading `0`, hexadecimal `0x`/`0X` or binary `0b`/`0B`. Lean also reads digit separators
+    (`0x0_0_1_0` is `16`, where GNU as reads `0x100000000`), `0o` octal, and decimal digits after a
+    leading `0` (`08`, an error in GNU as). -/
+def isGnuIntLiteral (s : String) : Bool :=
+  let hex (c : Char) := c.isDigit || ('a' ≤ c && c ≤ 'f') || ('A' ≤ c && c ≤ 'F')
+  match s.toList with
+  | '0' :: x :: ds@(_ :: _) =>
+    if x == 'x' || x == 'X' then ds.all hex
+    else if x == 'b' || x == 'B' then ds.all (· ∈ ['0', '1'])
+    else (x :: ds).all (fun c => '0' ≤ c && c ≤ '7')
+  | '0' :: [x] => '0' ≤ x && x ≤ '7'
+  | ds@(_ :: _) => ds.all Char.isDigit
+  | [] => false
+
+/-- The magnitude of a relocation addend, an `Expr` of type `ConstExpr`. It must be below `2^63`, so
+    that the `ConstExpr.add` or `ConstExpr.sub` of it is the ELF addend, and prints back as written. -/
 def elabAddend (n : TSyntax `num) : TermElabM Expr := withRef n do
-  return toExpr (ConstExpr.int64 (← _root_.Int64.ofNatNoOverflow (getAsmNat n)))
+  let some s := n.raw.isLit? numLitKind | throwError "expected an addend"
+  -- GNU as reads `tv-8--1` as `tv-7`, and Lean as `tv-8` and a comment.
+  if n.raw.getTrailing?.any (·.toString.startsWith "--") then
+    throwError "unsupported addend: `--` after it is a comment, not two minus signs as in GNU as"
+  unless isGnuIntLiteral s do
+    throwError "unsupported addend literal {s}: use a decimal, octal, 0x or 0b literal without `_`"
+  let a := getAsmNat n
+  unless a < 2 ^ 63 do throwError "addend {a} out of range: it must be below 2^63"
+  return toExpr (ConstExpr.int64 (Int64.ofNat a))
 
 /-- The relocation operator of an `aarch64_const` (`tprel_hi12` in `:tprel_hi12:sym+8`), if any. -/
 def relocModifier? (stx : TSyntax `aarch64_const) : TermElabM (Option String) := do
@@ -744,19 +772,19 @@ def relocModifier? (stx : TSyntax `aarch64_const) : TermElabM (Option String) :=
 /-- Elaborate an `aarch64_const` into an `Expr` of type `ConstExpr`, validating integer immediates with
     `check` (symbols, relocations and antiquoted constants `❰t❱` are left to the assembler). An immediate,
     including an antiquoted one, is an integer constant (see `elabImmConst`). -/
-def elabConst (stx : TSyntax `aarch64_const) (check : Int64 → Except String Unit := fun _ => .ok ()) :
-    TermElabM Expr := withRef stx do
+def elabConst (stx : TSyntax `aarch64_const) (check : Int64 → Except String Unit := fun _ => .ok ())
+    (tprel : Bool := false) : TermElabM Expr := withRef stx do
   match stx with
   | `(aarch64_const| ❰ $t ❱) =>
     elabAntiquot t (mkConst ``ConstExpr)
   | `(aarch64_const| $i:aarch64_imm) =>
     elabImmConst i check
   | `(aarch64_const| $[#]? : $modifier:aarch64_ident : $sym:aarch64_label) =>
-    elabRelocation modifier (← elabLabel sym)
+    elabRelocation modifier (← elabLabel sym) (tprel := tprel)
   | `(aarch64_const| $[#]? : $modifier:aarch64_ident : $sym:aarch64_label + $n:num) =>
-    elabRelocation modifier (← elabLabel sym) (``ConstExpr.add, ← elabAddend n)
+    elabRelocation modifier (← elabLabel sym) (``ConstExpr.add, ← elabAddend n) tprel
   | `(aarch64_const| $[#]? : $modifier:aarch64_ident : $sym:aarch64_label - $n:num) =>
-    elabRelocation modifier (← elabLabel sym) (``ConstExpr.sub, ← elabAddend n)
+    elabRelocation modifier (← elabLabel sym) (``ConstExpr.sub, ← elabAddend n) tprel
   | `(aarch64_const| $id:aarch64_ident) =>
     return toExpr (ConstExpr.label (← getAsmIdent id))
   | _ => throwError "invalid constant expression"
@@ -902,13 +930,14 @@ def evalArithSrc (stx : TSyntax `aarch64_src) (sp : Bool) : TermElabM ArithSrc :
   | _ => throwError "invalid source operand"
 
 /-- Elaborate the immediate source (`#imm{, lsl #0|12}`) of an add/subtract into an `Expr` of type
-    `ExtOrImmReg`. -/
-def elabArithImm (c : TSyntax `aarch64_const) (shift? : Option Modifier) : TermElabM Expr := do
+    `ExtOrImmReg`, admitting the local-exec operators if `tprel` (see `elabRelocation`). -/
+def elabArithImm (c : TSyntax `aarch64_const) (shift? : Option Modifier) (tprel : Bool) :
+    TermElabM Expr := do
   -- `:tprel_hi12:` is bits [23:12] of the offset, so it is always shifted (as GNU as encodes it).
   let hi12 := (← relocModifier? c) == some "tprel_hi12"
   unless hi12 || shift?.isNone || c matches `(aarch64_const| $_:aarch64_imm) do
     throwErrorAt c "relocation modifiers and labels cannot be shifted with lsl in immediate operands"
-  let imm ← elabConst c checkArithmeticImmediate
+  let imm ← elabConst c checkArithmeticImmediate tprel
   let shift ← match shift? with
     | some m => evalImmShift m
     | none   => pure .S0
@@ -929,9 +958,10 @@ def elabExtendedReg (rm : TSyntax `aarch64_reg) (ext? : Option Modifier) : AArch
   return mkApp (mkConst ``ExtOrImmReg.ext) (mkApp2 (mkConst ``ExtRegExpr.mk) reg (toExpr ext))
 
 /-- Elaborate the flexible source of an add/subtract/compare into an `Expr` of type `ExtOrImmReg` (`_e`
-    form) or `ShiftRegExpr w` (`_s` form). -/
-def elabArithSrc : ArithSrc → AArch64ElabM Expr
-  | .imm c shift?    => elabArithImm c shift?
+    form) or `ShiftRegExpr w` (`_s` form), admitting the local-exec operators if `tprel` (`add`). -/
+def elabArithSrc (src : ArithSrc) (tprel := false) : AArch64ElabM Expr :=
+  match src with
+  | .imm c shift?    => elabArithImm c shift? tprel
   | .ext rm ext?     => elabExtendedReg rm ext?
   | .shift rm shift? => elabShiftedReg rm shift? (allowRor := false)
 
@@ -1592,7 +1622,8 @@ def elabInstr (stx : TSyntax `aarch64_instr) : AArch64ElabM Expr := withRef stx 
     let (mk, rdSp) ← elabArithOp op src.isExt
     let rd ← elabReg rd rdSp
     let rn ← elabReg rn src.isExt
-    mkInstr (← mkAppWidth mk #[rd, rn, ← elabArithSrc src])
+    let tprel := (← splitSuffixed op) == ("add", "")
+    mkInstr (← mkAppWidth mk #[rd, rn, ← elabArithSrc src tprel])
   | `(aarch64_instr| $op:aarch64_cmp_op $rn:aarch64_reg, $src:aarch64_src) =>
     let src ← evalArithSrc src (isSpSyntax rn)
     let mk ← elabCmpOp op src.isExt
@@ -1825,8 +1856,14 @@ private def replaceAArch64Comments (input : String) : String :=
     if code.startsWith "#" then (line.take (line.length - code.length)).toString ++ "--" ++ (code.drop 1).toString
     else line
 
-/-- Parse and elaborate an AArch64 assembly string into a `Lean.Expr` representing a Kraken `Program`. -/
-public def elabAArch64 (input : String) : TermElabM Expr :=
+/-- Parse and elaborate an AArch64 assembly string into a `Lean.Expr` representing a Kraken `Program`.
+    A `--` outside a comment is refused: GNU as reads it as two minus signs (`tv-8--1` is `tv-7`), and
+    the Lean parser as a comment. -/
+public def elabAArch64 (input : String) : TermElabM Expr := do
+  for line in input.splitOn "\n" do
+    let code := (line.splitOn "//").headD ""
+    if !code.trimAsciiStart.toString.startsWith "#" && (code.splitOn "--").length > 1 then
+      throwError "unsupported `--` (GNU as reads it as two minus signs): {line}"
   elabCategory `aarch64_prog elabProgram (replaceAArch64Comments input)
 
 -- ============================================================================
