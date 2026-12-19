@@ -393,6 +393,8 @@ instance : Gen MemExtRegExpr := ⟨gen_ctors% MemExtRegExpr⟩
 instance : Gen CondCode := ⟨gen_ctors% CondCode⟩
 instance : Gen PrefetchOp := ⟨gen_ctors% PrefetchOp⟩
 instance : Gen BarrierOp := ⟨gen_ctors% BarrierOp⟩
+instance : Gen AtomicOp := ⟨gen_ctors% AtomicOp⟩
+instance : Gen AtomicOrder := ⟨gen_ctors% AtomicOrder⟩
 instance : Gen SysReg := ⟨gen_ctors% SysReg⟩
 instance : Gen PACKey := ⟨gen_ctors% PACKey⟩
 instance : Gen BTITargets := ⟨gen_ctors% BTITargets⟩
@@ -418,12 +420,28 @@ instance : Gen LitPoolExpr := ⟨gen_ctors% LitPoolExpr⟩
 instance : Gen Kraken.AArch64.Literal := ⟨gen_ctors% Kraken.AArch64.Literal⟩
 instance : Gen AddrOrLit := ⟨gen_ctors% AddrOrLit⟩
 instance : Gen ExtOrImmReg := ⟨gen_ctors% ExtOrImmReg⟩
-instance : Gen Instr := ⟨gen_ctors% Operation⟩
+/-- An even-odd register pair `R(2n)`, `R(2n+1)`, as `casp` takes (the last is `x30`, `xzr`). -/
+def genPair (w : RegWidth) : GenM (RegOrZr w × RegOrZr w) := do
+  let (r1, r2) : XRegOrXzr × XRegOrXzr ← pick #[(.reg .X0, .reg .X1), (.reg .X2, .reg .X3),
+    (.reg .X4, .reg .X5), (.reg .X6, .reg .X7), (.reg .X8, .reg .X9), (.reg .X10, .reg .X11),
+    (.reg .X12, .reg .X13), (.reg .X14, .reg .X15), (.reg .X16, .reg .X17), (.reg .X18, .reg .X19),
+    (.reg .X20, .reg .X21), (.reg .X22, .reg .X23), (.reg .X24, .reg .X25), (.reg .X26, .reg .X27),
+    (.reg .X28, .reg .X29), (.reg .X30, .XZR)]
+  return (.low r1 w, .low r2 w)
+
+-- Independently drawn registers almost never form the pairs of `casp`, so it draws pairs.
+instance : Gen Instr := ⟨do
+  match ← (gen_ctors% Operation : GenM Instr) with
+  | ⟨w, .CASP order _ _ _ _ addr⟩ =>
+    let (cmp1, cmp2) ← genPair w
+    let (new1, new2) ← genPair w
+    return ⟨w, .CASP order cmp1 cmp2 new1 new2 addr⟩
+  | i => return i⟩
 
 def runAssembler (path : System.FilePath) : IO IO.Process.Output := do
   let searchPath := ((← IO.getEnv "PATH").getD "").splitOn ":"
   -- As `asm_tests.py`'s `MARCH`.
-  let march := "-march=armv8-a+rcpc"
+  let march := "-march=armv8-a+rcpc+lse"
   for (cmd, args) in #[
     ("aarch64-linux-gnu-as", #[march]),
     ("aarch64-none-elf-as", #[march]),

@@ -250,6 +250,12 @@ declare_affixes movw_kind
   | /-- Keeping the other bits. -/            "k"
   | /-- Inverting the result (`NOT`). -/      "n"
 
+declare_affixes atomic_order
+  | /-- No ordering. -/                 ""
+  | /-- Acquire. -/                     "a"
+  | /-- Release. -/                     "l"
+  | /-- Acquire and release. -/         "al"
+
 /-- Single-register load mnemonics taking `(Rt, address or literal)`. -/
 declare_syntax_cat aarch64_ldr_op (behavior := both)
 /-- Load register (scaled unsigned offset, pre/post-indexed, register offset, or PC-relative literal). -/
@@ -278,6 +284,26 @@ syntax &"ldp" : aarch64_pair_op
 syntax &"ldpsw" : aarch64_pair_op
 /-- Store pair of registers. -/
 syntax &"stp" : aarch64_pair_op
+
+/-- Atomic memory operation mnemonics (FEAT_LSE) taking `(Rs, Rt, [Xn|SP])`. -/
+declare_syntax_cat aarch64_atomic_op (behavior := both)
+/-- Atomic add. -/
+syntax_affixed (suffixes := atomic_order, ord_size) "ldadd" : aarch64_atomic_op
+/-- Atomic bit clear. -/
+syntax_affixed (suffixes := atomic_order, ord_size) "ldclr" : aarch64_atomic_op
+/-- Atomic exclusive OR. -/
+syntax_affixed (suffixes := atomic_order, ord_size) "ldeor" : aarch64_atomic_op
+/-- Atomic bit set. -/
+syntax_affixed (suffixes := atomic_order, ord_size) "ldset" : aarch64_atomic_op
+/-- Swap. -/
+syntax_affixed (suffixes := atomic_order, ord_size) "swp" : aarch64_atomic_op
+/-- Compare and swap. -/
+syntax_affixed (suffixes := atomic_order, ord_size) "cas" : aarch64_atomic_op
+
+/-- Compare and swap pair mnemonics (FEAT_LSE) taking `(Rs, R(s+1), Rt, R(t+1), [Xn|SP])`. -/
+declare_syntax_cat aarch64_casp_op (behavior := both)
+/-- Compare and swap pair. -/
+syntax_affixed (suffixes := atomic_order) "casp" : aarch64_casp_op
 
 /-- Load-acquire, store-release and load-exclusive mnemonics taking `(Rt, [Xn|SP])`. -/
 declare_syntax_cat aarch64_ordered_op (behavior := both)
@@ -541,6 +567,8 @@ syntax withPosition(aarch64_csel_op ppSpace lineEq aarch64_reg ", " lineEq aarch
 syntax withPosition(aarch64_cinc_op ppSpace lineEq aarch64_reg ", " lineEq aarch64_reg ", " lineEq aarch64_cond) : aarch64_instr
 syntax withPosition(aarch64_cset_op ppSpace lineEq aarch64_reg ", " lineEq aarch64_cond) : aarch64_instr
 syntax withPosition(aarch64_ccmp_op ppSpace lineEq aarch64_reg ", " lineEq aarch64_reg_or_imm ", " lineEq aarch64_imm ", " lineEq aarch64_cond) : aarch64_instr
+syntax withPosition(aarch64_atomic_op ppSpace lineEq aarch64_reg ", " lineEq aarch64_reg ", " lineEq aarch64_mem) : aarch64_instr
+syntax withPosition(aarch64_casp_op ppSpace lineEq aarch64_reg ", " lineEq aarch64_reg ", " lineEq aarch64_reg ", " lineEq aarch64_reg ", " lineEq aarch64_mem) : aarch64_instr
 syntax withPosition(&"mov" ppSpace lineEq aarch64_reg ", " lineEq aarch64_reg_or_imm) : aarch64_instr
 syntax withPosition(aarch64_movw_op ppSpace lineEq aarch64_reg ", " lineEq aarch64_const (", " lineEq aarch64_modifier)?) : aarch64_instr
 syntax withPosition(aarch64_adr_op ppSpace lineEq aarch64_reg ", " lineEq aarch64_const) : aarch64_instr

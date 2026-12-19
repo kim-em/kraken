@@ -228,8 +228,9 @@ def find_elan_lld() -> Optional[str]:
                 return str(lld_path)
     return None
 
-# The extensions of the instructions Kraken models beyond Armv8.0 (FEAT_LRCPC: `ldapr`).
-MARCH = "-march=armv8-a+rcpc"
+# The extensions of the instructions Kraken models beyond Armv8.0 (FEAT_LRCPC: `ldapr`; FEAT_LSE: the
+# atomic memory operations).
+MARCH = "-march=armv8-a+rcpc+lse"
 
 def get_assembler() -> Optional[List[str]]:
     as_bin = find_tool(["aarch64-linux-gnu-as", "aarch64-none-elf-as"])

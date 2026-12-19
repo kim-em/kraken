@@ -1091,8 +1091,8 @@ def elabUnscaledMem (stx : TSyntax `aarch64_mem) : AArch64ElabM Expr := withRef 
     elabAntiquot t (mkConst ``UnscaledAddrExpr)
   | _ => throwError "invalid unscaled address operand"
 
-/-- Elaborate the memory operand of an ordered access (`[Xn|SP]`, `[Xn|SP, #0]`, or `❰t❱`) into an `Expr`
-    of type `BaseAddrExpr`. -/
+/-- Elaborate the memory operand of an ordered or atomic access (`[Xn|SP]`, `[Xn|SP, #0]`, or `❰t❱`) into an
+    `Expr` of type `BaseAddrExpr`. The offset may be any immediate whose value is 0. -/
 def elabBaseMem (stx : TSyntax `aarch64_mem) : AArch64ElabM Expr := withRef stx do
   match stx with
   | `(aarch64_mem| [$b:aarch64_reg $[, $off?:aarch64_const]?]) =>
@@ -1196,6 +1196,48 @@ def elabSysReg (stx : TSyntax `aarch64_sysreg) : TermElabM Expr := withRef stx d
 -- ============================================================================
 -- Mnemonic Category Elaborators
 -- ============================================================================
+
+/-- The ordering and the size suffix (`""`, `"b"` or `"h"`) that make up the suffix `sfx` of an atomic
+    memory operation. -/
+def splitAtomicSuffix? (sfx : String) : Option (AtomicOrder × String) :=
+  [AtomicOrder.plain, .acquire, .release, .acquireRelease].flatMap (fun o => ["", "b", "h"].map (o, ·))
+    |>.find? fun (o, size) => toString o ++ size == sfx
+
+/-- The `Operation` constructor of an `aarch64_atomic_op`, applied to the operand width when it takes one,
+    and to its operation and ordering. -/
+def elabAtomicOp (stx : TSyntax `aarch64_atomic_op) : AArch64ElabM Expr := withRef stx do
+  let (stem, sfx) ← splitSuffixed stx
+  let some (order, size) := splitAtomicSuffix? sfx | throwError "invalid atomic memory operation mnemonic"
+  let order := toExpr order
+  if stem == "cas" then
+    match size with
+    | "" => return mkApp (← mkAppWidth (mkConst ``Operation.CAS)) order
+    | "b" => requireWidth .W32; return mkApp (mkConst ``Operation.CASB) order
+    | _ => requireWidth .W32; return mkApp (mkConst ``Operation.CASH) order
+  let some op := [AtomicOp.ADD, .CLR, .EOR, .SET, .SWP].find? (toString · == stem)
+    | throwError "invalid atomic memory operation mnemonic"
+  match size with
+  | "" => return mkApp2 (← mkAppWidth (mkConst ``Operation.ATOMIC)) (toExpr op) order
+  | "b" => requireWidth .W32; return mkApp2 (mkConst ``Operation.ATOMICB) (toExpr op) order
+  | _ => requireWidth .W32; return mkApp2 (mkConst ``Operation.ATOMICH) (toExpr op) order
+
+/-- Reject a register pair of `casp` that is not an even register and its successor (`x30, xzr` being
+    one), as GNU `as` does. Antiquotations are left unchecked. -/
+def checkRegPair (r1 r2 : TSyntax `aarch64_reg) : TermElabM Unit := do
+  let num? (r : TSyntax `aarch64_reg) : TermElabM (Option Nat) := do
+    if let `(aarch64_reg| ❰ $_ ❱) := r then return none
+    return some <| match (← evalAnyReg r).2 with
+      | .gpr x => x.ctorIdx
+      | _ => 31
+  let (some n1, some n2) := (← num? r1, ← num? r2) | return
+  unless n1 % 2 == 0 do throwErrorAt r1 "register pair must start from an even register"
+  unless n2 == n1 + 1 do throwErrorAt r2 "register pair must be contiguous"
+
+/-- The ordering of an `aarch64_casp_op`. -/
+def elabCaspOrder (stx : TSyntax `aarch64_casp_op) : AArch64ElabM Expr := withRef stx do
+  let some (order, "") := splitAtomicSuffix? (← splitSuffixed stx).2
+    | throwError "invalid compare and swap pair mnemonic"
+  return toExpr order
 
 /-- The `Operation` constructor of an `aarch64_pair_op`, applied to the operand width when it takes one,
     together with the width of each memory access (if determined) and whether it is a load. -/
@@ -1774,6 +1816,17 @@ def elabInstr (stx : TSyntax `aarch64_instr) : AArch64ElabM Expr := withRef stx 
     let imm ← elabImmNat i checkCcmpImmediate
     let nzcv ← elabImmNat flags checkNzcvFlags
     mkInstr (← mkAppWidth mk #[rn, imm, nzcv, ← elabCond cond])
+  | `(aarch64_instr| $op:aarch64_atomic_op $rs:aarch64_reg, $rt:aarch64_reg, $m:aarch64_mem) =>
+    let rs ← elabRegOrZr rs
+    let rt ← elabRegOrZr rt
+    let mk ← elabAtomicOp op
+    mkInstr (mkApp3 mk rs rt (← elabBaseMem m))
+  | `(aarch64_instr| $op:aarch64_casp_op $rs1:aarch64_reg, $rs2:aarch64_reg, $rt1:aarch64_reg, $rt2:aarch64_reg, $m:aarch64_mem) =>
+    let regs ← #[rs1, rs2, rt1, rt2].mapM elabRegOrZr
+    checkRegPair rs1 rs2
+    checkRegPair rt1 rt2
+    let order ← elabCaspOrder op
+    mkInstr (mkAppN (← mkAppWidth (mkConst ``Operation.CASP)) (#[order] ++ regs ++ #[← elabBaseMem m]))
   | `(aarch64_instr| mov $rd:aarch64_reg, $rn:aarch64_reg) =>
     elabMovReg rd rn
   | `(aarch64_instr| mov $rd:aarch64_reg, $i:aarch64_imm) =>

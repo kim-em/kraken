@@ -59,6 +59,8 @@ def Operation.usedLabels {w} : Operation w → List Label
   | .ADD_s _ _ _ | .ADDS_s _ _ _ | .SUB_s _ _ _ | .SUBS_s _ _ _
   | .ADC _ _ _ | .ADCS _ _ _ | .SBC _ _ _ | .SBCS _ _ _
   | .SDIV _ _ _ | .UDIV _ _ _
+  | .ATOMIC _ _ _ _ _ | .ATOMICB _ _ _ _ _ | .ATOMICH _ _ _ _ _
+  | .CAS _ _ _ _ | .CASB _ _ _ _ | .CASH _ _ _ _ | .CASP _ _ _ _ _ _
   | .MADD _ _ _ _ | .MSUB _ _ _ _ | .SMULH _ _ _ | .UMULH _ _ _
   | .SMADDL _ _ _ _ | .UMADDL _ _ _ _ | .SMSUBL _ _ _ _ | .UMSUBL _ _ _ _
   | .AND_s _ _ _ | .ANDS_s _ _ _ | .ORR_s _ _ _ | .ORN_s _ _ _

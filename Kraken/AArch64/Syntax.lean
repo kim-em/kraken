@@ -10,7 +10,9 @@ meta import Lean.Elab.Deriving.Meta.ToExpr
 namespace Kraken.AArch64
 
 /--
-Memory access width. `W128` is only the single access of a 64-bit compare and swap pair.
+Memory access width. `W128` is only the single 16-byte access to a pair of X registers
+(`RegWidth.pair`): that of a store-exclusive pair (`stxp`, `stlxp`) and of a compare and swap pair
+(`casp`). A load-exclusive pair of X registers (`ldxp`, `ldaxp`) is two 64-bit reads.
 -/
 inductive MemWidth | W8 | W16 | W32 | W64 | W128
   deriving Repr, BEq, DecidableEq, Hashable, Lean.ToExpr
@@ -437,6 +439,25 @@ instance : ToString BarrierOp where
     | .ISHLD => "ishld" | .ISHST => "ishst" | .ISH => "ish"
     | .LD => "ld" | .ST => "st" | .SY => "sy"
 
+/-- Operation of an atomic memory operation (FEAT_LSE) on the value `old` it reads, with the register
+operand `v`: `ldadd` stores `old + v`, `ldclr` `old &&& ~~~v`, `ldeor` `old ^^^ v`, `ldset` `old ||| v`,
+and `swp` stores `v`. Each returns `old`. -/
+inductive AtomicOp | ADD | CLR | EOR | SET | SWP
+  deriving Repr, BEq, DecidableEq, Hashable, Lean.ToExpr
+
+/-- The mnemonic of an atomic memory operation, without its ordering and size suffixes. -/
+instance : ToString AtomicOp where
+  toString | .ADD => "ldadd" | .CLR => "ldclr" | .EOR => "ldeor" | .SET => "ldset" | .SWP => "swp"
+
+/-- Memory ordering of an atomic memory operation or compare and swap: none, acquire (suffix `a`),
+release (`l`), or both (`al`). -/
+inductive AtomicOrder | plain | acquire | release | acquireRelease
+  deriving Repr, BEq, DecidableEq, Hashable, Lean.ToExpr
+
+/-- The mnemonic suffix of an ordering. -/
+instance : ToString AtomicOrder where
+  toString | .plain => "" | .acquire => "a" | .release => "l" | .acquireRelease => "al"
+
 inductive Operation : RegWidth → Type
   -- Loads and Stores.
   | LDR {w} (dst : RegOrZr w) (src : AddrOrLit) : Operation w
@@ -460,6 +481,17 @@ inductive Operation : RegWidth → Type
   | LDRSW (dst : RegOrZr .W64) (src : AddrOrLit) : Operation .W64
   | LDURSW (dst : RegOrZr .W64) (src : UnscaledAddrExpr) : Operation .W64
   | LDPSW (dst1 : RegOrZr .W64) (dst2 : RegOrZr .W64) (src : AddrExpr) : Operation .W64
+  --
+  -- Atomic memory operations (FEAT_LSE) at `[Xn|SP]`, whose ordering has no effect in Kraken's
+  -- sequential model: `ld<op>` and `swp` (`src` is `Rs`, `dst` is `Rt`), compare and swap (`cmp` is
+  -- `Rs`, `new` is `Rt`), and compare and swap pair (`Rs`, `R(s+1)`, `Rt`, `R(t+1)`).
+  | ATOMIC {w} (op : AtomicOp) (order : AtomicOrder) (src : RegOrZr w) (dst : RegOrZr w) (addr : BaseAddrExpr) : Operation w
+  | ATOMICB (op : AtomicOp) (order : AtomicOrder) (src : RegOrZr .W32) (dst : RegOrZr .W32) (addr : BaseAddrExpr) : Operation .W32
+  | ATOMICH (op : AtomicOp) (order : AtomicOrder) (src : RegOrZr .W32) (dst : RegOrZr .W32) (addr : BaseAddrExpr) : Operation .W32
+  | CAS {w} (order : AtomicOrder) (cmp : RegOrZr w) (new : RegOrZr w) (addr : BaseAddrExpr) : Operation w
+  | CASB (order : AtomicOrder) (cmp : RegOrZr .W32) (new : RegOrZr .W32) (addr : BaseAddrExpr) : Operation .W32
+  | CASH (order : AtomicOrder) (cmp : RegOrZr .W32) (new : RegOrZr .W32) (addr : BaseAddrExpr) : Operation .W32
+  | CASP {w} (order : AtomicOrder) (cmp1 cmp2 new1 new2 : RegOrZr w) (addr : BaseAddrExpr) : Operation w
   --
   -- Load-acquire, load-acquire RCpc (FEAT_LRCPC) and store-release (ordinary accesses in Kraken's
   -- sequential model).

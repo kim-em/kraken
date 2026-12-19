@@ -150,6 +150,14 @@ def operation {w} (op : Operation w) : String :=
   | .LDRSW d s => two "ldrsw" (regOrZr d) (addrOrLit s)
   | .LDURSW d s => two "ldursw" (regOrZr d) (unscaledAddr s)
   | .LDPSW d1 d2 s => three "ldpsw" (regOrZr d1) (regOrZr d2) (addr s)
+  | .ATOMIC op o s d a => three s!"{op}{o}" (regOrZr s) (regOrZr d) (baseAddr a)
+  | .ATOMICB op o s d a => three s!"{op}{o}b" (regOrZr s) (regOrZr d) (baseAddr a)
+  | .ATOMICH op o s d a => three s!"{op}{o}h" (regOrZr s) (regOrZr d) (baseAddr a)
+  | .CAS o c n a => three s!"cas{o}" (regOrZr c) (regOrZr n) (baseAddr a)
+  | .CASB o c n a => three s!"cas{o}b" (regOrZr c) (regOrZr n) (baseAddr a)
+  | .CASH o c n a => three s!"cas{o}h" (regOrZr c) (regOrZr n) (baseAddr a)
+  | .CASP o c1 c2 n1 n2 a =>
+    s!"casp{o} {regOrZr c1}, {regOrZr c2}, {regOrZr n1}, {regOrZr n2}, {baseAddr a}"
   | .LDAR d s => two "ldar" (regOrZr d) (baseAddr s)
   | .LDARB d s => two "ldarb" (regOrZr d) (baseAddr s)
   | .LDARH d s => two "ldarh" (regOrZr d) (baseAddr s)
