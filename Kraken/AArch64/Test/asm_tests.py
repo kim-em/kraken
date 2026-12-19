@@ -260,7 +260,9 @@ def hardware_source(asm_path: Path) -> Tuple[Optional[str], Optional[str]]:
     """The test `asm_path` as QEMU runs it, or why it cannot be the program Kraken runs. Kraken says where its
     directives and instructions are (`krakenrunner_aarch64 --lines`). A directive, which Kraken drops, could
     move the binary's instructions from the offsets Kraken's errors name, or add bytes Kraken does not run.
-    An encoding (`ENCODING`) replaces the instruction of its line, which must be exactly one instruction."""
+    An encoding (`ENCODING`) replaces the instruction of its line, which must be exactly one instruction. On
+    a line with no instruction, such as a `#` comment, it is an ordinary comment, unless the line is only
+    the encoding, which would encode nothing."""
     try:
         res = subprocess.run([KRAKEN_RUNNER_AARCH64, "--lines", asm_path], capture_output=True, check=True,
                              timeout=TIMEOUT_SECONDS)
@@ -273,16 +275,16 @@ def hardware_source(asm_path: Path) -> Tuple[Optional[str], Optional[str]]:
                       "\n".join(f"{n}: {lines[n - 1]}" for n in data["directives"]))
     bare = []
     for n, line in enumerate(lines, 1):
-        _, opened, comment = line.partition("//")
+        code, opened, comment = line.partition("//")
         if opened and (m := ENCODING.fullmatch(comment)):
             spans = [(start, column, end) for start, column, end in data["instructions"] if start <= n <= end]
             if len(spans) == 1 and spans[0][0] == spans[0][2] == n:
                 lines[n - 1] = line[:spans[0][1]] + m.group(1)
-            else:
+            elif spans or not code.strip():
                 bare.append(f"{n}: {line}")
     if bare:
-        return None, ("These `// .inst` comments are not on a line that Kraken reads as one instruction, so the "
-                      "binary would not be the program Kraken runs:\n" + "\n".join(bare))
+        return None, ("These `// .inst` comments have no single instruction of their line to encode:\n" +
+                      "\n".join(bare))
     return "\n".join(lines), None
 
 def compile_test_binary(asm_path: Path, tmp_dir: Path) -> Tuple[Optional[Path], Optional[str]]:
