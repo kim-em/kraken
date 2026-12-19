@@ -751,14 +751,28 @@ def isGnuIntLiteral (s : String) : Bool :=
     that the `ConstExpr.add` or `ConstExpr.sub` of it is the ELF addend, and prints back as written. -/
 def elabAddend (n : TSyntax `num) : TermElabM Expr := withRef n do
   let some s := n.raw.isLit? numLitKind | throwError "expected an addend"
-  -- GNU as reads `tv-8--1` as `tv-7`, and Lean as `tv-8` and a comment.
-  if n.raw.getTrailing?.any (·.toString.startsWith "--") then
-    throwError "unsupported addend: `--` after it is a comment, not two minus signs as in GNU as"
   unless isGnuIntLiteral s do
     throwError "unsupported addend literal {s}: use a decimal, octal, 0x or 0b literal without `_`"
   let a := getAsmNat n
   unless a < 2 ^ 63 do throwError "addend {a} out of range: it must be below 2^63"
   return toExpr (ConstExpr.int64 (Int64.ofNat a))
+
+/-- Whether `elabAArch64` elaborates an assembly string, whose Lean comments all come from assembly
+    comments (see `elabAArch64`), rather than embedded syntax (`⸨prog| … ⸩`). -/
+def asmStringOption : Name := `kraken.aarch64.asmString
+
+/-- In embedded syntax, refuse a Lean comment (line or block) inside a relocation with an addend, or
+    after it on the same line: GNU as reads those characters as part of the addend (`tv+8 --1` is
+    `tv+9`, and `tv+8` followed by a slash, a minus sign and `1` is `tv-8`). -/
+def checkNoAddendComment (stx : TSyntax `aarch64_const) : TermElabM Unit := do
+  if (← getOptions).getBool asmStringOption then return
+  let rec go : Syntax → Bool
+    | .node _ _ args => args.all go
+    | .atom info _ | .ident info .. =>
+      (info.getTrailing?.map fun t => (t.toString.takeWhile (· != '\n')).all Char.isWhitespace).getD true
+    | .missing => true
+  unless go stx.raw do
+    throwErrorAt stx "unsupported comment in or after an addend: GNU as would read it as part of the addend"
 
 /-- The relocation operator of an `aarch64_const` (`tprel_hi12` in `:tprel_hi12:sym+8`), if any. -/
 def relocModifier? (stx : TSyntax `aarch64_const) : TermElabM (Option String) := do
@@ -782,8 +796,10 @@ def elabConst (stx : TSyntax `aarch64_const) (check : Int64 → Except String Un
   | `(aarch64_const| $[#]? : $modifier:aarch64_ident : $sym:aarch64_label) =>
     elabRelocation modifier (← elabLabel sym) (tprel := tprel)
   | `(aarch64_const| $[#]? : $modifier:aarch64_ident : $sym:aarch64_label + $n:num) =>
+    checkNoAddendComment stx
     elabRelocation modifier (← elabLabel sym) (``ConstExpr.add, ← elabAddend n) tprel
   | `(aarch64_const| $[#]? : $modifier:aarch64_ident : $sym:aarch64_label - $n:num) =>
+    checkNoAddendComment stx
     elabRelocation modifier (← elabLabel sym) (``ConstExpr.sub, ← elabAddend n) tprel
   | `(aarch64_const| $id:aarch64_ident) =>
     return toExpr (ConstExpr.label (← getAsmIdent id))
@@ -1857,14 +1873,18 @@ private def replaceAArch64Comments (input : String) : String :=
     else line
 
 /-- Parse and elaborate an AArch64 assembly string into a `Lean.Expr` representing a Kraken `Program`.
-    A `--` outside a comment is refused: GNU as reads it as two minus signs (`tv-8--1` is `tv-7`), and
-    the Lean parser as a comment. -/
+    A Lean comment opener (two minus signs, or a slash and a minus sign) outside an assembly comment is
+    refused: GNU as reads it as arithmetic (`tv-8--1` is `tv-7`, and `tv+8` followed by a slash, a minus
+    sign and `1` is `tv-8`), and the Lean parser as a comment. So every Lean comment in the converted
+    input is an assembly comment (see `checkNoAddendComment`). -/
 public def elabAArch64 (input : String) : TermElabM Expr := do
-  for line in input.splitOn "\n" do
+  for (line, i) in (input.splitOn "\n").zipIdx 1 do
     let code := (line.splitOn "//").headD ""
-    if !code.trimAsciiStart.toString.startsWith "#" && (code.splitOn "--").length > 1 then
-      throwError "unsupported `--` (GNU as reads it as two minus signs): {line}"
-  elabCategory `aarch64_prog elabProgram (replaceAArch64Comments input)
+    if !code.trimAsciiStart.toString.startsWith "#" &&
+        ((code.splitOn "--").length > 1 || (code.splitOn "/-").length > 1) then
+      throwError "line {i}: unsupported Lean comment opener (GNU as reads it as arithmetic)"
+  withOptions (·.setBool asmStringOption true) <|
+    elabCategory `aarch64_prog elabProgram (replaceAArch64Comments input)
 
 -- ============================================================================
 -- Standalone Embeddings (`⸨instr|`, `⸨mem|`, `⸨reg|`, `⸨const|`, `⸨cc|`)

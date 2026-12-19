@@ -1282,6 +1282,36 @@ info: ⸨prog|
 #guard ⸨instr| add sp, sp, :tprel_lo12_nc:tv+8 ⸩ ==
   ⟨.W64, .ADD_e .SP .SP (.imm { imm := .lo12 (.add (.sym .tprel "tv") (.int64 8)), shift := .S0 })⟩
 
+-- The local-exec operators are delaborated only in the immediate of `add`, where they parse, and only
+-- for the addends the parser produces; elsewhere the term is antiquoted.
+/-- info: ⸨instr| add x0, x0, :tprel_hi12:tv-8, lsl #12 ⸩ : Instr -/
+#guard_msgs in
+#check (⟨.W64, .ADD_e .X0 .X0 (.imm { imm := .hi12 (.sub (.sym .tprel "tv") (.int64 8)), shift := .S12 })⟩ : Instr)
+
+/--
+info: ⸨instr| sub x0, x0, ❰((ConstExpr.sym SymModifier.tprel "tv").add (⸨const| #8 ⸩)).lo12❱ ⸩ : Instr
+-/
+#guard_msgs in
+#check (⟨.W64, .SUB_e .X0 .X0 (.imm { imm := .lo12 (.add (.sym .tprel "tv") (.int64 8)), shift := .S0 })⟩ : Instr)
+
+/-- info: ⸨instr| ldr x0, [x0, ❰(ConstExpr.sym SymModifier.tprel "tv").lo12❱] ⸩ : Instr -/
+#guard_msgs in
+#check (⟨.W64, .LDR .X0 (.addr { base := .X0, off := .imm { imm := .lo12 (.sym .tprel "tv"), index := none } })⟩ : Instr)
+
+/--
+info: ⸨instr| add x0, x0, ❰((ConstExpr.sym SymModifier.tprel "tv").add (⸨const| #-3 ⸩)).lo12❱ ⸩ : Instr
+-/
+#guard_msgs in
+#check (⟨.W64, .ADD_e .X0 .X0 (.imm { imm := .lo12 (.add (.sym .tprel "tv") (.int64 (-3))), shift := .S0 })⟩ : Instr)
+
+/-- info: ((ConstExpr.sym SymModifier.tprel "tv").add (⸨const| #8 ⸩)).lo12 : ConstExpr -/
+#guard_msgs in
+#check (.lo12 (.add (.sym .tprel "tv") (.int64 8)) : ConstExpr)
+
+/-- info: fun k => ((ConstExpr.sym SymModifier.tprel "tv").sub ↑k).lo12 : Int64 → ConstExpr -/
+#guard_msgs in
+#check fun k : Int64 => (.lo12 (.sub (.sym .tprel "tv") (.int64 k)) : ConstExpr)
+
 -- Test: initial-exec TLS
 /--
 info: ⸨prog|
@@ -1782,14 +1812,94 @@ local elab "elabAArch64% " s:str : term => elabAArch64 s.getString
 #guard_msgs in
 #check ⸨prog| add x0, x0, :tprel_lo12_nc:tv+0xffffffffffffffff ⸩
 
-/-- error: unsupported addend: `--` after it is a comment, not two minus signs as in GNU as -/
+-- Lean comments inside or after an addend, which GNU as reads as arithmetic, in embedded syntax.
+
+/-- error: unsupported comment in or after an addend: GNU as would read it as part of the addend -/
 #guard_msgs in
 #check ⸨prog| add x0, x0, :tprel_lo12_nc:tv-8--1
 ⸩
 
-/-- error: unsupported `--` (GNU as reads it as two minus signs): add x0, x0, :tprel_lo12_nc:tv-8 --1 -/
+/-- error: unsupported comment in or after an addend: GNU as would read it as part of the addend -/
+#guard_msgs in
+#check ⸨prog| add x0, x0, :tprel_lo12_nc:tv+8 --1
+⸩
+
+/-- error: unsupported comment in or after an addend: GNU as would read it as part of the addend -/
+#guard_msgs in
+#check ⸨prog| add x0, x0, :tprel_lo12_nc:tv+8 -- 1
+⸩
+
+/-- error: unsupported comment in or after an addend: GNU as would read it as part of the addend -/
+#guard_msgs in
+#check ⸨prog| add x0, x1, :tprel_hi12:tv+8 --1, lsl #12
+⸩
+
+/-- error: unsupported comment in or after an addend: GNU as would read it as part of the addend -/
+#guard_msgs in
+#check ⸨prog| add x0, x0, :tprel_lo12_nc:tv+8/-1 -/ ⸩
+
+/-- error: unsupported comment in or after an addend: GNU as would read it as part of the addend -/
+#guard_msgs in
+#check ⸨prog| add x0, x0, :tprel_lo12_nc:tv+8 /- 1 -/ ⸩
+
+/-- error: unsupported comment in or after an addend: GNU as would read it as part of the addend -/
+#guard_msgs in
+#check ⸨prog| add x0, x0, :tprel_lo12_nc:tv /- c -/ +8 ⸩
+
+/-- error: unsupported comment in or after an addend: GNU as would read it as part of the addend -/
+#guard_msgs in
+#check ⸨prog| add x0, x0, :tprel_lo12_nc:tv+ /- c -/ 8 ⸩
+
+/-- error: unsupported comment in or after an addend: GNU as would read it as part of the addend -/
+#guard_msgs in
+#check ⸨prog| add x0, x0, :tprel_lo12_nc: /- c -/ tv+8 ⸩
+
+/-- error: unsupported comment in or after an addend: GNU as would read it as part of the addend -/
+#guard_msgs in
+#check ⸨instr| add x0, x0, :tprel_lo12_nc:tv+8 --1
+⸩
+
+-- A comment on the next line is not part of the addend.
+#guard ⸨prog| add x0, x0, :tprel_lo12_nc:tv+8
+  -- comment
+  ret ⸩ == ⸨prog| add x0, x0, :tprel_lo12_nc:tv+8
+  ret ⸩
+
+-- In an assembly string, a Lean comment opener outside an assembly comment is refused.
+
+/-- error: line 1: unsupported Lean comment opener (GNU as reads it as arithmetic) -/
+#guard_msgs in
+#check elabAArch64% "add x0, x0, :tprel_lo12_nc:tv-8--1"
+
+/-- error: line 1: unsupported Lean comment opener (GNU as reads it as arithmetic) -/
 #guard_msgs in
 #check elabAArch64% "add x0, x0, :tprel_lo12_nc:tv-8 --1"
+
+/-- error: line 1: unsupported Lean comment opener (GNU as reads it as arithmetic) -/
+#guard_msgs in
+#check elabAArch64% "add x0, x0, :tprel_lo12_nc:tv-8 -- 1"
+
+/-- error: line 1: unsupported Lean comment opener (GNU as reads it as arithmetic) -/
+#guard_msgs in
+#check elabAArch64% "add x0,x0,:tprel_lo12_nc:tv+8/-1 // -/"
+
+/-- error: line 1: unsupported Lean comment opener (GNU as reads it as arithmetic) -/
+#guard_msgs in
+#check elabAArch64% "add x0,x0,:tprel_lo12_nc:tv+8 /-1 // -/"
+
+/-- error: line 1: unsupported Lean comment opener (GNU as reads it as arithmetic) -/
+#guard_msgs in
+#check elabAArch64% "add x0, x0, :tprel_lo12_nc:tv+8 /- c -/"
+
+/-- error: line 1: unsupported Lean comment opener (GNU as reads it as arithmetic) -/
+#guard_msgs in
+#check elabAArch64% "ldr x0, [x1, #--8]"
+
+-- Assembly comments may contain them.
+#guard (elabAArch64% "add x0, x0, :tprel_lo12_nc:tv+8 // -- /- c" : List Directive) ==
+  ⸨prog| add x0, x0, :tprel_lo12_nc:tv+8 ⸩
+#guard (elabAArch64% "# -- /- c\nadd x0, x0, :tprel_lo12_nc:tv+8" : List Directive) ==
+  ⸨prog| add x0, x0, :tprel_lo12_nc:tv+8 ⸩
 
 -- A comment after an addend, from `//` in an assembly string.
 #guard (elabAArch64% "add x0, x0, :tprel_lo12_nc:tv+8 // comment" : List Directive) ==

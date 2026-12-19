@@ -118,24 +118,28 @@ private def evalSymModifier? (e : Expr) : Option SymModifier :=
   | SymModifier.tlsdesc => some .tlsdesc | SymModifier.tprel => some .tprel
   | _ => none
 
-/-- Whether `e` is a local-exec operand with an addend, the `add` or `sub` of `sym tprel` and an
-    integer (see `Print.tprelOperand`). -/
-private def isTprelAddend (e : Expr) : Bool :=
-  (e.isAppOfArity ``ConstExpr.add 2 || e.isAppOfArity ``ConstExpr.sub 2) &&
-  (e.getArg! 0 matches mkApp2 (.const ``ConstExpr.sym _) (.const ``SymModifier.tprel _) _) &&
-  (e.getArg! 1).isAppOfArity ``ConstExpr.int64 1
+/-- The addend of a local-exec operand that the parser produces, the `add` or `sub` of `sym tprel` and
+    a literal non-negative integer (see `Print.tprelOperand`). -/
+private def tprelAddend? (e : Expr) : Option Int := do
+  unless e.isAppOfArity ``ConstExpr.add 2 || e.isAppOfArity ``ConstExpr.sub 2 do none
+  unless e.getArg! 0 matches mkApp2 (.const ``ConstExpr.sym _) (.const ``SymModifier.tprel _) _ do none
+  let_expr ConstExpr.int64 a := e.getArg! 1 | none
+  let a ← evalInt64? a
+  if a < 0 then none
+  return a
 
 /-- The relocation operator (`pg_hi21`, `got_lo12`, ...) that spells the `ConstExpr` `e`, if any: a
     `pg_hi21`, `lo12` or `hi12` of a label or of a `ConstExpr.sym`, or a local-exec operator with an
-    addend (see `Print.symOperator`). -/
-private def relocOperator? (e : Expr) : Option String := do
+    addend (see `Print.symOperator`). The local-exec operators are spelt only if `tprel` (in the
+    immediate of `add`, the only place the parser admits them). -/
+private def relocOperator? (e : Expr) (tprel := false) : Option String := do
   let #[inner] := e.getAppArgs | none
   let .const outer _ := e.getAppFn | none
   if inner.isAppOfArity ``ConstExpr.label 1 then
     if outer == ``ConstExpr.pg_hi21 then return "pg_hi21"
     if outer == ``ConstExpr.lo12 then return "lo12"
     none
-  let inner := if isTprelAddend inner then inner.getArg! 0 else inner
+  let inner := if (tprelAddend? inner).isSome then inner.getArg! 0 else inner
   let_expr ConstExpr.sym mExpr _ := inner | none
   match outer, ← evalSymModifier? mExpr with
   | ``ConstExpr.pg_hi21, .got => some "got"
@@ -144,8 +148,8 @@ private def relocOperator? (e : Expr) : Option String := do
   | ``ConstExpr.lo12, .gottprel => some "gottprel_lo12"
   | ``ConstExpr.pg_hi21, .tlsdesc => some "tlsdesc"
   | ``ConstExpr.lo12, .tlsdesc => some "tlsdesc_lo12"
-  | ``ConstExpr.hi12, .tprel => some "tprel_hi12"
-  | ``ConstExpr.lo12, .tprel => some "tprel_lo12_nc"
+  | ``ConstExpr.hi12, .tprel => if tprel then some "tprel_hi12" else none
+  | ``ConstExpr.lo12, .tprel => if tprel then some "tprel_lo12_nc" else none
   | _, _ => none
 
 private def evalMovShift? (e : Expr) : Option Nat :=
@@ -246,8 +250,9 @@ def delabImmConst : DelabM (TSyntax `aarch64_imm) := do
   | ConstExpr.int64 _ => withAppArg delabImm64
   | _                 => failure
 
-/-- Delaborate a `ConstExpr` into an `aarch64_const`, falling back to `❰t❱` for open or non-canonical terms. -/
-def delabConstExpr : DelabM (TSyntax `aarch64_const) := do
+/-- Delaborate a `ConstExpr` into an `aarch64_const`, falling back to `❰t❱` for open or non-canonical terms,
+    and spelling the local-exec operators if `tprel` (see `relocOperator?`). -/
+def delabConstExpr (tprel := false) : DelabM (TSyntax `aarch64_const) := do
   try
     let stx ← match_expr ← getExpr with
       | ConstExpr.int64 _ =>
@@ -261,13 +266,10 @@ def delabConstExpr : DelabM (TSyntax `aarch64_const) := do
           let t ← withAppArg delab
           `(aarch64_const| ❰ $t ❱)
       | _ =>
-        let some op := relocOperator? (← getExpr) | failure
+        let some op := relocOperator? (← getExpr) tprel | failure
         let modId := mkIdentStx op
-        if isTprelAddend (← getExpr).appArg! then
+        if let some a := tprelAddend? (← getExpr).appArg! then
           let lbl ← withAppArg (withNaryArg 0 (withAppArg delabLabel))
-          -- The parser writes the addend's magnitude; a negative one has no spelling.
-          let some a ← withAppArg (withNaryArg 1 (withAppArg (evalInt64? <$> getExpr))) | failure
-          if a < 0 then failure
           let n := Syntax.mkNumLit (toString a.toNat)
           if (← getExpr).appArg!.isAppOfArity ``ConstExpr.add 2 then
             `(aarch64_const| : $modId:aarch64_ident : $lbl:aarch64_label + $n:num)
@@ -434,19 +436,20 @@ private def mkModifier (pre stem sfx : String) (amt : TSyntax `aarch64_imm) : De
   let kind := mkAffixed `aarch64_modifier_kind pre stem sfx
   annotateStx (← `(aarch64_modifier| $kind:aarch64_modifier_kind $amt:aarch64_imm))
 
-/-- Delaborate an `ExtOrImmReg` into an `aarch64_src`. -/
-def delabExtOrImm : DelabM (TSyntax `aarch64_src) := do
+/-- Delaborate an `ExtOrImmReg` into an `aarch64_src`, spelling the local-exec operators if `tprel`
+    (`add`). -/
+def delabExtOrImm (tprel := false) : DelabM (TSyntax `aarch64_src) := do
   let stx ← match_expr ← getExpr with
     | ExtOrImmReg.imm immExpr =>
       match_expr immExpr with
       | ImmExpr.mk _ shiftExpr =>
         match evalImmShift? shiftExpr with
         | some .S0 =>
-          let c ← withAppArg (withNaryArg 0 delabConstExpr)
+          let c ← withAppArg (withNaryArg 0 (delabConstExpr tprel))
           `(aarch64_src| $c:aarch64_const)
         | some .S12 =>
           let c ← withAppArg (withNaryArg 0 do
-            if relocOperator? (← getExpr) == some "tprel_hi12" then delabConstExpr
+            if relocOperator? (← getExpr) tprel == some "tprel_hi12" then delabConstExpr tprel
             else `(aarch64_const| $(← delabImmConst):aarch64_imm))
           let mod ← mkModifier "" "" "lsl" (← mkImmInt 12)
           `(aarch64_src| $c:aarch64_const, $mod:aarch64_modifier)
@@ -663,7 +666,7 @@ private def delabArithExt (stem sfx : String) (rdSp : Bool) : DelabM (TSyntax `a
   let op := mkSuffixed `aarch64_arith_op stem sfx
   let rd ← withNaryArg 1 (if rdSp then delabRegOrSp else delabRegOrZr)
   let rn ← withNaryArg 2 delabRegOrSp
-  let src ← withNaryArg 3 delabExtOrImm
+  let src ← withNaryArg 3 (delabExtOrImm (tprel := stem == "add" && sfx == ""))
   `(aarch64_instr| $op:aarch64_arith_op $rd:aarch64_reg, $rn:aarch64_reg, $src:aarch64_src)
 
 private def delabArithShift (stem sfx : String) : DelabM (TSyntax `aarch64_instr) := do
