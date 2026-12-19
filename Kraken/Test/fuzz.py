@@ -16,10 +16,11 @@ def kraken(runner, *args, inp=None):
 
 def hardware_asm(asm_tests, seqs):
     """One binary that runs every sequence from Kraken's initial state and writes each final state
-    to stdout, in the layout `parse_raw_state` reads."""
+    to stdout, in the layout `parse_raw_state` reads. Each `save_state` runs before the next
+    sequence's `reset_state`, so it can snapshot memory that the reset overwrites."""
     state_bytes = asm_tests.STATE_BYTES
     blocks = [
-        asm_tests.reset_state() + seq + asm_tests.save_state(f"_final_states + {i * state_bytes}")
+        asm_tests.batch_case(seq, f"_final_states + {i * state_bytes}", i)
         for i, seq in enumerate(seqs)
     ]
     total = state_bytes * len(seqs)
@@ -81,8 +82,16 @@ def run_fuzzer(asm_tests, as_cmd, ld_cmd, emu_cmd=(), description=None):
         seqs = generated["seqs"]
         per_mnemonic.update({m: 0 for m in pool})
         per_mnemonic.update(generated["runs"])
-        preds = kraken(asm_tests.KRAKEN_RUNNER, "--batch", inp=json.dumps(seqs).encode())
-        hw_states = run_hardware(asm_tests, seqs, as_cmd, ld_cmd, emu_cmd)
+        # The sentinel at each end of the batch checks the harness itself.
+        sentinel = asm_tests.BATCH_SENTINEL
+        cases = [sentinel, *seqs, sentinel]
+        preds = kraken(asm_tests.KRAKEN_RUNNER, "--batch", inp=json.dumps(cases).encode())
+        hw_states = run_hardware(asm_tests, cases, as_cmd, ld_cmd, emu_cmd)
+        for hw, k in ((hw_states.pop(0), preds.pop(0)), (hw_states.pop(), preds.pop())):
+            if not k["ok"]:
+                raise RuntimeError(f"Kraken cannot run the sentinel `{sentinel}`: {k['error']}")
+            if diffs := asm_tests.compare_states(hw, asm_tests.ExecutionState(**k["state"]), []):
+                raise RuntimeError(f"the hardware harness is broken: `{sentinel}` differs from Kraken\n" + "\n".join(diffs))
         for i, (seq, hw, k) in enumerate(zip(seqs, hw_states, preds, strict=True)):
             diffs = (
                 asm_tests.compare_states(hw, asm_tests.ExecutionState(**k["state"]), [])
