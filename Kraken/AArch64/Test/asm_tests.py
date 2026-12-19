@@ -252,10 +252,17 @@ def get_linker() -> Optional[List[str]]:
 # A line `<labels> <instruction> // .inst 0x<encoding>` is assembled as `<labels> .inst 0x<encoding>` for
 # QEMU, and read by Kraken as `<labels> <instruction>`: for a CONSTRAINED UNPREDICTABLE form that GNU as
 # assembles (with a warning) but Clang rejects. A label is as Kraken's parser reads one (`asmIdentToken`
-# in Kraken/Parser.lean, then `:`, with blanks around the colon).
+# in Kraken/Parser.lean, then `:`, with blanks around the colon). The labels are matched possessively, so
+# the instruction is not one of them, and it is neither empty nor a `#` comment (`bare_encodings`).
 HARDWARE_ENCODING = re.compile(
-    r"^([ \t]*(?:[A-Za-z_.][A-Za-z0-9_.]*[ \t]*:[ \t]*)*)[^/\n]*//[ \t]*(\.inst[ \t]+0x[0-9a-f]+)[ \t]*$",
+    r"^([ \t]*(?:[A-Za-z_.][A-Za-z0-9_.]*[ \t]*:[ \t]*)*+)[^/#\s][^/\n]*//[ \t]*(\.inst[ \t]+0x[0-9a-f]+)[ \t]*$",
     re.MULTILINE)
+
+def bare_encodings(asm_path: Path) -> List[str]:
+    """The lines of the test `asm_path` with a `// .inst` comment but no instruction for it to encode
+    (`HARDWARE_ENCODING`): QEMU would run the encoding where Kraken reads only a comment."""
+    return [f"{n}: {line}" for n, line in enumerate(asm_path.read_text().splitlines(), 1)
+            if re.search(r"//[ \t]*\.inst\b", line) and not HARDWARE_ENCODING.match(line)]
 
 def stripped_directives(asm_path: Path) -> List[str]:
     """The lines of the test `asm_path` that Kraken drops as directives (`stripDirectives` in
@@ -268,6 +275,9 @@ def compile_test_binary(asm_path: Path, tmp_dir: Path) -> Tuple[Optional[Path], 
     if dropped := stripped_directives(asm_path):
         return None, ("Kraken drops these directives, so the binary would not be the program Kraken runs:\n" +
                       "\n".join(dropped))
+    if bare := bare_encodings(asm_path):
+        return None, ("These `// .inst` comments encode no instruction of the line, so the binary would not be "
+                      "the program Kraken runs:\n" + "\n".join(bare))
     as_cmd = get_assembler()
     ld_cmd = get_linker()
 

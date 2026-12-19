@@ -74,7 +74,7 @@ with `<message>`, and QEMU does not run it, so it is not assembled.
 A CONSTRAINED UNPREDICTABLE form that GNU as assembles (with a warning) but Clang rejects, such as a
 store-exclusive whose status register is a transfer register, carries its encoding in a trailing
 comment, `stxr w2, x2, [x1]  // .inst 0xc8027c22`: Kraken reads the instruction, and the binary QEMU
-runs has the `.inst`.
+runs has the `.inst`. The harness refuses such a comment on a line with no instruction.
 
 Every test starts with the exclusive monitor clear (`clrex`), as Kraken's initial state has it
 (`MachineData.excl = .openAccess`).
