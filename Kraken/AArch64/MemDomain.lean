@@ -2,6 +2,7 @@ module
 
 public import Kraken.AArch64.OmniSemantics
 import all Kraken.Mem
+public meta import Lean.Elab.Tactic
 
 /-!
 # The memory domain of an AArch64 run
@@ -11,7 +12,8 @@ No AArch64 step maps an address: every byte in memory after a step, known (`dmem
 transitions (`MachineData.unknownAt`, `MachineData.write`) move bytes between the two maps. The device
 effects (`nonmem_load`, `nonmem_store`), whose callbacks return any memory, are rejected by
 `Effects.All`. So a property of every mapped address, such as `MachineData.MemUntagged`, holds
-throughout a run once it holds initially (`Eventually.within`).
+throughout a run once it holds initially (`Eventually.within`). This concerns the data memory only, not
+branch targets.
 -/
 
 @[expose] public section
@@ -25,9 +27,10 @@ open Std
 def MachineData.Within (s : MachineData) (D : BitVec 64 → Prop) : Prop :=
   ∀ a, a ∈ s.dmem ∨ a ∈ s.unknownMem → D a
 
-/-- Every address in memory, known or UNKNOWN, is untagged: below `2^56`, its top byte zero. Arm64 Linux
-runs EL0 with top-byte-ignore, which Kraken does not model, so a theorem about a Linux process holds on
-the hardware for states that map no tagged alias of an address (`tagged`). -/
+/-- Every address in memory, known or UNKNOWN, is untagged: below `2^56`, its top byte zero (`tagged`).
+Kraken does not model top-byte-ignore, so this rules out a tagged alias of a mapped byte for the data
+accesses it models. It does not constrain branch targets: a branch to a tagged address keeps its top
+byte in the PC. -/
 def MachineData.MemUntagged (s : MachineData) : Prop :=
   s.Within fun a => a.toNat < 2 ^ 56
 
@@ -106,13 +109,25 @@ private theorem MachineData.storeInt_within {s : MachineData} {addr : BitVec 64}
     · exact hs _ (.inl (Mem.mem_of_loadInt h hi))
   · exact hs _ (.inr ha)
 
-set_option hygiene false in
-/-- One step of proving `Effects.Leaves Q e` for an effect `e` that continues with `hk`, `hnext` or `hjmp`
-at states within `D`, from `hs : s.Within D`: a continuation, a definition unfolded, or a case split. -/
+open Lean Meta Elab Tactic in
+/-- Closes a goal `Effects.Leaves Q (k ..)` with a continuation hypothesis
+`∀ .., s'.Within D → Effects.Leaves Q (k ..)`, selected by its type, and its premise by `assumption`. -/
+local elab "leaves_cont" : tactic => liftMetaTactic fun g => do
+  for h in ← getLCtx do
+    unless h.isImplementationDetail do
+      if ← forallTelescopeReducing h.type fun _ b => pure (b.isAppOf ``Effects.Leaves) then
+        let saved ← saveState
+        try
+          let gs ← withReducible (g.apply h.toExpr)
+          gs.forM (·.assumption)
+          return []
+        catch _ => saved.restore
+  throwError "leaves_cont: no continuation hypothesis applies"
+
+/-- One step of proving `Effects.Leaves Q e`: a continuation (`leaves_cont`), a definition unfolded, an
+introduction, or a case split. -/
 local macro "leaves_step" : tactic => `(tactic| first
-  | ((with_reducible apply hk) <;> assumption)
-  | ((with_reducible apply hnext) <;> assumption)
-  | ((with_reducible apply hjmp) <;> assumption)
+  | leaves_cont
   | simp only [Effects.Leaves, MachineData.setRegOrZr, MachineData.setRegOrSp, MachineData.reserve,
       require_access, MachineData.deviceView, checkAlignment, AddrExpr.checkSPAlignment,
       UnscaledAddrExpr.checkSPAlignment, BaseAddrExpr.checkSPAlignment, BaseAddrExpr.interpAtomic,
@@ -120,22 +135,6 @@ local macro "leaves_step" : tactic => `(tactic| first
       exclusiveOutsideMemory, implies_true, forall_const]
   | with_reducible intro _
   | split)
-
-set_option hygiene false in
-/-- `leaves_step`, or a load, a store, or UNKNOWN bytes, by their lemmas below. -/
-local macro "leaves_mem" : tactic => `(tactic| first
-  | ((with_reducible apply MachineData.load_leaves) <;>
-      first | assumption | exact AddrExpr.eval_within ‹_› | intros)
-  | ((with_reducible apply MachineData.store_leaves) <;>
-      first | assumption | exact AddrExpr.eval_within ‹_› | intros)
-  | ((with_reducible apply MachineData.unknownAt_leaves) <;> first | assumption | intros)
-  | leaves_step)
-
-set_option hygiene false in
-/-- `leaves_mem`, or a store-exclusive by its lemma below. -/
-local macro "leaves_excl" : tactic => `(tactic| first
-  | ((with_reducible apply MachineData.storeExclusiveAt_leaves) <;> first | assumption | intros)
-  | leaves_mem)
 
 private theorem AddrExpr.eval_within [Labels] [SymbolResolver] {mem : AddrExpr} {s : MachineData}
     {p : Std.Rco Int64} (hs : s.Within D) : (mem.eval s p).2.Within D := by
@@ -192,6 +191,15 @@ private theorem MachineData.unknownAt_leaves {s : MachineData} {addr : BitVec 64
         · exact hs a (.inr ha)
     · exact ih hs
 
+/-- `leaves_step`, or a load, a store, or UNKNOWN bytes, by their lemmas above. -/
+local macro "leaves_mem" : tactic => `(tactic| first
+  | ((with_reducible apply MachineData.load_leaves) <;>
+      first | assumption | exact AddrExpr.eval_within ‹_› | intros)
+  | ((with_reducible apply MachineData.store_leaves) <;>
+      first | assumption | exact AddrExpr.eval_within ‹_› | intros)
+  | ((with_reducible apply MachineData.unknownAt_leaves) <;> first | assumption | intros)
+  | leaves_step)
+
 private theorem MachineData.storeExclusiveAt_leaves {s : MachineData} {addr : BitVec 64}
     {status : RegOrZr .W32} {bytes : Nat} {pair tagChecked : Bool} {n : Nat} {v : Option (BitVec n)}
     {next : MachineData → Effects} (hs : s.Within D)
@@ -203,6 +211,11 @@ private theorem MachineData.storeExclusiveAt_leaves {s : MachineData} {addr : Bi
     refine hk _ (MachineData.write_within (s := { s with excl := .openAccess }) hs ?_)
     rw [Int.toBytes_length]
     simpa using ‹¬(!_) = true›
+
+/-- `leaves_mem`, or a store-exclusive by its lemma above. -/
+local macro "leaves_excl" : tactic => `(tactic| first
+  | ((with_reducible apply MachineData.storeExclusiveAt_leaves) <;> first | assumption | intros)
+  | leaves_mem)
 
 private theorem BaseAddrExpr.interpLoadExclusive_leaves {mem : BaseAddrExpr} {s : MachineData} {bytes : Nat}
     {pair : Bool} {load : BitVec 64 → MachineData → Effects} (hs : s.Within D)
@@ -240,7 +253,6 @@ private theorem BaseAddrExpr.interpCASP_leaves {w : RegWidth} {mem : BaseAddrExp
   unfold BaseAddrExpr.interpCASP
   repeat' leaves_mem
 
-set_option hygiene false in
 /-- `leaves_excl`, or an access of an instruction by its lemma above. -/
 local macro "leaves" : tactic => `(tactic| first
   | ((with_reducible apply BaseAddrExpr.interpLoadExclusive_leaves) <;> first | assumption | intros)
@@ -250,8 +262,8 @@ local macro "leaves" : tactic => `(tactic| first
   | ((with_reducible apply BaseAddrExpr.interpCAS_leaves) <;> first | assumption | intros)
   | ((with_reducible apply BaseAddrExpr.interpCASP_leaves) <;> first | assumption | intros)
   | simp only [AddrExpr.interpLoad, AddrExpr.interpStore, UnscaledAddrExpr.interpLoad,
-      UnscaledAddrExpr.interpStore, BaseAddrExpr.interpLoad, BaseAddrExpr.interpStore, Literal.interpLoad,
-      AddrOrLit.interpLoad]
+      UnscaledAddrExpr.interpStore, BaseAddrExpr.interpLoad, BaseAddrExpr.interpStore,
+      Literal.interpLoad, AddrOrLit.interpLoad]
   | leaves_excl)
 
 private theorem Operation.interp_leaves [Labels] [SymbolResolver] {w : RegWidth} (i : Operation w)
@@ -295,8 +307,8 @@ theorem Eventually.within {e : Executable} {post : MachineState → Prop} {s : M
   | step s mid hstep _ ih => exact .step s _ (step1_within hstep hs) fun m hm => ih m hm.1 hm.2
 
 /-- A run from a state whose memory is untagged (`MachineData.MemUntagged`) ends in states whose memory is
-untagged, and passes only through such states (`Eventually.within`): the assumption that the memory of a
-Linux process is untagged is one on the initial state. -/
+untagged, and passes only through such states (`Eventually.within`): an assumption that data memory is
+untagged throughout a run is one on its initial state. -/
 theorem Eventually.memUntagged {e : Executable} {post : MachineState → Prop} {s : MachineState}
     (h : Eventually (step1 e) post s) (hs : s.data.MemUntagged) :
     Eventually (step1 e) (fun s' => post s' ∧ s'.data.MemUntagged) s :=
