@@ -6,6 +6,7 @@ module
   Root module that re-exports all AArch64 Kraken components.
 -/
 
+public import Kraken.AArch64.MemDomain
 public import Kraken.AArch64.OmniSemantics
 public import Kraken.AArch64.Parser
 public import Kraken.AArch64.Semantics
