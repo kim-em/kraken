@@ -1,16 +1,14 @@
-# Resolved: tprel tv = 4672
+# Resolved: tprel arr = 0x1ff8
 
-// Local-exec TLS with addends: x0 = TPIDR_EL0 + TPREL(tv + 0xdc0) and x2 = TPIDR_EL0 + TPREL(tv - 0x241).
-// TPREL(tv) = 0x1240 (see test_tls_local_exec.S), so the addends take the offset to 0x2000 and 0xfff,
-// across a 4 KiB boundary each way: the addend applies to TPREL(tv) before either half is taken.
+// Local-exec TLS with an addend: TPREL(arr + 12) = 0x2004 crosses a 4 KiB boundary, so the carry
+// reaches :tprel_hi12:, which GNU as and Clang encode with lsl #12.
 mrs x1, tpidr_el0
-add x0, x1, :tprel_hi12:tv+0xdc0, lsl #12
-add x0, x0, :tprel_lo12_nc:tv+0xdc0
-add x2, x1, :tprel_hi12:tv-0x241, lsl #12
-add x2, x2, :tprel_lo12_nc:tv-0x241
+add x0, x1, :tprel_hi12:arr+12
+add x0, x0, :tprel_lo12_nc:arr+12
+add x3, x1, :tprel_lo12_nc:arr-8
 
 .pushsection .tbss, "awT", @nobits
-.zero 0x1230
-tv:
-.zero 8
+.zero 0x1fe8
+arr:
+.zero 16
 .popsection

@@ -30,7 +30,7 @@ def main():
     [pred] = kraken(asm_tests.KRAKEN_RUNNER_AARCH64, "--batch", inp=json.dumps([LABELLED_ONE_STATE]).encode())
     if not (pred["ok"] and len(pred["states"]) == 1 and pred["labelled"]):
         raise RuntimeError(f"--batch does not report the labelled choice of `{LABELLED_ONE_STATE}`: {pred}")
-    return run_fuzzer(asm_tests, as_cmd=as_cmd, ld_cmd=ld_cmd, emu_cmd=[qemu_bin], description=__doc__,
+    return run_fuzzer(asm_tests, as_cmd=as_cmd, ld_cmd=ld_cmd, emu_cmd=[qemu_bin, "-cpu", asm_tests.QEMU_CPU], description=__doc__,
                       choices=10)
 
 

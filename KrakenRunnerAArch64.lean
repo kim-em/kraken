@@ -22,10 +22,12 @@ Output:
   where it starts and the line where it ends (`instructions`).
 -/
 
+import Kraken.AArch64.LabelSet
 import Kraken.AArch64.Parser
 import Kraken.AArch64.Print
 import Kraken.AArch64.Semantics
 import Kraken.Fuzzer
+meta import Kraken.AArch64.LabelSet
 meta import Kraken.Fuzzer
 public meta import Lean.Elab.Term
 
@@ -85,22 +87,77 @@ def parseInitRegs (jsonStr : String) : Except String Reg64s := do
     X28 := getVal "x28", X29 := getVal "x29", X30 := getVal "x30", SP := getVal "sp" stackLocation
   }
 
-/-- The symbol values a test supplies for the linker, one per preamble line
-    `# Resolved: <modifier> <symbol> = <value>` (e.g. `# Resolved: tprel tv = 4672`). -/
-def parseResolved (asmCode : String) : Except String (List (SymModifier × Label × Int64)) := do
+def modifierName : SymModifier → String
+  | .gotEntry .got => "got" | .gotEntry .gottprel => "gottprel" | .gotEntry .tlsdesc => "tlsdesc"
+  | .tprel => "tprel"
+
+def parseModifier? : String → Option SymModifier
+  | "got" => some (.gotEntry .got) | "gottprel" => some (.gotEntry .gottprel)
+  | "tlsdesc" => some (.gotEntry .tlsdesc) | "tprel" => some .tprel | _ => none
+
+/-- A decimal or `0x` hexadecimal integer, optionally negative, in the `Int64` range. -/
+def parseInt64? (s : String) : Option Int64 := do
+  let (neg, digits) := match s.toList with
+    | '-' :: ds => (true, ds)
+    | ds => (false, ds)
+  let n ← match digits with
+    | '0' :: 'x' :: hex@(_ :: _) => hex.foldlM (init := 0) fun n c => (16 * n + ·) <$> hexDigit? c
+    | dec => (String.ofList dec).toNat?
+  let i : Int := if neg then -n else n
+  if -2 ^ 63 ≤ i && i < 2 ^ 63 then some (.ofInt i) else none
+where
+  hexDigit? (c : Char) : Option Nat :=
+    if c.isDigit then some (c.toNat - '0'.toNat)
+    else if 'a' ≤ c && c ≤ 'f' then some (c.toNat - 'a'.toNat + 10)
+    else if 'A' ≤ c && c ≤ 'F' then some (c.toNat - 'A'.toNat + 10)
+    else none
+
+/-- The symbol values that a test supplies for the linker, one per line
+    `# Resolved: <modifier> <symbol> = <value>` (e.g. `# Resolved: tprel tv = 0x1240`), where
+    `<modifier>` is `got`, `gottprel`, `tlsdesc` or `tprel` and `<value>` is read by `parseInt64?`.
+    Tokens are separated by whitespace (so indentation and a CRLF line ending are allowed). A
+    malformed line, or a second line for the same modifier and symbol, is an error. -/
+def parseResolved (asmCode : String) : Except String (List ((SymModifier × Label) × Int64)) := do
   let mut resolved := []
   for line in asmCode.splitOn "\n" do
-    let some rest := line.dropPrefix? "# Resolved:" | continue
-    let entry? := match rest.toString.splitToList (· == ' ') |>.filter (· ≠ "") with
-      | [m, l, "=", v] => (·, l, Int64.ofInt ·) <$> parseModifier m <*> v.toInt?
+    let some rest := line.trimAsciiStart.toString.dropPrefix? "# Resolved:" | continue
+    let entry? := match rest.toString.splitToList Char.isWhitespace |>.filter (· ≠ "") with
+      | [m, l, "=", v] => (fun m v => ((m, l), v)) <$> parseModifier? m <*> parseInt64? v
       | _ => none
-    let some entry := entry? | throw s!"invalid resolved symbol: {line}"
-    resolved := entry :: resolved
+    let some entry := entry? | throw s!"invalid `# Resolved:` line: {line.trimAsciiEnd}"
+    if resolved.any (·.1 == entry.1) then
+      throw s!"second `# Resolved:` line for {modifierName entry.1.1} {entry.1.2}"
+    resolved := resolved ++ [entry]
   return resolved
-where
-  parseModifier : String → Option SymModifier
-    | "got" => some .got | "gottprel" => some .gottprel | "tlsdesc" => some .tlsdesc
-    | "tprel" => some .tprel | _ => none
+
+/-- Check that the test supplies a value for each symbol that `prog` uses, and only for those. -/
+def checkResolved (prog : Program) (resolved : List ((SymModifier × Label) × Int64)) :
+    Except String Unit := do
+  for (m, l) in prog.usedSymbols do
+    unless resolved.any (·.1 == (m, l)) do throw s!"missing `# Resolved: {modifierName m} {l} = ...`"
+  for ((m, l), _) in resolved do
+    unless prog.usedSymbols.contains (m, l) do throw s!"unused `# Resolved:` line for {modifierName m} {l}"
+
+#guard (parseResolved "# Resolved: tprel tv = 4672\nmrs x1, tpidr_el0").toOption == some [((.tprel, "tv"), 4672)]
+#guard (parseResolved "# Resolved:\tgot  foo =\t0x1008\r\n").toOption == some [((.gotEntry .got, "foo"), 0x1008)]
+#guard (parseResolved "# Resolved: tprel tv = -16").toOption == some [((.tprel, "tv"), -16)]
+#guard (parseResolved "# Resolved: tprel tv = 9223372036854775807").toOption == some [((.tprel, "tv"), 0x7fffffffffffffff)]
+#guard (parseResolved "# Resolved: tprel tv = -9223372036854775808").toOption == some [((.tprel, "tv"), -0x8000000000000000)]
+#guard parseResolved "# Resolved: tprel tv = 9223372036854775808" matches .error _
+#guard parseResolved "# Resolved: tprel tv = 18446744073709551617" matches .error _
+#guard parseResolved "# Resolved: tprel tv = 0x" matches .error _
+#guard parseResolved "# Resolved: tprel tv = 12abc" matches .error _
+#guard parseResolved "# Resolved: tprel tv 4672" matches .error _
+#guard parseResolved "# Resolved: tprel_hi12 tv = 4672" matches .error _
+#guard parseResolved "# Resolved: tprel tv = 1\n# Resolved: tprel tv = 1" matches .error _
+#guard parseResolved "# Resolved: tprel tv = 1\n  # Resolved: tprel tv = 1" matches .error _
+#guard parseResolved " \t# Resolved: tprel tv = nonsense\nnop" matches .error _
+#guard (parseResolved "\t# Resolved: tprel tv = 1").toOption == some [((.tprel, "tv"), 1)]
+#guard parseResolved "# Resolved: tprel tv = 1\n# Resolved: gottprel tv = 1" matches .ok [_, _]
+#guard checkResolved ⸨prog| add x0, x1, :tprel_lo12_nc:tv ⸩ [] matches .error _
+#guard checkResolved ⸨prog| add x0, x1, :tprel_lo12_nc:tv ⸩ [((.tprel, "tv"), 1)] matches .ok ()
+#guard checkResolved ⸨prog| add x0, x1, :tprel_lo12_nc:tv ⸩ [((.tprel, "tv"), 1), ((.tprel, "tw"), 1)]
+  matches .error _
 
 /-- Whether `i`'s outcome may depend on where the code is, as it reads the PC: `adr` and `adrp`, `bl` and
 `blr`, which write it to `x30`, and any instruction whose operands hold a label, a literal's address or
@@ -108,7 +165,7 @@ the address of an instruction (`.`), other than a branch target: a branch within
 same instruction wherever the code is. -/
 def Kraken.AArch64.Instr.readsPC (i : Instr) : Bool :=
   match i with
-  | ⟨_, .ADR ..⟩ | ⟨_, .ADRP ..⟩ | ⟨_, .BL _⟩ | ⟨_, .BLR _⟩ | ⟨_, .BLR_tlsdesc ..⟩ => true
+  | ⟨_, .ADR ..⟩ | ⟨_, .ADRP ..⟩ | ⟨_, .BL _⟩ | ⟨_, .BLR _⟩ => true
   | ⟨_, .B _⟩ | ⟨_, .B_cond ..⟩ | ⟨_, .CBZ ..⟩ | ⟨_, .CBNZ ..⟩ | ⟨_, .TBZ ..⟩ | ⟨_, .TBNZ ..⟩ => false
   | ⟨_, op⟩ => (toExpr op).getUsedConstants.any [``ConstExpr.label, ``ConstExpr.before_current_instruction,
       ``ConstExpr.after_current_instruction, ``LitAddrExpr.mk].contains
@@ -146,16 +203,16 @@ instruction, and its stopping condition, reaching the address after its last. Th
 layout, not from labels, which the program could define itself. The values that the linker supplies for
 relocation operators are the test's `# Resolved:` lines (`parseResolved`). -/
 def parseProgram (asmCode : String) (initRegs : Reg64s) :
-    IO (Executable × MachineState × (MachineState → Bool)) := do
+    IO (Executable × SymbolResolver × MachineState × (MachineState → Bool)) := do
   let prog ← Kraken.AArch64.Parser.parse (Kraken.Parser.stripDirectives asmCode)
   checkLayout prog
   checkLabels prog
   let resolved ← IO.ofExcept (parseResolved asmCode)
-  let exe : Executable := { Program.fakeLayout prog with
-    resolve? | .sym m l => resolved.findSome? fun (m', l', v) => if m == m' && l == l' then some v else none
-             | _ => none }
+  IO.ofExcept (checkResolved prog resolved)
+  let exe := Program.fakeLayout prog
   let endPc := exe.addrOf exe.program.length
-  return (exe, ⟨{regs := initRegs, dmem := initStack stackLocation}, exe.startAddr⟩, fun s => s.pc == endPc)
+  return (exe, { symbol? m l := resolved.lookup (m, l) },
+    ⟨{regs := initRegs, dmem := initStack stackLocation}, exe.startAddr⟩, fun s => s.pc == endPc)
 
 /-- The error `e` of a run from `start` that ended at the instruction at `pc`. An UNDEFINED instruction's
 names its offset from `start`, for the harness to compare with the PC of the hardware's SIGILL, as it
@@ -164,7 +221,7 @@ def located (start pc : Int64) (e : String) : String :=
   if e == Kraken.Effects.invalidOpcodeError then s!"{e} at offset {(pc - start).toInt}" else e
 
 /-- `Executable.eval` from `s`, in a run from `start`, with its error `located`. -/
-partial def evalLocated (exe : Executable) (start : Int64) (s : MachineState) (until_ : MachineState → Bool) :
+partial def evalLocated [PACFunction] [SymbolResolver] (exe : Executable) (start : Int64) (s : MachineState) (until_ : MachineState → Bool) :
     Except String MachineState :=
   if until_ s then .ok s else
     match (Executable.step exe s .done).run (hash s.1.regs) with
@@ -174,7 +231,10 @@ partial def evalLocated (exe : Executable) (start : Int64) (s : MachineState) (u
 def runKraken (asmCode : String) (initRegs : Reg64s := initData.regs)
     : IO (Except String MachineState) := do
   try
-    let (exe, init, until_) ← parseProgram asmCode initRegs
+    let (exe, resolver, init, until_) ← parseProgram asmCode initRegs
+    let := resolver
+    -- The initial state has no FEAT_PAuth (`pauth = none`), so no PAC is ever computed.
+    let := PACFunction.unimplemented
     return evalLocated exe init.pc init until_
   catch e =>
     return .error e.toString
@@ -295,7 +355,7 @@ the UNKNOWN values to all zeros (`lo`) and to all ones (`hi`). Where the two sta
 UNKNOWN values. So it is an error, `readsUnknown`, for an instruction to read a register that differs,
 to read a byte that differs, or to run while the flags differ, and for the two runs to go different
 ways: Kraken's outcomes are only those in which no instruction reads an UNKNOWN value. -/
-def runPair (exe : Executable) (labelled branches : List Bool) (init : MachineState)
+def runPair [PACFunction] [SymbolResolver] (exe : Executable) (labelled branches : List Bool) (init : MachineState)
     (until_ : MachineState → Bool) : Except String (MachineState × MachineState) := do
   let mut (lo, hi) := (init, init)
   let mut (rlo, rhi) : Resolution × Resolution := (⟨labelled, branches, 0⟩, ⟨labelled, branches, -1⟩)
@@ -334,7 +394,7 @@ in which an instruction may read one is an error of the whole, as is one with to
 an exclusive outside memory or through a tagged pointer, which Kraken does not model
 (`exclusiveOutsideMemory`, `exclusiveTagged`), and one with an access outside the stack mapping: that is a
 rule of the harness, which maps only the stack, not of the model. -/
-def runOutcomes (exe : Executable) (init : MachineState) (until_ : MachineState → Bool) : Except String Outcomes := do
+def runOutcomes [PACFunction] [SymbolResolver] (exe : Executable) (init : MachineState) (until_ : MachineState → Bool) : Except String Outcomes := do
   let mut found : Outcomes := ⟨#[], #[], false⟩
   let mut todo : List (List Bool × List Bool) := [([], [])]
   repeat
@@ -402,6 +462,7 @@ instance : Gen BTITargets := ⟨gen_ctors% BTITargets⟩
 -- Bit positions, bitfield bounds and condition flags are in 0..63.
 instance : Gen Nat := ⟨oneOf #[nextNat 16, nextNat 32, nextNat 64]⟩
 instance : Gen Int64 := ⟨genInt64 #[3, 6, 8, 12, 16, 32, 64]⟩
+instance : Gen (BitVec 16) := ⟨BitVec.ofNat 16 <$> nextNat 65536⟩
 instance : Gen ConstExpr := ⟨.int64 <$> gen⟩
 
 instance : Gen ImmExpr := ⟨gen_ctors% ImmExpr⟩
@@ -417,6 +478,7 @@ instance : Gen UnscaledAddrExpr := ⟨oneOf #[gen_ctors% UnscaledAddrExpr,
 instance : Gen BaseAddrExpr := ⟨oneOf #[gen_ctors% BaseAddrExpr, return { base := .SP }]⟩
 instance : Gen LitAddrExpr := ⟨gen_ctors% LitAddrExpr⟩
 instance : Gen LitPoolExpr := ⟨gen_ctors% LitPoolExpr⟩
+instance : Gen GotEntry := ⟨gen_ctors% GotEntry⟩
 instance : Gen Kraken.AArch64.Literal := ⟨gen_ctors% Kraken.AArch64.Literal⟩
 instance : Gen AddrOrLit := ⟨gen_ctors% AddrOrLit⟩
 instance : Gen ExtOrImmReg := ⟨gen_ctors% ExtOrImmReg⟩
@@ -467,6 +529,31 @@ def storeExclusive? : Instr → Option (BaseAddrExpr × Nat × Bool)
   | ⟨w, .STXP _ _ _ m⟩ | ⟨w, .STLXP _ _ _ m⟩ => some (m, w.pair.bytes, true)
   | _ => none
 
+/-- The step of the generated instruction `i` from `s`, at address 0, with its choices resolved by `h` and
+its labelled outcome `out`. -/
+def stepInstr (i : Instr) (s : MachineData) (h : UInt64) (out : Bool) : Except String MachineState :=
+  letI : Kraken.Labels := ⟨fun _ => none⟩
+  letI := PACFunction.unimplemented
+  -- The generated instructions use no relocation operators.
+  letI := SymbolResolver.empty
+  ((Directive.interp (.instr i) s ⟨0, 4⟩ (fun s => .done ⟨s, 4⟩) (fun a s => .done ⟨s, a⟩)).runWith h [out]).map (·.1)
+
+/-- A random instruction and a random state to step it from (`checkReads`). -/
+def genReadsCase : GenM (Instr × MachineData) := do
+  let i : Instr ← gen
+  let regs ← (List.range 31).foldlM (init := initData.regs) fun regs r => do
+    return regs.setXReg (XReg.ofNat r) (← genInt64 #[8, 16, 32, 64]).toUInt64.toBitVec
+  let sp := stackLocation - 16 * (← nextNat 25).toUInt64
+  let s := { initData with regs := { regs with SP := sp }, status := StatusFlagBits.ofBits (← nextNat 16).toUInt64 }
+  let marked ← pick #[false, true]
+  return (i, match storeExclusive? i with
+    | some (m, bytes, pair) =>
+      if marked then
+        let addr := (stackLocation - 64).toBitVec
+        { s with regs := s.regs.setRegOrSp m.base addr, excl := .exclusiveAccess ⟨addr, bytes, pair, m.tagChecked⟩ }
+      else s
+    | none => s)
+
 /-- Checks `Instr.reads` against the semantics, on `count` random instructions from random states, from
 `seed`: setting a register an instruction does not read to another value changes nothing in the outcome
 of its step, with its choices resolved to all zeros and to all ones and its labelled outcome either way,
@@ -474,36 +561,19 @@ but that register, where the instruction does not write it. Half the store-exclu
 marked by a matching load-exclusive at an aligned slot of the stack mapping, so that they may store. Only the instructions that assemble are checked, as only those are fuzzed.
 The number checked, and those for which that fails, with what they read. -/
 def checkReads (seed count : Nat) : IO (Nat × List String) := do
-  let gen : GenM (Instr × MachineData) := do
-    let i : Instr ← gen
-    let regs ← (List.range 31).foldlM (init := initData.regs) fun regs r => do
-      return regs.setXReg (XReg.ofNat r) (← genInt64 #[8, 16, 32, 64]).toUInt64.toBitVec
-    let sp := stackLocation - 16 * (← nextNat 25).toUInt64
-    let s := { initData with regs := { regs with SP := sp }, status := StatusFlagBits.ofBits (← nextNat 16).toUInt64 }
-    let marked ← pick #[false, true]
-    return (i, match storeExclusive? i with
-      | some (m, bytes, pair) =>
-        if marked then
-          let addr := (stackLocation - 64).toBitVec
-          { s with regs := s.regs.setRegOrSp m.base addr, excl := .exclusiveAccess ⟨addr, bytes, pair, m.tagChecked⟩ }
-        else s
-      | none => s)
   -- A draw fails where an operand has no generator, as a label.
   let draws := ((List.range count).foldl (init := ([], mkStdGen seed)) fun (acc, g) _ =>
-    let (x, g) := gen.run.run g
+    let (x, g) := genReadsCase.run.run g
     (x.toList ++ acc, g)).1
   let assembled ← filterAssemblable runAssembler (draws.map (Print.instr ·.1)).toArray
   let draws := draws.filter (assembled.contains <| Print.instr ·.1)
-  letI : Kraken.Labels := ⟨fun _ => none⟩
-  let step (i : Instr) (s : MachineData) (h : UInt64) (out : Bool) :=
-    ((Directive.interp (.instr i) s ⟨0, 4⟩ (fun s => .done ⟨s, 4⟩) (fun a s => .done ⟨s, a⟩)).runWith h [out]).map (·.1)
   return (draws.length, draws.filterMap fun (i, s) =>
     let ok := (List.range 32).all fun r =>
       i.reads.contains r ||
       let reg := regNumbered r
       let v := ~~~(s.regs.getRegOrSp64 reg)
       [(0, false), (0, true), (-1, false), (-1, true)].all fun (h, out) =>
-        match step i s h out, step i { s with regs := s.regs.setRegOrSp64 reg v } h out with
+        match stepInstr i s h out, stepInstr i { s with regs := s.regs.setRegOrSp64 reg v } h out with
         | .ok a, .ok b =>
           a.pc == b.pc && { b.data with regs := b.data.regs.setRegOrSp64 reg (a.data.regs.getRegOrSp64 reg) } == a.data &&
           (b.data.regs.getRegOrSp64 reg == a.data.regs.getRegOrSp64 reg || b.data.regs.getRegOrSp64 reg == v)
@@ -562,6 +632,9 @@ def fuzzConfig : FuzzConfig MachineData StatusFlags StateSummary where
     let .ok () ← (checkLayout prog *> checkLabels prog).toBaseIO | failure
     let exe := Program.fakeLayout prog
     let := exe.labels
+    let := PACFunction.unimplemented
+    -- The generated instructions use no relocation operators.
+    let := SymbolResolver.empty
     return exe.withAddresses.map fun d : Kraken.Addressable Directive =>
       { d with directive := fun s p h =>
           let e := d.directive.interp s p (fun s => .done ⟨s, p.upper⟩) (fun _ _ => .unimplemented "jump")
@@ -580,7 +653,9 @@ def fuzzConfig : FuzzConfig MachineData StatusFlags StateSummary where
   outcomes asmCode := do
     -- A directive, which `parseProgram` drops, is not the program the hardware runs.
     if (asmCode.splitOn "\n").any Kraken.Parser.isDirective then return none
-    let .ok (exe, init, until_) ← (parseProgram asmCode initData.regs).toBaseIO | return none
+    let .ok (exe, resolver, init, until_) ← (parseProgram asmCode initData.regs).toBaseIO | return none
+    let := resolver
+    let := PACFunction.unimplemented
     let .ok o := runOutcomes exe init until_ | return none
     return if o.states.isEmpty then none else some (o.states, o.labelled, o.errors)
 
@@ -620,7 +695,9 @@ public def main (args : List String) : IO UInt32 := do
 
   if allOutcomes then
     let result ← try
-        let (exe, init, until_) ← parseProgram asmCode initRegs
+        let (exe, resolver, init, until_) ← parseProgram asmCode initRegs
+        let := resolver
+        let := PACFunction.unimplemented
         pure (runOutcomes exe init until_)
       catch e => pure (.error e.toString)
     match result with

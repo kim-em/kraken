@@ -11,6 +11,17 @@ public import Kraken.AArch64.AAPCS64
 
 `aapcs64_stack_arg` returns its first stack argument (the ninth integer argument of a procedure
 taking nine), which its caller passes at the entry `sp`.
+
+The stacked argument area starts at the entry `sp`, where the next stacked argument address (NSAA)
+starts (AAPCS64, *Parameter passing rules*, A.4). For floating-point, short vector, HFA and HVA
+arguments, stage C rounds the NSAA up to a multiple of 8, or of 16 if the natural alignment is 16 or
+more, for an HFA, an HVA, or a quad-precision or short vector argument (C.4), widens half- and
+single-precision arguments to 8 bytes (C.5), and places the argument at the NSAA (C.6). For the
+integral, pointer and composite arguments that reach C.14, it rounds the NSAA up to a multiple of
+the larger of 8 and the argument's natural alignment (C.14); composite sizes are already rounded up
+to a multiple of 8 (B.5), and integral and pointer arguments smaller than 8 bytes are widened to 8
+(C.16). So the area includes alignment gaps and padding, whose bytes are unspecified. The callee
+need not preserve the area, so it comes back owned.
 -/
 
 open Kraken (WellFormedLayout)
@@ -29,14 +40,15 @@ aapcs64_stack_arg:
   ldr x0, [sp]
   ret⸩
 
-variable [WellFormedLayout prog]
+variable [WellFormedLayout prog] [PACFunction] [SymbolResolver]
 
 /-- Called with the 8-byte stack argument `bs` and no stack reservation, `aapcs64_stack_arg` returns
 it in `x0`. -/
 theorem stack_arg_spec (bs : List UInt8) (hbs : bs.length = 8) (R : Mem 64 → Prop) (ra : Int64) :
     CallSpec prog "aapcs64_stack_arg" ra
-      (fun t => CallArgs 0 bs R ra t)
-      (fun t s => RetArgs 0 bs R ra t s ∧ RetU64 s (.ofInt 64 (Int.ofBytes bs))) := by
+      (fun t => Call 0 (Eq (bs.At t.regs.SP.toBitVec) ⋆ R) ra t)
+      (fun t s => Ret 0 (Owned bs.length t.regs.SP.toBitVec ⋆ R) ra t s ∧
+        RetU64 s (.ofInt 64 (Int.ofBytes bs))) := by
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? rfl]
   rintro t ⟨hal, hlr, hmem⟩
   simp only [Reserve, Owned.zero, emp_sep] at hmem

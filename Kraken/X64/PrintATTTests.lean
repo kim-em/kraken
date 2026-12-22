@@ -224,6 +224,14 @@ run_meta do
   let p ← Meta.parse "movq foo@gotpcrel(%rip), %rax\ncall foo@plt\nmovq $x@TPOFF, %rax\nleaq x@TLSGD(%rip), %rdi"
   unless toATT p == "movq foo@GOTPCREL(%rip), %rax\ncall foo@PLT\nmovq $x@tpoff, %rax\nlea x@tlsgd(%rip), %rdi" do
     throwError "symbol modifiers are not printed canonically: {toATT p}"
+-- `stripDirectives` keeps a label written with a space before its colon (even `.tlsdesccall :`), and
+-- a data directive with a colon in its comment.
+run_meta do
+  let p ← Meta.parse (stripDirectives ".Ltarget :\nnop\n.quad 42 # note: value\njmp .Ltarget")
+  assert! toATT p == ".Ltarget:\nnop\n.quad 42\njmp .Ltarget"
+run_meta do
+  let p ← Meta.parse (stripDirectives "jmp .tlsdesccall\n.tlsdesccall :\nnop")
+  assert! toATT p == "jmp .tlsdesccall\n.tlsdesccall:\nnop"
 
 -- Every program in the hardware test corpus round-trips.
 run_meta do

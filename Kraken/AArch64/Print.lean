@@ -45,37 +45,21 @@ def symbol (l : Label) : String :=
   let quoted := "\"" ++ String.join (l.toList.map esc) ++ "\""
   if l.any (fun c => c == '\n' || c == '\x00') then "\\" ++ quoted else quoted
 
-def symModifier : SymModifier → String
-  | .got => "got" | .gottprel => "gottprel" | .tlsdesc => "tlsdesc" | .tprel => "tprel"
+def gotEntry : GotEntry → String
+  | .got => "got" | .gottprel => "gottprel" | .tlsdesc => "tlsdesc"
 
-/-- The operand of the local-exec operators: `sym tprel` of a symbol, with an optional addend
-(`sym+8`, `sym-8`). -/
-def tprelOperand : ConstExpr → Option String
-  | .sym .tprel l => some (symbol l)
-  | .add (.sym .tprel l) (.int64 a) => some s!"{symbol l}+{a}"
-  | .sub (.sym .tprel l) (.int64 a) => some s!"{symbol l}-{a}"
-  | _ => none
+def addend (a : Int64) : String :=
+  if a > 0 then s!"+{a}" else if a < 0 then toString a else ""
 
-/-- The GNU as relocation operators: `:got:` (`pg_hi21` of `sym got`), `:got_lo12:` (`lo12` of
-`sym got`), and so on. -/
-def symOperator : ConstExpr → Option String
-  | .pg_hi21 (.sym .got l) => some s!":got:{symbol l}"
-  | .lo12 (.sym .got l) => some s!":got_lo12:{symbol l}"
-  | .pg_hi21 (.sym .gottprel l) => some s!":gottprel:{symbol l}"
-  | .lo12 (.sym .gottprel l) => some s!":gottprel_lo12:{symbol l}"
-  | .pg_hi21 (.sym .tlsdesc l) => some s!":tlsdesc:{symbol l}"
-  | .lo12 (.sym .tlsdesc l) => some s!":tlsdesc_lo12:{symbol l}"
-  | _ => none
-
-def constRaw (e : ConstExpr) : String :=
-  if let some s := symOperator e then s else
-  match e with
+def constRaw : ConstExpr → String
   | .label l => symbol l
-  | .sym m l => s!"{symbol l}@{symModifier m}"
   | .int64 i => toString i
   | .pg_hi21 e => s!":pg_hi21:{constRaw e}"
   | .lo12 e => s!":lo12:{constRaw e}"
-  | .hi12 e => s!":hi12:{constRaw e}"
+  | .got_entry e l => s!":{gotEntry e}:{symbol l}"
+  | .got_entry_lo12 e l => s!":{gotEntry e}_lo12:{symbol l}"
+  | .tprel_hi12 l a => s!":tprel_hi12:{symbol l}{addend a}"
+  | .tprel_lo12_nc l a => s!":tprel_lo12_nc:{symbol l}{addend a}"
   | .before_current_instruction | .after_current_instruction => "."
   | .add a b => s!"({constRaw a} + {constRaw b})"
   | .sub a b => s!"({constRaw a} - {constRaw b})"
@@ -83,6 +67,12 @@ def constRaw (e : ConstExpr) : String :=
 def const : ConstExpr → String
   | .int64 i => s!"#{i}"
   | e => constRaw e
+
+/-- A branch target. GNU as takes a GOT entry operator there only after `#` (for `b`, `bl` and
+    `b.cond`); the parser rejects it either way. -/
+def branchTarget : ConstExpr → String
+  | e@(.got_entry ..) => s!"#{constRaw e}"
+  | e => const e
 
 def immConst : ConstExpr → String
   | .int64 i => s!"#{i}"
@@ -110,20 +100,10 @@ def cond : CondCode → String
 
 def extOrImm : ExtOrImmReg → String
   | .ext { reg, ext := { type, amount } } => s!"{regOrZr reg.reg}, {extendType type} {extendAmount amount}"
+  -- GNU as always shifts `:tprel_hi12:`, so it prints `lsl #12` whatever the shift.
+  | .imm { imm := imm@(.tprel_hi12 ..), .. } => s!"{immConst imm}, lsl #12"
   | .imm { imm, shift := .S0 } => immConst imm
   | .imm { imm, shift := .S12 } => s!"{immConst imm}, lsl #12"
-
-/-- The source of `add`, with the local-exec operators where GNU as encodes them as the AST is:
-`:tprel_hi12:` with `lsl #12`, which GNU as sets even when it is not written, and `:tprel_lo12_nc:`
-unshifted. Elsewhere, and in any other instruction, `hi12` and `lo12` of `sym tprel` are printed
-as `:hi12:`/`:lo12:` of `sym@tprel`, which GNU as rejects. -/
-def addSrc (s : ExtOrImmReg) : String :=
-  match s with
-  | .imm { imm := .hi12 e, shift := .S12 } =>
-    if let some o := tprelOperand e then s!":tprel_hi12:{o}, lsl #12" else extOrImm s
-  | .imm { imm := .lo12 e, shift := .S0 } =>
-    if let some o := tprelOperand e then s!":tprel_lo12_nc:{o}" else extOrImm s
-  | _ => extOrImm s
 
 def shiftReg {w} (s : ShiftRegExpr w) : String :=
   if s.shift == .LSL && s.amount == 0 then regOrZr s.reg
@@ -155,6 +135,7 @@ def addrOrLit : AddrOrLit → String
   | .addr a => addr a
   | .lit (.addr { label }) => label
   | .lit (.pool { expr }) => s!"={constRaw expr}"
+  | .lit (.got_entry e l) => s!":{gotEntry e}:{l}"
 
 def operation {w} (op : Operation w) : String :=
   let two (mn a b : String) := s!"{mn} {a}, {b}"
@@ -215,7 +196,7 @@ def operation {w} (op : Operation w) : String :=
   | .STLXRH st s d => three "stlxrh" (regOrZr st) (regOrZr s) (baseAddr d)
   | .STXP st s1 s2 d => four "stxp" (regOrZr st) (regOrZr s1) (regOrZr s2) (baseAddr d)
   | .STLXP st s1 s2 d => four "stlxp" (regOrZr st) (regOrZr s1) (regOrZr s2) (baseAddr d)
-  | .ADD_e d s1 s2 => three "add" (regOrSp d) (regOrSp s1) (addSrc s2)
+  | .ADD_e d s1 s2 => three "add" (regOrSp d) (regOrSp s1) (extOrImm s2)
   | .ADD_s d s1 s2 => three "add" (regOrZr d) (regOrZr s1) (shiftReg s2)
   | .ADDS_e d s1 s2 => three "adds" (regOrZr d) (regOrSp s1) (extOrImm s2)
   | .ADDS_s d s1 s2 => three "adds" (regOrZr d) (regOrZr s1) (shiftReg s2)
@@ -276,31 +257,31 @@ def operation {w} (op : Operation w) : String :=
   | .CCMN_imm s1 imm nzcv cc => four "ccmn" (regOrZr s1) s!"#{imm}" s!"#{nzcv}" (cond cc)
   | .ADR d t => two "adr" (regOrZr d) (const t)
   | .ADRP d t => two "adrp" (regOrZr d) (const t)
-  | .B t => s!"b {const t}"
-  | .B_cond cc t => s!"b.{cond cc} {const t}"
-  | .BL t => s!"bl {const t}"
+  | .B t => s!"b {branchTarget t}"
+  | .B_cond cc t => s!"b.{cond cc} {branchTarget t}"
+  | .BL t => s!"bl {branchTarget t}"
   | .BLR t => s!"blr {regOrZr t}"
-  | .BLR_tlsdesc l t => s!".tlsdesccall {symbol l}\nblr {regOrZr t}"
   | .BR t => s!"br {regOrZr t}"
   | .RET t => if t == .X30 then "ret" else s!"ret {regOrZr t}"
   | .RETA .A => "retaa"
   | .RETA .B => "retab"
-  | .CBZ r t => two "cbz" (regOrZr r) (const t)
-  | .CBNZ r t => two "cbnz" (regOrZr r) (const t)
-  | .TBZ r b t => three "tbz" (regOrZr r) s!"#{b}" (const t)
-  | .TBNZ r b t => three "tbnz" (regOrZr r) s!"#{b}" (const t)
+  | .CBZ r t => two "cbz" (regOrZr r) (branchTarget t)
+  | .CBNZ r t => two "cbnz" (regOrZr r) (branchTarget t)
+  | .TBZ r b t => three "tbz" (regOrZr r) s!"#{b}" (branchTarget t)
+  | .TBNZ r b t => three "tbnz" (regOrZr r) s!"#{b}" (branchTarget t)
   | .NOP => "nop"
   | .PRFM op a => two "prfm" (toString op) (addr a)
   | .DMB opt => s!"dmb {opt}"
   | .CLREX => "clrex"
-  | .BTI t => s!"bti {t}"
+  | .BTI none => "bti"
+  | .BTI (some t) => s!"bti {t}"
   | .PACISP .A => "paciasp"
   | .PACISP .B => "pacibsp"
   | .AUTISP .A => "autiasp"
   | .AUTISP .B => "autibsp"
   | .MRS d r => two "mrs" (regOrZr d) (toString r)
-  | .BRK imm => s!"brk #{imm}"
-  | .UDF imm => s!"udf #{imm}"
+  | .BRK imm => s!"brk #{imm.toNat}"
+  | .UDF imm => s!"udf #{imm.toNat}"
 
 def instr (i : Instr) : String := operation i.operation
 

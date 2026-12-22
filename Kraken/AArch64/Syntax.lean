@@ -118,35 +118,43 @@ attribute [coe] RegOrZr.low
 
 abbrev Label := String
 
-/-- A value the linker or loader supplies for a symbol, which the program layout does not determine
-(ELF for the Arm 64-bit Architecture, AAELF64). `ConstExpr.interp!` reads these values from a
-`SymbolResolver`. The relocation operators take the page or the low bits of them:
-`:got:sym` is `pg_hi21 (sym got sym)` and `:got_lo12:sym` is `lo12 (sym got sym)`. -/
-inductive SymModifier
-  /-- The address of the symbol's GOT slot, `G(GDAT(S))` (`:got:`, `:got_lo12:`). -/
+/-- The GOT entries that the linker allocates for a symbol `S` (AAELF64). -/
+inductive GotEntry
+  /-- `GDAT(S)`, which holds the address of `S` (`:got:`, `:got_lo12:`). -/
   | got
-  /-- The address of the GOT slot holding the symbol's `tprel` (initial-exec TLS, `G(GTPREL(S))`;
-  `:gottprel:`, `:gottprel_lo12:`). -/
+  /-- `GTPREL(S)`, which holds the offset of `S` from the thread pointer (`:gottprel:`,
+  `:gottprel_lo12:`). -/
   | gottprel
-  /-- The address of the symbol's TLS descriptor, a pair of GOT slots (`G(GTLSDESC(S))`;
-  `:tlsdesc:`, `:tlsdesc_lo12:`). -/
+  /-- `GTLSDESC(S)`, the TLS descriptor of `S`: a function pointer and its argument
+  (`:tlsdesc:`, `:tlsdesc_lo12:`). -/
   | tlsdesc
-  /-- The symbol's offset from the thread pointer, `TPREL(S)` (local-exec TLS; `:tprel_hi12:`,
-  `:tprel_lo12_nc:`). -/
+  deriving Repr, BEq, DecidableEq, Hashable, Lean.ToExpr
+
+/-- A value that the linker or loader supplies for a symbol `S`, and the program layout does not
+determine (AAELF64): the address `G(e(S))` of one of its GOT entries `e`, or its offset `TPREL(S)`
+from the thread pointer. -/
+inductive SymModifier
+  | gotEntry (e : GotEntry)
   | tprel
   deriving Repr, BEq, DecidableEq, Hashable, Lean.ToExpr
 
 inductive ConstExpr
   | label (_ : Label)
-  /-- The value of the modifier `m` for the symbol `l`. -/
-  | sym (m : SymModifier) (l : Label)
   | int64 (_ : Int64)
   | before_current_instruction | after_current_instruction
   | add (_ _ : ConstExpr) | sub (_ _ : ConstExpr)
   | pg_hi21 (_ : ConstExpr)
   | lo12 (_ : ConstExpr)
-  /-- Bits [23:12] of the value, shifted down (an `add` immediate with `lsl #12`). -/
-  | hi12 (_ : ConstExpr)
+  /-- `:got:l`, `:gottprel:l` or `:tlsdesc:l`: the address `G(e(l))` of a GOT entry. `adrp` takes
+  its page, `adr` and the literal `ldr` the address. -/
+  | got_entry (e : GotEntry) (l : Label)
+  /-- `:got_lo12:l`, `:gottprel_lo12:l` or `:tlsdesc_lo12:l`: bits [11:0] of `G(e(l))`. -/
+  | got_entry_lo12 (e : GotEntry) (l : Label)
+  /-- `:tprel_hi12:l+addend`: bits [23:12] of `TPREL(l + addend)`. GNU as always encodes it with
+  `lsl #12`, so it belongs in an `ImmExpr` with shift `S12`, and the printer prints `lsl #12`. -/
+  | tprel_hi12 (l : Label) (addend : Int64)
+  /-- `:tprel_lo12_nc:l+addend`: bits [11:0] of `TPREL(l + addend)`. -/
+  | tprel_lo12_nc (l : Label) (addend : Int64)
   -- Careful adding operations here! Need to match overflow behavior of all
   -- assemblers we want compatibility with. We assume oversized literals error;
   -- clang and gcc seem to always use 64-bit arithmetic (MCValue has an int64).
@@ -342,6 +350,8 @@ attribute [coe] AddrOff.imm
 attribute [coe] AddrOff.reg
 
 inductive Literal | addr (_ : LitAddrExpr) | pool (_ : LitPoolExpr)
+  /-- `:got:l`, `:gottprel:l` or `:tlsdesc:l`: the GOT entry `G(e(l))`. -/
+  | got_entry (e : GotEntry) (l : Label)
   deriving Repr, BEq, DecidableEq, Hashable, Lean.ToExpr
 instance : Coe LitAddrExpr Literal where coe := .addr
 instance : Coe LitPoolExpr Literal where coe := .pool
@@ -409,14 +419,15 @@ instance : ToString PrefetchOp where
 inductive PACKey | A | B
   deriving Repr, BEq, DecidableEq, Hashable, Lean.ToExpr
 
-/-- Branch types a `bti` landing pad accepts: calls (`c`), jumps (`j`), or both (`jc`). -/
+/-- Branch types a `bti` landing pad accepts: `c` is compatible with BTYPE 00, 01 and 10 (`blr`, and
+`br x16` or `br x17`), `j` with BTYPE 00, 01 and 11 (`br`), and `jc` with every BTYPE. -/
 inductive BTITargets | C | J | JC
   deriving Repr, BEq, DecidableEq, Hashable, Lean.ToExpr
 
 instance : ToString BTITargets where
   toString | .C => "c" | .J => "j" | .JC => "jc"
 
-/-- System registers readable by `mrs`. -/
+/-- The system registers that Kraken models (as `mrs` sources). -/
 inductive SysReg
   /-- EL0 read/write software thread ID register (the thread pointer on Linux). -/
   | TPIDR_EL0
@@ -615,9 +626,6 @@ inductive Operation : RegWidth → Type
   | B_cond (cond : CondCode) (target : ConstExpr) : Operation .W64
   | BL (target : ConstExpr) : Operation .W64
   | BLR (target : RegOrZr .W64) : Operation .W64
-  -- `blr` marked by `.tlsdesccall sym` as the call to the TLS descriptor function for `sym`, so the
-  -- linker can relax the descriptor sequence.
-  | BLR_tlsdesc (sym : Label) (target : RegOrZr .W64) : Operation .W64
   | BR (target : RegOrZr .W64) : Operation .W64
   | RET (target : RegOrZr .W64) : Operation .W64
   -- Return to `x30` authenticated with `sp` as modifier (`retaa`, `retab`; FEAT_PAuth).
@@ -635,16 +643,16 @@ inductive Operation : RegWidth → Type
   --
   -- Hints: branch target identification and pointer authentication of `x30` with `sp` as modifier
   -- (`paciasp`/`pacibsp` sign, `autiasp`/`autibsp` authenticate).
-  | BTI (targets : BTITargets) : Operation .W64
+  | BTI (targets : Option BTITargets) : Operation .W64  -- `none`: bare `bti`, compatible only with BTYPE 00
   | PACISP (key : PACKey) : Operation .W64
   | AUTISP (key : PACKey) : Operation .W64
   --
   -- System register access.
   | MRS (dst : RegOrZr .W64) (sysreg : SysReg) : Operation .W64
   --
-  -- Exception generation (`imm` is the 16-bit immediate, in [0, 65535]).
-  | BRK (imm : Nat) : Operation .W64
-  | UDF (imm : Nat) : Operation .W64
+  -- Exception generation.
+  | BRK (imm : BitVec 16) : Operation .W64
+  | UDF (imm : BitVec 16) : Operation .W64
   deriving Repr, DecidableEq, Hashable, Lean.ToExpr
 
 structure Instr where

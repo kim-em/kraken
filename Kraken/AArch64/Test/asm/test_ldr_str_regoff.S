@@ -5,10 +5,11 @@ sub sp, sp, #64
 mov x9, sp
 add x13, x9, #32
 
-// 64-bit index, lsl #3: store at x9 + 16, read back through sp
+// 64-bit index, lsl #3: store at x9 + 16, read back through sp and with an immediate offset
 mov x10, #2
 str x1, [x9, x10, lsl #3]
 ldr x11, [sp, x10, lsl #3]
+ldr x8, [x9, #16]
 
 // Negative 64-bit index, lsl #3: store at x13 - 8 = x9 + 24
 mov x12, #-1

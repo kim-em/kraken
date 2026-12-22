@@ -79,11 +79,15 @@ public def replaceLineComments (marker : String) (input : String) : String :=
     | [] => ""
     | code :: rest => if rest.isEmpty then code else code ++ "--" ++ marker.intercalate rest
 
-/-- Whether `line` is an assembler directive, which `stripDirectives` drops: one starting with `.`, other
-    than a label such as `.LBB0_1:` and the AArch64 `.tlsdesccall`, which is part of a `blr`. -/
+/-- Whether `line` is an assembler directive, which `stripDirectives` drops: one starting with `.`,
+    other than a label such as `.LBB0_1:`. The directive `.tlsdesccall` is a directive even with a
+    colon in its comment, but not the label `.tlsdesccall :`. -/
 public def isDirective (line : String) : Bool :=
   let line := line.trimAsciiStart.toString
-  line.startsWith "." && !line.any (· == ':') && !line.startsWith ".tlsdesccall"
+  let (word, rest) := line.toList.span (!·.isWhitespace)
+  let tlsdesccall :=
+    String.ofList word == ".tlsdesccall" && (rest.dropWhile Char.isWhitespace).head? != some ':'
+  line.startsWith "." && (!line.any (· == ':') || tlsdesccall)
 
 /-- Drop assembler directives (`isDirective`), which Kraken does not model, so that compiler-generated
     `.S` files can be parsed as-is. -/

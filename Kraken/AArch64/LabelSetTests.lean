@@ -24,7 +24,7 @@ example : jumpProgram.usedLabels = ["done"] := rfl
 example : ¬ danglingProgram.usedLabels ⊆ Kraken.Program.labels danglingProgram := by decide
 
 -- A proof about a program with no unbound labels lifts to that program followed by more code.
-example [layout : WellFormedLayout (jumpProgram ++ otherProgram)] (s : MachineData) :
+example [PACFunction] [SymbolResolver] [layout : WellFormedLayout (jumpProgram ++ otherProgram)] (s : MachineData) :
     Eventually (step1 (jumpProgram ++ otherProgram).toExecutable)
       (fun s' => s'.1.regs.X0 = 42) ⟨s, layout.start⟩ := by
   refine Eventually.append_left jumpProgram otherProgram (by decide) _ _ ?_
@@ -34,7 +34,7 @@ example [layout : WellFormedLayout (jumpProgram ++ otherProgram)] (s : MachineDa
   exact .done _ rfl
 
 -- A proof about a program with no unbound labels lifts to that program preceded by more code.
-example [layout : WellFormedLayout (otherProgram ++ jumpProgram)] (s : MachineData) :
+example [PACFunction] [SymbolResolver] [layout : WellFormedLayout (otherProgram ++ jumpProgram)] (s : MachineData) :
     Eventually (step1 (otherProgram ++ jumpProgram).toExecutable)
       (fun s' => s'.1.regs.X0 = 42) ⟨s, (layout.drop otherProgram).start⟩ := by
   refine Eventually.append_right otherProgram jumpProgram (by decide) _ _ ?_
@@ -46,21 +46,31 @@ example [layout : WellFormedLayout (otherProgram ++ jumpProgram)] (s : MachineDa
 def gotProgram : Program := ⸨prog| adrp x0, :got:foo ⸩
 
 -- A proof about linked code lifts to the linked program followed by more code.
-example [layout : WellFormedLayout (gotProgram ++ otherProgram)] (R : SymbolResolver) (slot : Int64)
-    (hslot : R.symbol? .got "foo" = some slot) (s : MachineData) :
-    Eventually (step1 (Executable.withResolver (gotProgram ++ otherProgram).toExecutable R))
+example [PACFunction] [SymbolResolver] [layout : WellFormedLayout (gotProgram ++ otherProgram)]
+    (slot : Int64) (hslot : symbol? (.gotEntry .got) "foo" = some slot) (s : MachineData) :
+    Eventually (step1 (gotProgram ++ otherProgram).toExecutable)
       (fun s' => s'.1.regs.X0.toBitVec = slot.toBitVec &&& ~~~0xFFF#64) ⟨s, layout.start⟩ := by
-  refine Eventually.append_left_withResolver R gotProgram otherProgram (by decide) _ _ ?_
+  refine Eventually.append_left gotProgram otherProgram (by decide) _ _ ?_
   letI := layout.take gotProgram
   kprologue gotProgram with s
   sym => kstep; tactic =>
-  exact .done _ (by simp (config := { zetaDelta := true }) [hslot, BitVec.and_assoc])
+  exact .done _ (by simp (config := { zetaDelta := true }) [hslot])
 
 example : Program.usedLabels ⸨prog| prfm plil1keep, [x0, :lo12:sym] ⸩ = ["sym"] := rfl
--- A symbol with a modifier is resolved by the `SymbolResolver`, not the program layout, so it is not used.
+-- The symbols of the GOT and TLS operators get their values from the `SymbolResolver`, not the
+-- program layout.
 example : Program.usedLabels ⸨prog|
     adrp x0, :tlsdesc:tv
+    ldr x1, [x0, :tlsdesc_lo12:tv]
     add x0, x0, :tlsdesc_lo12:tv
-    .tlsdesccall tv
+    ldr x2, :got:g
+    add x3, x3, :tprel_hi12:tv
     blr x1 ⸩ = [] := rfl
+example : Program.usedSymbols ⸨prog|
+    adrp x0, :tlsdesc:tv
+    ldr x1, [x0, :tlsdesc_lo12:tv]
+    ldr x2, :got:g
+    add x3, x3, :tprel_hi12:tv+8
+    add x3, x3, :lo12:sym ⸩ =
+    [(.gotEntry .tlsdesc, "tv"), (.gotEntry .tlsdesc, "tv"), (.gotEntry .got, "g"), (.tprel, "tv")] := rfl
 example : Program.usedLabels ⸨prog| prfm pldl1keep, [sp, #64] ⸩ = [] := rfl

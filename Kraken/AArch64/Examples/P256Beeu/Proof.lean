@@ -1194,7 +1194,7 @@ private theorem checkSPAlignment_ok (base : RegOrSp .W64) (off : AddrOff) (s : M
         Reg64s.getRegOrSp64, BitVec.take, extractLsb'_0_64, h, bne_self_eq_false,
         Bool.false_eq_true, ↓reduceIte]
 
-private theorem step_add64_zero [WellFormedLayout beeu_mod_inverse_vartime]
+private theorem step_add64_zero [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     {k : Nat} {dst src : RegOrSp .W64}
     (hd : beeu_mod_inverse_vartime[k]? =
       some (.instr ⟨.W64, .ADD_e dst src (.imm ⟨.int64 0, .S0⟩)⟩))
@@ -1210,7 +1210,7 @@ private theorem step_add64_zero [WellFormedLayout beeu_mod_inverse_vartime]
   rw [extractLsb'_0_64, show BitVec.ofInt 64 (Int64.toInt 0) = 0#64 from rfl, BitVec.add_zero]
   exact h_cont
 
-private theorem step_label [WellFormedLayout beeu_mod_inverse_vartime]
+private theorem step_label [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     {k : Nat} {l : Label} (hd : beeu_mod_inverse_vartime[k]? = some (.label l))
     {s : MachineData} {post : MachineState → Prop}
     (h_cont : Eventually (step1 beeuExec) post ⟨s, beeuExec.addrOf (k + 1)⟩) :
@@ -1310,7 +1310,7 @@ private theorem sep_split_16_end (bs : List UInt8) (k : Nat) (a1 a2 : BitVec 64)
   rw [split_bytes (bs.drop k) 8 a1 hlen1 hb1, List.drop_drop, ← h2,
       List.take_of_length_le (l := bs.drop (k + 8)) (i := 8) (by simp only [List.length_drop, h_len]; omega)]
 
-private theorem step_stp64_sp_pre [WellFormedLayout beeu_mod_inverse_vartime]
+private theorem step_stp64_sp_pre [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     {k : Nat} {r1 r2 : RegOrZr .W64} {off : Int64}
     (hd : beeu_mod_inverse_vartime[k]? =
       some (.instr ⟨.W64, .STP r1 r2 ⟨.SP, .imm ⟨.int64 off, some .Pre⟩⟩⟩))
@@ -1360,7 +1360,7 @@ private theorem step_stp64_sp_pre [WellFormedLayout beeu_mod_inverse_vartime]
   dsimp only [Kraken.Effects.All, MemWidth.bytes]
   exact h_cont _ (sep_pair_comm_right h_st2)
 
-private theorem step_stp64_offset [WellFormedLayout beeu_mod_inverse_vartime]
+private theorem step_stp64_offset [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     {k : Nat} {r1 r2 : RegOrZr .W64} {base : RegOrSp .W64} {off : Int64}
     (hd : beeu_mod_inverse_vartime[k]? =
       some (.instr ⟨.W64, .STP r1 r2 ⟨base, .imm ⟨.int64 off, none⟩⟩⟩))
@@ -1407,7 +1407,7 @@ private theorem step_stp64_offset [WellFormedLayout beeu_mod_inverse_vartime]
   dsimp only [Kraken.Effects.All, MemWidth.bytes]
   exact h_cont _ (sep_pair_comm_right h_st2)
 
-private theorem step_ldp64_offset [WellFormedLayout beeu_mod_inverse_vartime]
+private theorem step_ldp64_offset [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     {k : Nat} {r1 r2 : RegOrZr .W64} {base : RegOrSp .W64} {off : Int64}
     (hd : beeu_mod_inverse_vartime[k]? =
       some (.instr ⟨.W64, .LDP r1 r2 ⟨base, .imm ⟨.int64 off, none⟩⟩⟩))
@@ -1444,7 +1444,7 @@ private theorem step_ldp64_offset [WellFormedLayout beeu_mod_inverse_vartime]
   dsimp only [MachineData.setRegOrZr, Kraken.Effects.All]
   exact h_cont
 
-private theorem step_ldp64_sp_post [WellFormedLayout beeu_mod_inverse_vartime]
+private theorem step_ldp64_sp_post [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     {k : Nat} {r1 r2 : RegOrZr .W64} {off : Int64}
     (hd : beeu_mod_inverse_vartime[k]? =
       some (.instr ⟨.W64, .LDP r1 r2 ⟨.SP, .imm ⟨.int64 off, some .Post⟩⟩⟩))
@@ -1483,7 +1483,7 @@ private theorem step_ldp64_sp_post [WellFormedLayout beeu_mod_inverse_vartime]
   dsimp only [MachineData.setRegOrZr, Kraken.Effects.All]
   exact h_cont
 
-private theorem step_ldr64_sp_offset [WellFormedLayout beeu_mod_inverse_vartime]
+private theorem step_ldr64_sp_offset [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     {k : Nat} {r : RegOrZr .W64} {off : Int64}
     (hd : beeu_mod_inverse_vartime[k]? =
       some (.instr ⟨.W64, .LDR r (.addr ⟨.SP, .imm ⟨.int64 off, none⟩⟩)⟩))
@@ -1512,7 +1512,7 @@ private theorem step_ldr64_sp_offset [WellFormedLayout beeu_mod_inverse_vartime]
 
 /-! ### Epilogue and Prologue Specifications -/
 
-private theorem beeu_finish_correct [WellFormedLayout beeu_mod_inverse_vartime]
+private theorem beeu_finish_correct [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     (s : MachineData) (r₀ : Reg64s) (R : DataMem → Prop)
     (h_sp_align : r₀.SP.toBitVec % 16#64 = 0#64)
     (h_x29 : s.regs.X29 = UInt64.ofBitVec (r₀.SP.toBitVec + 18446744073709551504#64))
@@ -1636,7 +1636,7 @@ private theorem beeu_finish_correct [WellFormedLayout beeu_mod_inverse_vartime]
   dsimp only [sp']
   rw [sp_add_112_cancel, UInt64.ofBitVec_toBitVec]
 
-private theorem beeu_epilogue_err_correct [WellFormedLayout beeu_mod_inverse_vartime]
+private theorem beeu_epilogue_err_correct [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     (s : MachineData) (r₀ : Reg64s) (R : DataMem → Prop)
     (h_sp_align : r₀.SP.toBitVec % 16#64 = 0#64)
     (h_x29 : s.regs.X29 = UInt64.ofBitVec (r₀.SP.toBitVec + 18446744073709551504#64))
@@ -1662,7 +1662,7 @@ private theorem beeu_epilogue_err_correct [WellFormedLayout beeu_mod_inverse_var
   exact beeu_finish_correct { s with regs := { s.regs with X0 := UInt64.ofBitVec 0#64 } }
     r₀ R h_sp_align h_x29 h_mem
 
-private theorem beeu_prologue_init_regs [WellFormedLayout beeu_mod_inverse_vartime]
+private theorem beeu_prologue_init_regs [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     (s : MachineData) :
     Eventually (step1 beeuExec)
       (fun st =>
@@ -1701,7 +1701,7 @@ private theorem beeu_prologue_init_regs [WellFormedLayout beeu_mod_inverse_varti
       BitVec.xor_self]
     decide
 
-private theorem beeu_prologue_save_stack [WellFormedLayout beeu_mod_inverse_vartime]
+private theorem beeu_prologue_save_stack [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     (s₀ : MachineData) (stack : List UInt8) (R_rest : DataMem → Prop)
     (h_sp_align : s₀.regs.SP.toBitVec % 16#64 = 0#64)
     (h_stack_len : stack.length = 112)
@@ -1808,7 +1808,7 @@ private theorem beeu_prologue_save_stack [WellFormedLayout beeu_mod_inverse_vart
   dsimp only [BeeuStackFrame, BeeuSavedRegs] at h1 ⊢
   simpa only [sep_assoc] using h1
 
-private theorem beeu_prologue_load_inputs [WellFormedLayout beeu_mod_inverse_vartime]
+private theorem beeu_prologue_load_inputs [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     (s : MachineData) (a_bs n_bs : List UInt8) (R_frame : DataMem → Prop)
     (h_a_len : a_bs.length = 32)
     (h_n_len : n_bs.length = 32)
@@ -1882,7 +1882,7 @@ private theorem beeu_prologue_load_inputs [WellFormedLayout beeu_mod_inverse_var
   · dsimp only [beeuA]; rw [hx21, hx22, hx23, hx24]; exact val256_of_limbs n_bs h_n_len
   · dsimp only [beeuN]; rw [hx0, hx1, hx2, hx30]; exact val256_of_limbs n_bs h_n_len
 
-theorem beeu_prologue_correct [WellFormedLayout beeu_mod_inverse_vartime]
+theorem beeu_prologue_correct [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     (s₀ : MachineData) (stack a_bs n_bs : List UInt8) (R : DataMem → Prop)
     (h_sp_align : s₀.regs.SP.toBitVec % 16#64 = 0#64)
     (h_stack_len : stack.length = 112)
@@ -2020,7 +2020,7 @@ private theorem zeroExtend_64_extractLsb'_63_ushiftRight_1 (v : BitVec 64) :
     have := v.isLt; omega
   rw [Nat.mod_eq_of_lt hlt, Nat.mod_eq_of_lt (by omega)]
 
-private theorem beeu_shift_loop_X_pre_correct [WellFormedLayout beeu_mod_inverse_vartime]
+private theorem beeu_shift_loop_X_pre_correct [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     (s : MachineData)
     (h14 : s.regs.X14 = 0)
     (hN_odd : beeuN s.regs % 2 = 1)
@@ -2078,7 +2078,7 @@ private theorem beeu_shift_loop_X_pre_correct [WellFormedLayout beeu_mod_inverse
         show (Int64.toInt 0).toNat = 0 from rfl, BitVec.shiftLeft_zero,
         add0Word, add0Carry, adcWord, adcCarry]
 
-private theorem beeu_shift1_0_correct [WellFormedLayout beeu_mod_inverse_vartime]
+private theorem beeu_shift1_0_correct [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     (s : MachineData)
     (h_x13_pos : 0 < s.regs.X13.toNat)
     (h_x_even : beeuX s.regs % 2 = 0) :
@@ -2162,7 +2162,7 @@ private theorem beeu_shift1_0_correct [WellFormedLayout beeu_mod_inverse_vartime
           show (1 ≤ 63) ↔ True from by decide, ↓reduceIte]
         exact zeroExtend_64_extractLsb'_63_ushiftRight_1 _
 
-private theorem beeu_shift_loop_X_step_correct [WellFormedLayout beeu_mod_inverse_vartime]
+private theorem beeu_shift_loop_X_step_correct [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     (s : MachineData)
     (h_x13_pos : 0 < s.regs.X13.toNat)
     (h14 : s.regs.X14 = 0)
@@ -2198,7 +2198,7 @@ private theorem beeu_shift_loop_X_step_correct [WellFormedLayout beeu_mod_invers
      hY2.2.2.2.1.trans hY1.2.2.2.1, hY2.2.2.2.2.trans hY1.2.2.2.2⟩,
     hx14_2.trans hx14_1, hx13_2, by rw [h2x, hmod1], by omega⟩
 
-private theorem beeu_shift_loop_X_correct [WellFormedLayout beeu_mod_inverse_vartime]
+private theorem beeu_shift_loop_X_correct [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     (s : MachineData)
     (h_x13_pos : 0 < s.regs.X13.toNat)
     (h14 : s.regs.X14 = 0)
@@ -2288,7 +2288,7 @@ private theorem beeu_shift_loop_X_correct [WellFormedLayout beeu_mod_inverse_var
       ⟨hpc', hdmem'.trans hdmem, hcore_all, hA_all, hB_all, hY_all, hx14'.trans hx14,
        by omega, by omega, hx13', by omega, h_step, h_bstep⟩ (by omega) (fun _ h => h)
 
-private theorem beeu_shift_loop_Y_pre_correct [WellFormedLayout beeu_mod_inverse_vartime]
+private theorem beeu_shift_loop_Y_pre_correct [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     (s : MachineData)
     (h14 : s.regs.X14 = 0)
     (hN_odd : beeuN s.regs % 2 = 1)
@@ -2346,7 +2346,7 @@ private theorem beeu_shift_loop_Y_pre_correct [WellFormedLayout beeu_mod_inverse
         show (Int64.toInt 0).toNat = 0 from rfl, BitVec.shiftLeft_zero,
         add0Word, add0Carry, adcWord, adcCarry]
 
-private theorem beeu_shift1_1_correct [WellFormedLayout beeu_mod_inverse_vartime]
+private theorem beeu_shift1_1_correct [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     (s : MachineData)
     (h_x13_pos : 0 < s.regs.X13.toNat)
     (h_y_even : beeuY s.regs % 2 = 0) :
@@ -2430,7 +2430,7 @@ private theorem beeu_shift1_1_correct [WellFormedLayout beeu_mod_inverse_vartime
           show (1 ≤ 63) ↔ True from by decide, ↓reduceIte]
         exact zeroExtend_64_extractLsb'_63_ushiftRight_1 _
 
-private theorem beeu_shift_loop_Y_step_correct [WellFormedLayout beeu_mod_inverse_vartime]
+private theorem beeu_shift_loop_Y_step_correct [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     (s : MachineData)
     (h_x13_pos : 0 < s.regs.X13.toNat)
     (h14 : s.regs.X14 = 0)
@@ -2466,7 +2466,7 @@ private theorem beeu_shift_loop_Y_step_correct [WellFormedLayout beeu_mod_invers
      hX2.2.2.2.1.trans hX1.2.2.2.1, hX2.2.2.2.2.trans hX1.2.2.2.2⟩,
     hx14_2.trans hx14_1, hx13_2, by rw [h2y, hmod1], by omega⟩
 
-private theorem beeu_shift_loop_Y_correct [WellFormedLayout beeu_mod_inverse_vartime]
+private theorem beeu_shift_loop_Y_correct [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     (s : MachineData)
     (h_x13_pos : 0 < s.regs.X13.toNat)
     (h14 : s.regs.X14 = 0)
@@ -2556,7 +2556,7 @@ private theorem beeu_shift_loop_Y_correct [WellFormedLayout beeu_mod_inverse_var
       ⟨hpc', hdmem'.trans hdmem, hcore_all, hA_all, hB_all, hX_all, hx14'.trans hx14,
        by omega, by omega, hx13', by omega, h_step, h_bstep⟩ (by omega) (fun _ h => h)
 
-private theorem beeu_shift_B_header_correct [WellFormedLayout beeu_mod_inverse_vartime]
+private theorem beeu_shift_B_header_correct [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     (s : MachineData) (hB_pos : 0 < beeuB s.regs) :
     Eventually (step1 beeuExec)
       (fun st =>
@@ -2642,7 +2642,7 @@ private theorem beeu_shift_B_header_correct [WellFormedLayout beeu_mod_inverse_v
           show (Int64.toInt 0).toNat = 0 from rfl, BitVec.shiftLeft_zero,
           show BitVec.ofInt 64 (Int64.toInt 1) = 1#64 from rfl]
 
-private theorem beeu_shift_A_header_correct [WellFormedLayout beeu_mod_inverse_vartime]
+private theorem beeu_shift_A_header_correct [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     (s : MachineData) :
     Eventually (step1 beeuExec)
       (fun st =>
@@ -2717,7 +2717,7 @@ private theorem beeu_shift_A_header_correct [WellFormedLayout beeu_mod_inverse_v
           show (Int64.toInt 0).toNat = 0 from rfl, BitVec.shiftLeft_zero,
           show BitVec.ofInt 64 (Int64.toInt 1) = 1#64 from rfl]
 
-private theorem beeu_shift_B_X_correct [WellFormedLayout beeu_mod_inverse_vartime]
+private theorem beeu_shift_B_X_correct [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     (s : MachineData) (a : Int)
     (hB_pos : 0 < beeuB s.regs)
     (hN_odd : beeuN s.regs % 2 = 1)
@@ -2787,7 +2787,7 @@ private theorem beeu_shift_B_X_correct [WellFormedLayout beeu_mod_inverse_vartim
       rw [hB_eq] at h_even
       exact congrArg BitVec.toNat (h_par h_even)
 
-private theorem beeu_shift_A_Y_correct [WellFormedLayout beeu_mod_inverse_vartime]
+private theorem beeu_shift_A_Y_correct [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     (s : MachineData) (a : Int)
     (hA_pos : 0 < beeuA s.regs)
     (hN_odd : beeuN s.regs % 2 = 1)
@@ -2857,7 +2857,7 @@ private theorem beeu_shift_A_Y_correct [WellFormedLayout beeu_mod_inverse_vartim
       rw [hA_eq] at h_even
       exact congrArg BitVec.toNat (h_par h_even)
 
-private theorem beeu_loop_exit_when_B_zero [WellFormedLayout beeu_mod_inverse_vartime]
+private theorem beeu_loop_exit_when_B_zero [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     (s : MachineData) (h_B_zero : beeuB s.regs = 0) :
     Eventually (step1 beeuExec)
       (fun st =>
@@ -2881,7 +2881,7 @@ private theorem beeu_loop_exit_when_B_zero [WellFormedLayout beeu_mod_inverse_va
   exact .done _ ⟨rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, ⟨rfl, rfl, rfl, rfl⟩,
     ⟨rfl, rfl, rfl, rfl, rfl⟩⟩
 
-private theorem beeu_update_step_correct [WellFormedLayout beeu_mod_inverse_vartime]
+private theorem beeu_update_step_correct [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     (s : MachineData) (h_xy_bound : beeuX s.regs + beeuY s.regs < 256 ^ 40) :
     Eventually (step1 beeuExec)
       (fun st =>
@@ -2952,7 +2952,7 @@ private theorem beeu_update_step_correct [WellFormedLayout beeu_mod_inverse_vart
           simp (config := { zetaDelta := true }) only [extractLsb'_0_64,
             show (Int64.toInt 0).toNat = 0 from rfl, BitVec.shiftLeft_zero]
 
-private theorem beeu_loop_body_correct [WellFormedLayout beeu_mod_inverse_vartime]
+private theorem beeu_loop_body_correct [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     (s : MachineData) (a : Int) (σ τ : Nat)
     (hB_pos : 0 < beeuB s.regs)
     (hI : BeeuInv a (beeuN s.regs) σ τ (beeuB s.regs) (beeuA s.regs) (beeuX s.regs) (beeuY s.regs)) :
@@ -3119,7 +3119,7 @@ private theorem beeu_loop_body_correct [WellFormedLayout beeu_mod_inverse_vartim
         hI.X_lt hI.Y_lt hX₂ hY₂ h2_X_bnd h2_Y_bnd (h_parity_clamp (Or.inr (hA' ▸ h_odd))) (by omega)
       omega
 
-theorem beeu_loop_correct [WellFormedLayout beeu_mod_inverse_vartime]
+theorem beeu_loop_correct [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     (s : MachineData) (a n : Int)
     (h_a_nonneg : 0 ≤ a) (h_a_le : a ≤ n) (h_n_pos : 0 < n) (h_n_odd : n % 2 = 1)
     (hB : beeuB s.regs = a) (hA : beeuA s.regs = n) (hN : beeuN s.regs = n)
@@ -3206,7 +3206,7 @@ theorem beeu_loop_correct [WellFormedLayout beeu_mod_inverse_vartime]
 
 /-! ### Reduction Loop, Post-Loop Store, and Top-Level Specification -/
 
-private theorem beeu_loop_end_correct [WellFormedLayout beeu_mod_inverse_vartime]
+private theorem beeu_loop_end_correct [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     (s : MachineData) :
     Eventually (step1 beeuExec)
       (fun st =>
@@ -3249,7 +3249,7 @@ private theorem beeu_loop_end_correct [WellFormedLayout beeu_mod_inverse_vartime
     · sym => kstep 0; tactic =>
       exact .done _ ⟨rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, ⟨rfl, rfl, rfl, rfl, rfl⟩, rfl⟩
 
-private theorem beeu_reduction_step_ge_correct [WellFormedLayout beeu_mod_inverse_vartime]
+private theorem beeu_reduction_step_ge_correct [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     (s : MachineData)
     (h14 : s.regs.X14 = 0)
     (h_ge : beeuY s.regs ≥ beeuN s.regs) :
@@ -3286,7 +3286,7 @@ private theorem beeu_reduction_step_ge_correct [WellFormedLayout beeu_mod_invers
         show (Int64.toInt 0).toNat = 0 from rfl, BitVec.shiftLeft_zero]
        exact ite_eq_left_of_eq_true h_carry)
 
-private theorem beeu_reduction_exit_lt [WellFormedLayout beeu_mod_inverse_vartime]
+private theorem beeu_reduction_exit_lt [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     (s : MachineData)
     (h14 : s.regs.X14 = 0)
     (h_lt : beeuY s.regs < beeuN s.regs) :
@@ -3318,7 +3318,7 @@ private theorem beeu_reduction_exit_lt [WellFormedLayout beeu_mod_inverse_vartim
          show (Int64.toInt 0).toNat = 0 from rfl, BitVec.shiftLeft_zero]
        exact ite_eq_right_of_eq_false h_carry)
 
-private theorem beeu_final_sub_256 [WellFormedLayout beeu_mod_inverse_vartime]
+private theorem beeu_final_sub_256 [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     (s : MachineData)
     (h_le : beeuY256 s.regs ≤ beeuN s.regs) :
     Eventually (step1 beeuExec)
@@ -3339,7 +3339,7 @@ private theorem beeu_final_sub_256 [WellFormedLayout beeu_mod_inverse_vartime]
     simp (config := { zetaDelta := true }) only [extractLsb'_0_64,
       show (Int64.toInt 0).toNat = 0 from rfl, BitVec.shiftLeft_zero]
 
-private theorem beeu_store_and_jump_finish [WellFormedLayout beeu_mod_inverse_vartime]
+private theorem beeu_store_and_jump_finish [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     (s : MachineData) (sp' out_p : BitVec 64) (o0 o1 o2 o3 : UInt64) (R : DataMem → Prop)
     (h_sp_align : sp' % 16#64 = 0#64)
     (h_sp : s.regs.SP = UInt64.ofBitVec sp')
@@ -3412,7 +3412,7 @@ private theorem beeu_store_and_jump_finish [WellFormedLayout beeu_mod_inverse_va
   sym => kstep 2; tactic =>
   exact .done _ ⟨rfl, rfl, h_sp, rfl, hm_final⟩
 
-private theorem beeu_reduction_and_store_correct [WellFormedLayout beeu_mod_inverse_vartime]
+private theorem beeu_reduction_and_store_correct [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     (s : MachineData) (sp' out_p : BitVec 64) (o0 o1 o2 o3 : UInt64) (R : DataMem → Prop)
     (h_sp_align : sp' % 16#64 = 0#64)
     (h_sp : s.regs.SP = UInt64.ofBitVec sp')
@@ -3456,7 +3456,7 @@ private theorem beeu_reduction_and_store_correct [WellFormedLayout beeu_mod_inve
     s2.regs.X8, s2.regs.X9, s2.regs.X10, s2.regs.X11, ?_, hmem3⟩
   rw [hval2, hN1, hY256_1]
 
-private theorem beeu_reduction_to_return_correct [WellFormedLayout beeu_mod_inverse_vartime]
+private theorem beeu_reduction_to_return_correct [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     (s : MachineData) (r₀ : Reg64s) (o0 o1 o2 o3 : UInt64) (R : DataMem → Prop)
     (h_sp_align : r₀.SP.toBitVec % 16#64 = 0#64)
     (h_sp : s.regs.SP = UInt64.ofBitVec (r₀.SP.toBitVec + 18446744073709551504#64))
@@ -3552,7 +3552,7 @@ private theorem beeu_reduction_to_return_correct [WellFormedLayout beeu_mod_inve
       Int.emod_eq_of_lt hY_nn (hst_N ▸ h_lt)
     rw [h_mid_val, hst_N, ← hst_Y_mod, hY_mod_eq]
 
-theorem beeu_loop_end_to_return_correct [WellFormedLayout beeu_mod_inverse_vartime]
+theorem beeu_loop_end_to_return_correct [PACFunction] [SymbolResolver] [WellFormedLayout beeu_mod_inverse_vartime]
     (s : MachineData) (r₀ : Reg64s) (o0 o1 o2 o3 : UInt64) (R : DataMem → Prop)
     (h_sp_align : r₀.SP.toBitVec % 16#64 = 0#64)
     (h_sp : s.regs.SP = UInt64.ofBitVec (r₀.SP.toBitVec + 18446744073709551504#64))

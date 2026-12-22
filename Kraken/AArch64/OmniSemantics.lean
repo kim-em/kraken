@@ -15,24 +15,6 @@ namespace Kraken.AArch64
 open Kraken (Layout WellFormedLayout Labels label?_isSome_of_mem
   labels_append_left_subset labels_append_right_subset)
 
-def step1 (e : Executable) (s : MachineState) (post : @Post MachineState) : Prop :=
-  (Executable.step e s .done).All post
-
-abbrev FragmentSpec := @Kraken.FragmentSpec _ _ _ step1
-abbrev CallSpec := @Kraken.CallSpec _ _ _ step1
-
-/-- `FragmentSpec` for code linked against `R`. -/
-abbrev LinkedFragmentSpec (R : SymbolResolver) :=
-  @Kraken.FragmentSpec _ _ _ fun e => step1 (Executable.withResolver e R)
-
-theorem step1_withResolver_resolver (e : Executable) :
-    step1 (Executable.withResolver e e.resolver) = step1 e := by
-  funext s post
-  unfold step1 Executable.step
-  dsimp only
-  rw [Executable.labels_withResolver, Executable.directivesAtAddress_withResolver,
-    Executable.resolver_withResolver]
-
 /-- An aligned store-exclusive that matches the monitor exactly, not through a tagged pointer, with its
 bytes in memory, reaches `exclusive_pass`: it has the results of the store, with status 0, and of the
 failure, with or without an access, with status 1, and opens the monitor in both. -/
@@ -54,7 +36,15 @@ failure, with or without an access, with status 1, and opens the monitor in both
     Kraken.Effects.All_require_write_access, Kraken.Effects.All, Access.forall, Bool.forall_bool,
     and_self, and_comm]
 
-theorem Directives.interp_directivesAtAddress_of_zeroSizePrefix {_ : Labels} [SymbolResolver]
+variable [PACFunction] [SymbolResolver]
+
+def step1 (e : Executable) (s : MachineState) (post : @Post MachineState) : Prop :=
+  (Executable.step e s .done).All post
+
+abbrev FragmentSpec := @Kraken.FragmentSpec _ _ _ step1
+abbrev CallSpec := @Kraken.CallSpec _ _ _ step1
+
+theorem Directives.interp_directivesAtAddress_of_zeroSizePrefix {_ : Labels}
     {p : Program} [l : Layout p] {pc : Int64} {rest : List (Kraken.Sized Directive)}
     (h : Kraken.ZeroSizePrefix (p.toExecutable.directivesAtAddress pc) rest)
     (s : MachineData) (ret : Int64 → MachineData → Effects) :
@@ -73,15 +63,14 @@ theorem Directives.interp_directivesAtAddress_of_zeroSizePrefix {_ : Labels} [Sy
     exact ih s (fun c' hc' => hmem c' (List.mem_cons_of_mem _ hc'))
 
 /- More general version of `step_at` theorem which does not constrain the shape of the postcondition. -/
-theorem eventually_of_interp (R : SymbolResolver) {p : Program} [l : WellFormedLayout p]
+theorem eventually_of_interp {p : Program} [l : WellFormedLayout p]
     {k : Nat} {d : Directive} (hd : p[k]? = some d) {post : @Post MachineState} {s : MachineData}
     (h : letI := p.toExecutable.labels
       (d.interp s
         ⟨p.toExecutable.addrOf k, p.toExecutable.addrOf (k + 1)⟩
         (fun s' => .done ⟨s', p.toExecutable.addrOf (k + 1)⟩)
         (fun a s' => .done ⟨s', a⟩)).All post) :
-    Eventually (step1 (Executable.withResolver p.toExecutable R)) post
-      ⟨s, p.toExecutable.addrOf k⟩ := by
+    Eventually (step1 p.toExecutable) post ⟨s, p.toExecutable.addrOf k⟩ := by
   have hc : p.toExecutable.program[k]? = some {directive := d, size := l.size k} := by
     simp [Kraken.Layout.apply_getElem?, hd]
   have hsucc := p.toExecutable.addrOf_succ hc
@@ -94,23 +83,9 @@ theorem eventually_of_interp (R : SymbolResolver) {p : Program} [l : WellFormedL
     refine .step _ post ?_ fun _ => .done _
     unfold step1 Executable.step
     dsimp only
-    rw [Executable.labels_withResolver, Executable.directivesAtAddress_withResolver,
-      Executable.resolver_withResolver]
     rw [Directives.interp_directivesAtAddress_of_zeroSizePrefix
       (Kraken.Program.directivesAtAddress_addrOf p hd (by grind only))]
     simpa [Directives.interp, hsucc, hsize] using h
-
-theorem step_at_withResolver (R : SymbolResolver) {p : Program} [WellFormedLayout p] {k : Nat}
-    {d : Directive} (hd : p[k]? = some d) {post : @Post MachineState} {s : MachineData}
-    (h : letI := p.toExecutable.labels
-      (d.interp s
-        ⟨p.toExecutable.addrOf k, p.toExecutable.addrOf (k + 1)⟩
-        (fun s' => .done ⟨s', p.toExecutable.addrOf (k + 1)⟩)
-        (fun a s' => .done ⟨s', a⟩)).All
-          (Eventually (step1 (Executable.withResolver p.toExecutable R)) post)) :
-    Eventually (step1 (Executable.withResolver p.toExecutable R)) post
-      ⟨s, p.toExecutable.addrOf k⟩ :=
-  eventually_trans _ _ _ _ (eventually_of_interp R hd h) fun _ => id
 
 /- This theorem is meant to be used when the user is doing a proof over `Eventually` and wants to keep the
    state of the goal as an `Eventually` -/
@@ -121,28 +96,24 @@ theorem step_at {p : Program} [WellFormedLayout p] {k : Nat} {d : Directive}
         ⟨p.toExecutable.addrOf k, p.toExecutable.addrOf (k + 1)⟩
         (fun s' => .done ⟨s', p.toExecutable.addrOf (k + 1)⟩)
         (fun a s' => .done ⟨s', a⟩)).All (Eventually (step1 p.toExecutable) post)) :
-    Eventually (step1 p.toExecutable) post ⟨s, p.toExecutable.addrOf k⟩ := by
-  rw [← step1_withResolver_resolver] at h ⊢
-  exact step_at_withResolver _ hd h
+    Eventually (step1 p.toExecutable) post ⟨s, p.toExecutable.addrOf k⟩ :=
+  eventually_trans _ _ _ _ (eventually_of_interp hd h) fun _ => id
 
-theorem Eventually.mono_of_zeroSizePrefix (R : SymbolResolver) {p q : Program}
-    [Kraken.Layout p] [Kraken.Layout q]
+theorem Eventually.mono_of_zeroSizePrefix {p q : Program} [Kraken.Layout p] [Kraken.Layout q]
     (hlabels : p.toExecutable.labels ⊆ q.toExecutable.labels)
     (hbound : p.usedLabels ⊆ Kraken.Program.labels p)
     (hdirs : ∀ pc, Kraken.Program.ContainsAddr p pc →
       Kraken.ZeroSizePrefix (q.toExecutable.directivesAtAddress pc)
         (p.toExecutable.directivesAtAddress pc))
     {post : MachineState → Prop} {init : MachineState}
-    (h : Eventually (step1 (Executable.withResolver p.toExecutable R)) post init) :
-    Eventually (step1 (Executable.withResolver q.toExecutable R)) post init := by
+    (h : Eventually (step1 p.toExecutable) post init) :
+    Eventually (step1 q.toExecutable) post init := by
   induction h with
   | done s hp => exact .done s hp
   | step s mid_p hstep _ ih =>
     by_cases hpc : Kraken.Program.ContainsAddr p s.pc
     · refine .step s mid_p ?_ ih
       dsimp only [step1, Executable.step] at hstep ⊢
-      rw [Executable.labels_withResolver, Executable.directivesAtAddress_withResolver,
-        Executable.resolver_withResolver] at hstep ⊢
       rw [Directives.interp_directivesAtAddress_of_zeroSizePrefix (hdirs s.pc hpc),
         ← Directives.interp_mono hlabels _ fun c hc l hl => ?_]
       · exact hstep
@@ -153,51 +124,29 @@ theorem Eventually.mono_of_zeroSizePrefix (R : SymbolResolver) {p q : Program}
           fun c hc => Classical.byContradiction fun hz =>
             hpc (Kraken.Program.containsAddr_of_mem_directivesAtAddress p hc (Nat.pos_of_ne_zero hz))⟩
       dsimp only [step1, Executable.step] at hstep
-      rw [Executable.labels_withResolver, Executable.directivesAtAddress_withResolver,
-        Executable.resolver_withResolver] at hstep
       letI := p.toExecutable.labels
       rw [Directives.interp_directivesAtAddress_of_zeroSizePrefix hall0,
           Directives.interp, Kraken.Effects.All] at hstep
       exact ih ⟨s.data, s.pc⟩ hstep
-
-theorem Eventually.append_left_withResolver (R : SymbolResolver) (p₁ p₂ : Program)
-    [layout : Kraken.WellFormedLayout (p₁ ++ p₂)]
-    (hbound : p₁.usedLabels ⊆ Kraken.Program.labels p₁)
-    (post : MachineState → Prop) (init : MachineState)
-    (h : letI := layout.take p₁
-         Eventually (step1 (Executable.withResolver p₁.toExecutable R)) post init) :
-    Eventually (step1 (Executable.withResolver (p₁ ++ p₂).toExecutable R)) post init :=
-  letI := layout.take p₁
-  Eventually.mono_of_zeroSizePrefix R (labels_append_left_subset p₁ p₂) hbound
-    (fun pc hpc => ⟨[], by rw [Kraken.Program.directivesAtAddress_append_left p₁ p₂ pc hpc]; rfl, by simp⟩) h
-
-theorem Eventually.append_right_withResolver (R : SymbolResolver) (p₁ p₂ : Program)
-    [layout : Kraken.WellFormedLayout (p₁ ++ p₂)]
-    (hbound : p₂.usedLabels ⊆ Kraken.Program.labels p₂)
-    (post : MachineState → Prop) (init : MachineState)
-    (h : letI := layout.drop p₁
-         Eventually (step1 (Executable.withResolver p₂.toExecutable R)) post init) :
-    Eventually (step1 (Executable.withResolver (p₁ ++ p₂).toExecutable R)) post init :=
-  letI := layout.drop p₁
-  Eventually.mono_of_zeroSizePrefix R (labels_append_right_subset p₁ p₂) hbound
-    (Kraken.Program.directivesAtAddress_append_right p₁ p₂) h
 
 theorem Eventually.append_left (p₁ p₂ : Program) [layout : Kraken.WellFormedLayout (p₁ ++ p₂)]
     (hbound : p₁.usedLabels ⊆ Kraken.Program.labels p₁)
     (post : MachineState → Prop) (init : MachineState)
     (h : letI := layout.take p₁
          Eventually (step1 p₁.toExecutable) post init) :
-    Eventually (step1 (p₁ ++ p₂).toExecutable) post init := by
-  rw [← step1_withResolver_resolver] at h ⊢
-  exact Eventually.append_left_withResolver _ p₁ p₂ hbound post init h
+    Eventually (step1 (p₁ ++ p₂).toExecutable) post init :=
+  letI := layout.take p₁
+  Eventually.mono_of_zeroSizePrefix (labels_append_left_subset p₁ p₂) hbound
+    (fun pc hpc => ⟨[], by rw [Kraken.Program.directivesAtAddress_append_left p₁ p₂ pc hpc]; rfl, by simp⟩) h
 
 theorem Eventually.append_right (p₁ p₂ : Program) [layout : Kraken.WellFormedLayout (p₁ ++ p₂)]
     (hbound : p₂.usedLabels ⊆ Kraken.Program.labels p₂)
     (post : MachineState → Prop) (init : MachineState)
     (h : letI := layout.drop p₁
          Eventually (step1 p₂.toExecutable) post init) :
-    Eventually (step1 (p₁ ++ p₂).toExecutable) post init := by
-  rw [← step1_withResolver_resolver] at h ⊢
-  exact Eventually.append_right_withResolver _ p₁ p₂ hbound post init h
+    Eventually (step1 (p₁ ++ p₂).toExecutable) post init :=
+  letI := layout.drop p₁
+  Eventually.mono_of_zeroSizePrefix (labels_append_right_subset p₁ p₂) hbound
+    (Kraken.Program.directivesAtAddress_append_right p₁ p₂) h
 
 end Kraken.AArch64

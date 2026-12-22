@@ -100,15 +100,12 @@ elab_rules : tactic
 
       let step1Id := mkIdent `step1
       let withResolverId := mkIdent `Kraken.Executable.withResolver
-      let a64WithResolverId := mkIdent `Kraken.AArch64.Executable.withResolver
 
-      -- The executable may be linked against a symbol resolver.
+      -- The executable may be linked against a symbol resolver (x64 only).
       evalTactic (← `(tactic|
         (let ss := $s
          first
            | change (Eventually ($step1Id:ident ($withResolverId:ident (Kraken.Layout.apply $p _) _)) _
-               ⟨ss, (Kraken.Layout.apply $p _).startAddr⟩)
-           | change (Eventually ($step1Id:ident ($a64WithResolverId:ident (Kraken.Layout.apply $p _) _)) _
                ⟨ss, (Kraken.Layout.apply $p _).startAddr⟩)
            | change (Eventually ($step1Id:ident (Kraken.Layout.apply $p _)) _
                ⟨ss, (Kraken.Layout.apply $p _).startAddr⟩)
@@ -439,14 +436,15 @@ partial def evalSymKStep : Grind.GrindTactic :=
     let goalT ← goal.withContext do instantiateMVars (← goal.mvarId.getType)
     let_expr gimmickId goalT' := goalT | return none
     let_expr Eventually _ trans post state := goalT' | return none
-    -- Each architecture's `step1` has a `step_at` lemma in the same namespace.
+    -- Each architecture's `step1` has a `step_at` lemma in the same namespace, whose leading
+    -- arguments are those of `step1` before the executable (AArch64: the `PACFunction` and the
+    -- `SymbolResolver`).
     let .const (.str ns "step1") _ := trans.getAppFn | return none
-    unless trans.getAppNumArgs == 1 do return none
-    -- A linked executable `Executable.withResolver exe R` steps like `exe` under `R`.
+    unless trans.getAppNumArgs ≥ 1 do return none
+    -- A linked x64 executable `Executable.withResolver exe R` steps like `exe` under `R`.
     let (exe, resolver?) :=
-      let exe := trans.getArg! 0
-      if exe.isAppOfArity `Kraken.Executable.withResolver 2 ||
-          exe.isAppOfArity `Kraken.AArch64.Executable.withResolver 2 then
+      let exe := trans.appArg!
+      if exe.isAppOfArity `Kraken.Executable.withResolver 2 then
         (exe.getArg! 0, some (exe.getArg! 1))
       else (exe, none)
     let_expr Kraken.Layout.apply _ _ p _ := exe | return none
@@ -465,7 +463,8 @@ partial def evalSymKStep : Grind.GrindTactic :=
       let getElemExpr ← mkAppM ``GetElem?.getElem? #[p, mkNatLit k]
       let hdType ← mkEq getElemExpr someD
       let hdProof ← mkExpectedTypeHint (← mkEqRefl someD) hdType
-      let args := #[some p, none, some (mkNatLit k), some d, some hdProof, some post, some s]
+      let args := trans.getAppArgs.pop.map some ++
+        #[some p, none, some (mkNatLit k), some d, some hdProof, some post, some s]
       let stepFn ← match resolver? with
         | none => mkAppOptM (.str ns "step_at") args
         | some r => mkAppOptM (.str ns "step_at_withResolver") (#[some r] ++ args)

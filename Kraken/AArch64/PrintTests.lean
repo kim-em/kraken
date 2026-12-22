@@ -74,16 +74,18 @@ def corpus : List String := [
   "ccmp x0, x1, #4, eq", "ccmp x0, #10, #2, ne", "ccmn w0, w1, #0, hs", "ccmn w0, #1, #0, lo",
   -- addressing, control flow, misc
   "adr x0, main", "adr x1, #4096", "adrp x0, main", "adrp x0, :pg_hi21:main",
-  "adrp x0, :got:foo", "ldr x0, [x0, :got_lo12:foo]", "str x1, [x0, :got_lo12:foo]",
+  "adrp x0, :got:foo", "ldr x0, [x0, :got_lo12:foo]", "str x1, [x0, :got_lo12:foo]", "ldr w0, :got:foo",
   "add x0, x1, :tprel_hi12:tv, lsl #12", "add w0, w0, :tprel_lo12_nc:tv",
   "add x0, x1, :tprel_hi12:tv+16, lsl #12", "add x0, x0, :tprel_lo12_nc:tv-8",
-  "add sp, sp, :tprel_lo12_nc:tv+0", "add x0, x0, :tprel_lo12_nc:tv-9223372036854775807",
-  "adrp x0, :gottprel:tv", "ldr x0, [x0, :gottprel_lo12:tv]",
+  "add x0, x0, :tprel_lo12_nc:tv-9223372036854775807",
+  "add x0, x1, :tprel_hi12:arr+12, lsl #12", "add x0, x0, :tprel_lo12_nc:arr-4, lsl #12",
+  "ldrh w0, [x0, :tprel_lo12_nc:arr+2]", "add x0, x1, :lo12:main, lsl #12",
+  "adrp x0, :gottprel:tv", "ldr x0, [x0, :gottprel_lo12:tv]", "ldrsw x0, :gottprel:tv",
   "adrp x0, :tlsdesc:tv", "ldr x1, [x0, :tlsdesc_lo12:tv]", "add x0, x0, :tlsdesc_lo12:tv",
-  ".tlsdesccall tv\nblr x1",
+  "adr x0, :tlsdesc:tv", "ldr x1, :tlsdesc:tv", "prfm pldl1keep, [x0, :got_lo12:foo]",
   "b main", "b #16", "b.eq loop", "b.nv exit", "bl foo", "blr x16", "br x30", "ret", "ret x19", "retaa", "retab",
   "cbz x0, target", "cbnz w1, loop", "tbz x2, #5, label", "tbnz w3, #31, exit",
-  "bti c", "bti j", "bti jc", "paciasp", "pacibsp", "autiasp", "autibsp",
+  "bti", "bti c", "bti j", "bti jc", "paciasp", "pacibsp", "autiasp", "autibsp",
   "mrs x0, tpidr_el0", "mrs xzr, tpidr_el0",
   "dmb oshld", "dmb oshst", "dmb osh", "dmb nshld", "dmb nshst", "dmb nsh",
   "dmb ishld", "dmb ishst", "dmb ish", "dmb ld", "dmb st", "dmb sy",
@@ -102,6 +104,27 @@ def corpus : List String := [
 run_meta do
   let p ← Meta.parse "ldr x0, [sp, #0]\nfoo: cmp x1, x2\nbne foo\nret lr"
   assert! print p == "ldr x0, [sp]\nfoo:\nsubs xzr, x1, x2\nb.ne foo\nret"
+
+-- System register names parse in any case (Clang writes `TPIDR_EL0`) and print in lower case.
+run_meta do
+  assert! print (← Meta.parse "mrs x0, TPIDR_EL0") == "mrs x0, tpidr_el0"
+
+-- `:tprel_hi12:` prints `lsl #12` even under shift `S0`, which GNU as cannot express.
+#guard print [.instr ⟨.W64, .ADD_e .X0 .X1 (.imm { imm := .tprel_hi12 "tv" 0, shift := .S0 })⟩] ==
+  "add x0, x1, :tprel_hi12:tv, lsl #12"
+
+-- `stripDirectives` keeps a label written with a space before its colon, even `.tlsdesccall :`, and
+-- drops the directive `.tlsdesccall` whatever its comment.
+run_meta do
+  let p ← Meta.parse (stripDirectives ".Ltarget :\nnop\n.tlsdesccall tv // note: marker\nb .Ltarget")
+  assert! print p == ".Ltarget:\nnop\nb .Ltarget"
+#guard stripDirectives ".quad 42 // note: value" == ".quad 42 // note: value"
+run_meta do
+  let p ← Meta.parse (stripDirectives "b .tlsdesccall\n.tlsdesccall :\nnop")
+  assert! print p == "b .tlsdesccall\n.tlsdesccall:\nnop"
+
+-- A GOT entry branch target prints with `#`, as GNU as requires for `b`, `bl` and `b.cond`.
+#guard print [.instr ⟨.W64, .B_cond .EQ (.got_entry .got "v")⟩] == "b.eq #:got:v"
 
 -- Every program in the hardware test corpus round-trips.
 run_meta do
@@ -122,30 +145,12 @@ run_meta do
 -- A symbol name that is not an identifier is quoted, as GNU as reads it: unquoted, `tv+4` would be
 -- `tv` plus 4. The parser reads only identifiers, so these programs are outside its image.
 #guard print [.label "a-b", .instr ⟨.W64, .B (.label "a-b")⟩] == "\"a-b\":\nb \"a-b\""
-#guard print [.instr ⟨.W64, .ADRP .X0 (.pg_hi21 (.sym .got "a b"))⟩] == "adrp x0, :got:\"a b\""
+#guard print [.instr ⟨.W64, .ADRP .X0 (.got_entry .got "a b")⟩] == "adrp x0, :got:\"a b\""
 #guard print [.instr ⟨.W64, .ADD_e .X0 .X0 (.imm { imm := .lo12 (.label "a-b"), shift := .S0 })⟩] ==
   "add x0, x0, :lo12:\"a-b\""
-#guard print [.instr ⟨.W64, .ADD_e .X0 .X0
-    (.imm { imm := .lo12 (.add (.sym .tprel "tv+4") (.int64 8)), shift := .S0 })⟩] ==
+#guard print [.instr ⟨.W64, .ADD_e .X0 .X0 (.imm { imm := .tprel_lo12_nc "tv+4" 8, shift := .S0 })⟩] ==
   "add x0, x0, :tprel_lo12_nc:\"tv+4\"+8"
-#guard print [.instr ⟨.W64, .BLR_tlsdesc "t-v" .X1⟩] == ".tlsdesccall \"t-v\"\nblr x1"
 #guard print [.instr ⟨.W64, .B (.label "a\"b\\c")⟩] == "b \"a\\\"b\\\\c\""
-
--- The local-exec operators are printed only where GNU as encodes them as the AST is: in `add`, with
--- `lsl #12` on `:tprel_hi12:` and no shift on `:tprel_lo12_nc:`. Elsewhere the printed form is one
--- that GNU as rejects (GNU as would set the shift of an unshifted `:tprel_hi12:`, and gives a load
--- offset a relocation that drops the low bits).
-#guard print [.instr ⟨.W64, .ADD_e .X0 .X1 (.imm { imm := .hi12 (.sym .tprel "tv"), shift := .S0 })⟩] ==
-  "add x0, x1, :hi12:tv@tprel"
-#guard print [.instr ⟨.W64, .ADD_e .X0 .X1
-    (.imm { imm := .hi12 (.add (.sym .tprel "tv") (.int64 4096)), shift := .S0 })⟩] ==
-  "add x0, x1, :hi12:(tv@tprel + 4096)"
-#guard print [.instr ⟨.W64, .ADD_e .X0 .X1 (.imm { imm := .lo12 (.sym .tprel "tv"), shift := .S12 })⟩] ==
-  "add x0, x1, :lo12:tv@tprel, lsl #12"
-#guard print [.instr ⟨.W64, .SUB_e .X0 .X1 (.imm { imm := .lo12 (.sym .tprel "tv"), shift := .S0 })⟩] ==
-  "sub x0, x1, :lo12:tv@tprel"
-#guard print [.instr ⟨.W64, .LDR .X0 (.addr { base := .X1, off := .imm { imm := .lo12 (.sym .tprel "tv"), index := none } })⟩] ==
-  "ldr x0, [x1, :lo12:tv@tprel]"
 
 -- GNU as keeps every character of a quoted name but NUL and newline, which it cannot carry, so a name
 -- with one prints after a backslash, which GNU as rejects.

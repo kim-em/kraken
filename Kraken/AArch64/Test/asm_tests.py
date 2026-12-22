@@ -24,6 +24,10 @@ KRAKEN_RUNNER = KRAKEN_RUNNER_AARCH64
 REGS = [f"x{i}" for i in range(31)] + ["sp"]
 FLAG_MAP = {"n": 31, "z": 30, "c": 29, "v": 28}
 TIMEOUT_SECONDS = 50
+# The CPU qemu emulates, unless a test names others (`# QEMU CPU:`): one without FEAT_PAuth, like
+# Kraken's initial state (`MachineData.pauth = none`), with FEAT_LRCPC and FEAT_LSE (`-march`).
+# Named explicitly, so that the tests do not depend on which CPU qemu picks by default.
+QEMU_CPU = "cortex-a76"
 # Kraken's initial sp and its stack mapping [STACK - STACK_SIZE, STACK), filled with 0xff
 # (`stackLocation` in KrakenRunnerAArch64.lean; `stackSize` and `initStack` in Kraken/Fuzzer.lean).
 STACK = 0xcafe200
@@ -342,9 +346,8 @@ def no_core_dump() -> None:
 def run_qemu(bin_file: Path, qemu_bin: str, init_regs: Dict[str, int], cpu: Optional[str],
              strace: bool = False) -> subprocess.CompletedProcess:
     raw_input = struct.pack("<31Q", *[init_regs[f"x{i}"] for i in range(31)])
-    cpu_args = ["-cpu", cpu] if cpu else []
     strace_args = ["-strace"] if strace else []
-    return subprocess.run([qemu_bin, *cpu_args, *strace_args, str(bin_file)], input=raw_input,
+    return subprocess.run([qemu_bin, "-cpu", cpu or QEMU_CPU, *strace_args, str(bin_file)], input=raw_input,
                           capture_output=True, timeout=TIMEOUT_SECONDS, preexec_fn=no_core_dump)
 
 def qemu_signal(res: subprocess.CompletedProcess) -> Tuple[int, int]:
