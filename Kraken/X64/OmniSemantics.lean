@@ -43,8 +43,14 @@ theorem Effects.All_loadAvx {s : MachineData} {addr : BitVec 64} {w : AvxWidth} 
 def step1 (e : Executable) (s : MachineState) (post : @Post MachineState) : Prop :=
   (Executable.step e s .done).All post
 
+/-- `step1` with the labels of `ext` bound outside the program. -/
+def step1With (ext : List (Label × Int64)) (e : Executable) (s : MachineState)
+    (post : @Post MachineState) : Prop :=
+  (Executable.stepWith ext e s .done).All post
+
 abbrev FragmentSpec := @Kraken.FragmentSpec _ _ _ step1
 abbrev CallSpec := @Kraken.CallSpec _ _ _ step1
+abbrev CallSpec2 := @Kraken.CallSpec2 _ _ _ step1With
 
 theorem Directives.interp_directivesAtAddress_of_zeroSizePrefix {_ : Labels}
     {p : Program} [l : Layout p] {pc : Int64} {rest : List (Kraken.Sized Directive)}
@@ -64,6 +70,36 @@ theorem Directives.interp_directivesAtAddress_of_zeroSizePrefix {_ : Labels}
       inert_of_size_zero hd' hz0]
     exact ih s (fun c' hc' => hmem c' (List.mem_cons_of_mem _ hc'))
 
+/-- One directive steps the same way under any transition that interprets the directives at the pc
+with labels `L`. `step1` and `step1With ext` are such transitions. -/
+private theorem eventually_of_interp_labels {p : Program} [l : WellFormedLayout p] (L : Labels)
+    {trans : MachineState → @Post MachineState → Prop}
+    (htrans : ∀ st post, trans st post =
+      (@Directives.interp L (p.toExecutable.directivesAtAddress st.pc) st.data st.pc
+        (fun pc s => .done ⟨s, pc⟩)).All post)
+    {k : Nat} {d : Directive} (hd : p[k]? = some d) {post : @Post MachineState} {s : MachineData}
+    (h : letI := L
+      (d.interp s
+        ⟨p.toExecutable.addrOf k, p.toExecutable.addrOf (k + 1)⟩
+        (fun s' => .done ⟨s', p.toExecutable.addrOf (k + 1)⟩)
+        (fun a s' => .done ⟨s', a⟩)).All post) :
+    Eventually trans post ⟨s, p.toExecutable.addrOf k⟩ := by
+  have hc : p.toExecutable.program[k]? = some {directive := d, size := l.size k} := by
+    simp [Kraken.Layout.apply_getElem?, hd]
+  have hsucc := p.toExecutable.addrOf_succ hc
+  letI : Labels := L
+  match hsize : l.size k with
+  | 0 =>
+    apply Eventually.done
+    simpa [hsucc, hsize, inert_of_size_zero hd hsize, Kraken.Effects.All] using h
+  | _ + 1 =>
+    refine .step _ post ?_ fun _ => .done _
+    rw [htrans]
+    dsimp only
+    rw [Directives.interp_directivesAtAddress_of_zeroSizePrefix
+      (Kraken.Program.directivesAtAddress_addrOf p hd (by grind only))]
+    simpa [Directives.interp, hsucc, hsize] using h
+
 theorem eventually_of_interp {p : Program} [l : WellFormedLayout p]
     {k : Nat} {d : Directive} (hd : p[k]? = some d) {post : @Post MachineState} {s : MachineData}
     (h : letI := p.toExecutable.labels
@@ -71,22 +107,8 @@ theorem eventually_of_interp {p : Program} [l : WellFormedLayout p]
         ⟨p.toExecutable.addrOf k, p.toExecutable.addrOf (k + 1)⟩
         (fun s' => .done ⟨s', p.toExecutable.addrOf (k + 1)⟩)
         (fun a s' => .done ⟨s', a⟩)).All post) :
-    Eventually (step1 p.toExecutable) post ⟨s, p.toExecutable.addrOf k⟩ := by
-  have hc : p.toExecutable.program[k]? = some {directive := d, size := l.size k} := by
-    simp [Kraken.Layout.apply_getElem?, hd]
-  have hsucc := p.toExecutable.addrOf_succ hc
-  letI : Labels := p.toExecutable.labels
-  match hsize : l.size k with
-  | 0 =>
-    apply Eventually.done
-    simpa [hsucc, hsize, inert_of_size_zero hd hsize, Kraken.Effects.All] using h
-  | _ + 1 =>
-    refine .step _ post ?_ fun _ => .done _
-    unfold step1 Executable.step
-    dsimp only
-    rw [Directives.interp_directivesAtAddress_of_zeroSizePrefix
-      (Kraken.Program.directivesAtAddress_addrOf p hd (by grind only))]
-    simpa [Directives.interp, hsucc, hsize] using h
+    Eventually (step1 p.toExecutable) post ⟨s, p.toExecutable.addrOf k⟩ :=
+  eventually_of_interp_labels _ (fun _ _ => rfl) hd h
 
 @[ksimp] theorem Int64.add_sub_cancel_left (a b : Int64) : a + (b - a) = b := by grind
 @[ksimp] theorem Int64.ofBitVec_toBitVec_ksimp (a : Int64) : Int64.ofBitVec a.toBitVec = a :=
@@ -101,6 +123,44 @@ theorem step_at {p : Program} [WellFormedLayout p] {k : Nat} {d : Directive}
         (fun a s' => .done ⟨s', a⟩)).All (Eventually (step1 p.toExecutable) post)) :
     Eventually (step1 p.toExecutable) post ⟨s, p.toExecutable.addrOf k⟩ :=
   eventually_trans _ _ _ _ (eventually_of_interp hd h) fun _ => id
+
+/-- `step_at` for `step1With ext`: `kstep` uses it to step programs with external labels. -/
+theorem step_atWith {ext : List (Label × Int64)} {p : Program} [WellFormedLayout p] {k : Nat}
+    {d : Directive} (hd : p[k]? = some d) {post : @Post MachineState} {s : MachineData}
+    (h : letI := p.toExecutable.labelsWith ext
+      (d.interp s
+        ⟨p.toExecutable.addrOf k, p.toExecutable.addrOf (k + 1)⟩
+        (fun s' => .done ⟨s', p.toExecutable.addrOf (k + 1)⟩)
+        (fun a s' => .done ⟨s', a⟩)).All (Eventually (step1With ext p.toExecutable) post)) :
+    Eventually (step1With ext p.toExecutable) post ⟨s, p.toExecutable.addrOf k⟩ :=
+  eventually_trans _ _ _ _ (eventually_of_interp_labels _ (fun _ _ => rfl) hd h) fun _ => id
+
+/-- With no external labels, `stepWith` is `step`. -/
+theorem Executable.stepWith_nil : Executable.stepWith [] = Executable.step := by
+  funext e s ret
+  simp only [Executable.stepWith, Executable.step]
+  rw [Kraken.Executable.labelsWith_nil]
+
+/-- External labels that the program does not use change nothing. -/
+theorem Executable.stepWith_eq_step {p : Program} [Layout p] {ext : List (Label × Int64)}
+    (h : ∀ l ∈ p.usedLabels, l ∉ ext.map (·.1)) :
+    Executable.stepWith ext p.toExecutable = Executable.step p.toExecutable := by
+  funext st ret
+  refine Directives.interp_mono (fun _ hl => p.toExecutable.label!_labelsWith hl) _
+    (fun c hc l hl => h l ?_) _ _ _
+  obtain ⟨i, rfl, -⟩ := Kraken.Program.mem_directivesAtAddress p hc
+  exact List.mem_flatMap.mpr ⟨p[i], List.getElem_mem _, hl⟩
+
+/-- A two-exit call whose second exit is `False` is a `CallSpec`, if the program does not use the
+external label. -/
+theorem CallSpec2.false_iff {p : Program} [WellFormedLayout p] {entry : Label} {ra : Int64}
+    {Pre : MachineData → Prop} {Post : MachineData → MachineData → Prop} {ext : Label}
+    {fb : Int64} (hext : ext ∉ p.usedLabels) {h : entry ∈ Kraken.Program.labels p} :
+    CallSpec2 p entry ra Pre Post ext fb (fun _ _ => False) h ↔ CallSpec p entry ra Pre Post h := by
+  have hstep : step1With [(ext, fb)] p.toExecutable = step1 p.toExecutable := by
+    funext st post
+    rw [step1With, step1, Executable.stepWith_eq_step fun l hl hl' => hext (by simp_all)]
+  simp only [CallSpec2, Kraken.CallSpec2, CallSpec, Kraken.CallSpec, hstep, and_false, or_false]
 
 theorem Eventually.mono_of_zeroSizePrefix {p q : Program} [Kraken.Layout p] [Kraken.Layout q]
     (hlabels : p.toExecutable.labels ⊆ q.toExecutable.labels)
@@ -118,7 +178,7 @@ theorem Eventually.mono_of_zeroSizePrefix {p q : Program} [Kraken.Layout p] [Kra
     · refine .step s mid_p ?_ ih
       dsimp only [step1, Executable.step] at hstep ⊢
       rw [Directives.interp_directivesAtAddress_of_zeroSizePrefix (hdirs s.pc hpc),
-        ← Directives.interp_mono hlabels _ fun c hc l hl => ?_]
+        ← Directives.interp_mono (fun _ => Labels.label!_mono hlabels) _ fun c hc l hl => ?_]
       · exact hstep
       · obtain ⟨i, rfl, -⟩ := Kraken.Program.mem_directivesAtAddress p hc
         exact label?_isSome_of_mem

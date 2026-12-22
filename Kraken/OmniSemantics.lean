@@ -133,3 +133,34 @@ theorem Kraken.CallSpec.eq_of_findIdx? {Instr Const Data : Type}
           (fun st => st.pc = ra ∧ Post s st.data)
           ⟨s, p.toExecutable.addrOf k⟩ := by
   simp [Kraken.CallSpec, Kraken.label?_eq_some_addrOf hk]
+
+/-- A call with two exits: from `entry`, the run either returns to `ra` with `Post`, or reaches the
+external label `ext`, bound at `fb`, with `Exit`. `step ext'` is a transition in which the labels of
+`ext'` resolve as external labels. -/
+@[expose] def Kraken.CallSpec2 {Instr Const Data : Type}
+    (step : List (Kraken.Label × Int64) → Kraken.Executable Instr Const →
+      Kraken.MachineState Data → @Post (Kraken.MachineState Data) → Prop)
+    (p : Kraken.Program Instr Const) [Kraken.WellFormedLayout p]
+    (entry : Kraken.Label) (ra : Int64)
+    (Pre : Data → Prop) (Post : Data → Data → Prop)
+    (ext : Kraken.Label) (fb : Int64) (Exit : Data → Data → Prop)
+    (h : entry ∈ p.labels := by decide) : Prop :=
+  ∀ s : Data, Pre s →
+    Eventually (step [(ext, fb)] p.toExecutable)
+      (fun st => (st.pc = ra ∧ Post s st.data) ∨ (st.pc = fb ∧ Exit s st.data))
+      ⟨s, (p.toExecutable.labels.label? entry).get (Kraken.label?_isSome_of_mem h)⟩
+
+theorem Kraken.CallSpec2.eq_of_findIdx? {Instr Const Data : Type}
+    {step : List (Kraken.Label × Int64) → Kraken.Executable Instr Const →
+      Kraken.MachineState Data → @Post (Kraken.MachineState Data) → Prop}
+    {p : Kraken.Program Instr Const} [Kraken.WellFormedLayout p] {entry : Kraken.Label} {k : Nat}
+    (hk : p.findIdx? (·.isLabel entry) = some k) {ra : Int64}
+    {Pre : Data → Prop} {Post : Data → Data → Prop}
+    {ext : Kraken.Label} {fb : Int64} {Exit : Data → Data → Prop}
+    {h : entry ∈ p.labels} :
+    Kraken.CallSpec2 step p entry ra Pre Post ext fb Exit h =
+      ∀ s : Data, Pre s →
+        Eventually (step [(ext, fb)] p.toExecutable)
+          (fun st => (st.pc = ra ∧ Post s st.data) ∨ (st.pc = fb ∧ Exit s st.data))
+          ⟨s, p.toExecutable.addrOf k⟩ := by
+  simp [Kraken.CallSpec2, Kraken.label?_eq_some_addrOf hk]

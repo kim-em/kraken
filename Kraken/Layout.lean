@@ -554,6 +554,55 @@ theorem labels_append_right_subset (p₁ p₂ : Program Instr Const)
       simpa [Program.labels, List.filterMap_append] using layout.unique_labels
     exact absurd rfl ((List.nodup_append.mp hnodup).2.2 lbl hmem₁ lbl hmem₂)
 
+/-- The labels of `e`, then the externally bound labels `ext`: a label defined in `e` resolves to
+its address there, and any other label to its first binding in `ext`. This models a jump out of the
+program to a symbol at a known address. -/
+@[instance_reducible]
+def Executable.labelsWith (e : Executable Instr Const) (ext : List (Label × Int64)) : Labels :=
+  { label? l := (e.labels.label? l).or (ext.lookup l) }
+
+theorem Executable.labelsWith_nil (e : Executable Instr Const) : e.labelsWith [] = e.labels := by
+  show Labels.mk _ = Labels.mk e.labels.label?
+  simp [List.lookup]
+
+/-- A label bound by no entry of `ext` resolves the same with and without `ext`. -/
+theorem Executable.label!_labelsWith (e : Executable Instr Const) {ext : List (Label × Int64)}
+    {l : Label} (h : l ∉ ext.map (·.1)) :
+    @Labels.label! (e.labelsWith ext) l = @Labels.label! e.labels l := by
+  have hext : ext.lookup l = none := by
+    induction ext with
+    | nil => rfl
+    | cons b ext ih =>
+      simp only [List.map_cons, List.mem_cons, not_or] at h
+      simp [List.lookup, beq_eq_false_iff_ne.mpr h.1, ih h.2]
+  change (match (e.labels.label? l).or (ext.lookup l) with
+    | some a => a | none => unresolvedLabel l) = _
+  rw [hext, Option.or_none]
+  rfl
+
+theorem label?_labelsWith_eq_some_addrOf {p : Program Instr Const} [Layout p] {lbl : Label}
+    {k : Nat} (hk : p.findIdx? (·.isLabel lbl) = some k) (ext : List (Label × Int64)) :
+    @Labels.label? (p.toExecutable.labelsWith ext) lbl = some (p.toExecutable.addrOf k) := by
+  change ((Executable.labels p.toExecutable).label? lbl).or (ext.lookup lbl) = _
+  rw [label?_eq_some_addrOf hk, Option.some_or]
+
+theorem label!_labelsWith_of_lookup {p : Program Instr Const} [Layout p] {lbl : Label}
+    (hk : p.findIdx? (·.isLabel lbl) = none) {ext : List (Label × Int64)} {a : Int64}
+    (ha : ext.lookup lbl = some a) :
+    @Labels.label! (p.toExecutable.labelsWith ext) lbl = a := by
+  have hnone : (Executable.labels p.toExecutable).label? lbl = none := by
+    cases h : (Executable.labels p.toExecutable).label? lbl with
+    | none => rfl
+    | some _ =>
+      obtain ⟨d, hd, hdl⟩ := List.mem_filterMap.mp (label?_eq_some_mem h)
+      cases d <;> simp only [reduceCtorEq, Option.some.injEq] at hdl
+      subst hdl
+      simpa [Directive.isLabel] using List.findIdx?_eq_none_iff.mp hk _ hd
+  change (match ((Executable.labels p.toExecutable).label? lbl).or (ext.lookup lbl) with
+    | some a => a | none => unresolvedLabel lbl) = _
+  rw [hnone, ha]
+  rfl
+
 /-- `p` covers address `pc`, i.e. `pc` lies in `[l.start, l.start + p.size)` (modulo 2⁶⁴). -/
 def Program.ContainsAddr (p : Program Instr Const) [l : Layout p] (pc : Int64) : Prop :=
   ∃ off < p.size, pc = l.start + .ofNat off

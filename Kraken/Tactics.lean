@@ -404,29 +404,87 @@ partial def evalSymKStep : Grind.GrindTactic :=
       let_expr Kraken.Effects.All _ _ eff := e | none
       some eff
 
+  -- `some true`/`some false` if `l` is or is not the string literal `lbl`, `none` if unknown.
+  let litLabelEq? (l : Expr) (lbl : String) : MetaM (Option Bool) := do
+    match (← whnf l).consumeMData with
+    | .lit (.strVal s) => return some (s == lbl)
+    | _ => return none
+
+  -- Whether the program `xs` certainly has no `.label lbl` directive.
+  let rec noLabel (xs : Expr) (lbl : String) : MetaM Bool := do
+    let xs ← whnf xs
+    match_expr xs with
+    | List.cons _ hd tl =>
+      let hd ← whnf hd
+      match_expr hd with
+      | Kraken.Directive.label _ _ l =>
+        if (← litLabelEq? l lbl) == some false then noLabel tl lbl else return false
+      | _ => noLabel tl lbl
+    | List.nil _ => return true
+    | _ => return false
+
+  -- The address bound to `lbl` by the first entry of `ext` with key `lbl`, if certainly known.
+  let rec lookupLabel? (ext : Expr) (lbl : String) : MetaM (Option Expr) := do
+    let ext ← whnf ext
+    match_expr ext with
+    | List.cons _ hd tl =>
+      let hd ← whnf hd
+      match_expr hd with
+      | Prod.mk _ _ key val =>
+        match ← litLabelEq? key lbl with
+        | some true => return some val
+        | some false => lookupLabel? tl lbl
+        | none => return none
+      | _ => return none
+    | _ => return none
+
   let resolveLabel? (goal : Grind.Goal) : Grind.GrindTacticM (Option Grind.Goal) := do
     let goalT ← goal.withContext do instantiateMVars (← goal.mvarId.getType)
     let_expr gimmickId goalT' := goalT | return none
+    let isLabelsOfLayout (e : Expr) : Bool :=
+      (e.isAppOfArity ``Kraken.Executable.labels 3 ||
+        e.isAppOfArity ``Kraken.Executable.labelsWith 4) &&
+      (e.getArg! 2).isAppOfArity ``Kraken.Layout.apply 4
     let some labelApp := goalT'.find? (fun e =>
       e.isAppOfArity ``Kraken.Labels.label! 2 &&
-      (e.getArg! 0).isAppOfArity ``Kraken.Executable.labels 3 &&
-      ((e.getArg! 0).getArg! 2).isAppOfArity ``Kraken.Layout.apply 4 &&
+      isLabelsOfLayout (e.getArg! 0) &&
       !(e.getArg! 1).hasLooseBVars)
     | return none
     let labelsInst := labelApp.getArg! 0
     let lblExpr := labelApp.getArg! 1
     let exe := labelsInst.getArg! 2
     let_expr Kraken.Layout.apply instrType constType p l := exe | return none
-    let some k ← goal.withContext (findLabelIdx? p lblExpr 0) | return none
-    let goal ← goal.withContext do
+    let findIdxType (rhs : Expr) : MetaM Expr := do
       let isLabelPred ← mkAppOptM ``Kraken.Directive.isLabel #[some instrType, some constType, some lblExpr]
-      let findIdxExpr ← mkAppM ``List.findIdx? #[isLabelPred, p]
-      let someK ← mkAppM ``Option.some #[mkNatLit k]
-      let hkType ← mkEq findIdxExpr someK
-      let hkProof ← mkExpectedTypeHint (← mkEqRefl someK) hkType
-      let heq ← mkAppOptM ``Kraken.label?_eq_some_addrOf
-        #[some instrType, some constType, some p, some l, some lblExpr, some (mkNatLit k), some hkProof]
-      let heq ← mkAppM ``Kraken.Labels.label!_of_label? #[heq]
+      mkEq (← mkAppM ``List.findIdx? #[isLabelPred, p]) rhs
+    -- `heq : label! lbl = a`, from the definition of `lbl` in `p` or else its binding in `ext`.
+    let some heq ← goal.withContext do
+      if let some k ← findLabelIdx? p lblExpr 0 then
+        let someK ← mkAppM ``Option.some #[mkNatLit k]
+        let hkProof ← mkExpectedTypeHint (← mkEqRefl someK) (← findIdxType someK)
+        let hlabel ← if labelsInst.isAppOfArity ``Kraken.Executable.labels 3 then
+          mkAppOptM ``Kraken.label?_eq_some_addrOf
+            #[some instrType, some constType, some p, some l, some lblExpr, some (mkNatLit k), some hkProof]
+        else
+          mkAppOptM ``Kraken.label?_labelsWith_eq_some_addrOf
+            #[some instrType, some constType, some p, some l, some lblExpr, some (mkNatLit k),
+              some hkProof, some (labelsInst.getArg! 3)]
+        return some (← mkAppM ``Kraken.Labels.label!_of_label? #[hlabel])
+      unless labelsInst.isAppOfArity ``Kraken.Executable.labelsWith 4 do return none
+      let .lit (.strVal lbl) := (← whnf lblExpr).consumeMData | return none
+      unless ← noLabel p lbl do return none
+      let ext := labelsInst.getArg! 3
+      let some a ← lookupLabel? ext lbl | return none
+      let noneE ← mkAppOptM ``Option.none #[some (mkConst ``Nat)]
+      let hkProof ← mkExpectedTypeHint (← mkEqRefl noneE) (← findIdxType noneE)
+      let someA ← mkAppM ``Option.some #[a]
+      let haProof ← mkExpectedTypeHint (← mkEqRefl someA)
+        (← mkEq (← mkAppM ``List.lookup #[lblExpr, ext]) someA)
+      return some (← mkAppOptM ``Kraken.label!_labelsWith_of_lookup
+        #[some instrType, some constType, some p, some l, some lblExpr, some hkProof, some ext,
+          some a, some haProof])
+    | return none
+    let goal ← goal.withContext do
       let r ← goal.mvarId.rewrite (← goal.mvarId.getType) heq false
       let eNew ← Grind.liftSymM <| Sym.preprocessExpr r.eNew
       let mvarId ← goal.mvarId.replaceTargetEq eNew r.eqProof
@@ -439,8 +497,11 @@ partial def evalSymKStep : Grind.GrindTactic :=
     let goalT ← goal.withContext do instantiateMVars (← goal.mvarId.getType)
     let_expr gimmickId goalT' := goalT | return none
     let_expr Eventually _ trans post state := goalT' | return none
-    unless trans.isAppOfArity `step1 1 do return none
-    let exe := trans.getArg! 0
+    -- `step1 exe`, or `step1With ext exe` with external labels `ext`.
+    let isStep1 := trans.isAppOfArity `step1 1
+    unless isStep1 || trans.isAppOfArity `step1With 2 do return none
+    let ext? := if isStep1 then none else some (trans.getArg! 0)
+    let exe := trans.appArg!
     let_expr Kraken.Layout.apply _ _ p _ := exe | return none
     let_expr Kraken.MachineState.mk _ s pc := state | return none
     let_expr Kraken.Executable.addrOf _ _ pcExe kExpr := pc | return none
@@ -457,8 +518,10 @@ partial def evalSymKStep : Grind.GrindTactic :=
       let getElemExpr ← mkAppM ``GetElem?.getElem? #[p, mkNatLit k]
       let hdType ← mkEq getElemExpr someD
       let hdProof ← mkExpectedTypeHint (← mkEqRefl someD) hdType
-      let stepFn ← mkAppOptM `step_at
-        #[some p, none, some (mkNatLit k), some d, some hdProof, some post, some s]
+      let args := #[some p, none, some (mkNatLit k), some d, some hdProof, some post, some s]
+      let stepFn ← match ext? with
+        | none => mkAppOptM `step_at args
+        | some ext => mkAppOptM `step_atWith (#[some ext] ++ args)
       let .forallE _ hType _ _ ← inferType stepFn | throwError "kstep: unexpected step_at type"
       let hType' ← Grind.liftSymM <| Sym.preprocessExpr hType
       let mvarNew ← mkFreshExprMVar hType'
