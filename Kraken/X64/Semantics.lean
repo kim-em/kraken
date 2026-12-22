@@ -1176,6 +1176,13 @@ def Executable.step (e : Executable) (s : MachineState) (ret : MachineState → 
   let := e.labels
   Directives.interp (e.directivesAtAddress s.pc) s.data s.pc (fun pc s => ret ⟨s, pc⟩)
 
+/-- `Executable.step` with the labels of `ext` bound outside the program
+(`Executable.labelsWith`). -/
+def Executable.stepWith (ext : List (Label × Int64)) (e : Executable) (s : MachineState)
+    (ret : MachineState → Effects) : Effects :=
+  let := e.labelsWith ext
+  Directives.interp (e.directivesAtAddress s.pc) s.data s.pc (fun pc s => ret ⟨s, pc⟩)
+
 -- -- Concrete evaluators for expedient testing
 
 partial def Executable.eval (e : Executable) (s : MachineState) (until_ : MachineState → Bool) : Except String (MachineState) :=

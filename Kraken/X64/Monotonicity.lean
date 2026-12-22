@@ -5,25 +5,29 @@ public import Kraken.X64.Semantics
 
 open Kraken (Labels)
 
-variable {L₁ L₂ : Labels} (hL : L₁ ⊆ L₂)
+/-! Interpretation depends on the labels only through `label!` on the used labels: if two label
+environments agree there (`hL` on the labels satisfying `S`), they interpret the same way. -/
+
+variable {L₁ L₂ : Labels} {S : Label → Prop}
+  (hL : ∀ l, S l → @Labels.label! L₁ l = @Labels.label! L₂ l)
 include hL
 
-theorem ConstExpr.interp!_mono (e : ConstExpr) (hb : ∀ l ∈ e.usedLabels, (L₁.label? l).isSome)
+theorem ConstExpr.interp!_mono (e : ConstExpr) (hb : ∀ l ∈ e.usedLabels, S l)
     (p : Std.Rco Int64) : @ConstExpr.interp! L₁ e p = @ConstExpr.interp! L₂ e p := by
   induction e with
-  | label l => exact Labels.label!_mono hL (hb l List.mem_cons_self)
+  | label l => exact hL l (hb l List.mem_cons_self)
   | add e1 e2 ih1 ih2 | sub e1 e2 ih1 ih2 =>
     simp only [usedLabels, List.mem_append] at hb
     simp only [interp!, ih1 fun l hl => hb l (.inl hl), ih2 fun l hl => hb l (.inr hl)]
   | _ => rfl
 
 theorem AddrExpr.interp_mono [AddressSize] (a : AddrExpr)
-    (hb : ∀ l ∈ a.usedLabels, (L₁.label? l).isSome) (s : Reg64s) (p : Std.Rco Int64) :
+    (hb : ∀ l ∈ a.usedLabels, S l) (s : Reg64s) (p : Std.Rco Int64) :
     @AddrExpr.interp L₁ _ a s p = @AddrExpr.interp L₂ _ a s p := by
   simp only [AddrExpr.interp, ConstExpr.interp!_mono hL a.disp hb]
 
 theorem RegOrMem.interp_mono {w} [AddressSize] (o : RegOrMem w)
-    (hb : ∀ l ∈ o.usedLabels, (L₁.label? l).isSome) (s : MachineData) (p : Std.Rco Int64)
+    (hb : ∀ l ∈ o.usedLabels, S l) (s : MachineData) (p : Std.Rco Int64)
     (ret : w.type → MachineData → Effects) :
     @RegOrMem.interp w L₁ _ o s p ret = @RegOrMem.interp w L₂ _ o s p ret := by
   cases o with
@@ -31,7 +35,7 @@ theorem RegOrMem.interp_mono {w} [AddressSize] (o : RegOrMem w)
   | mem a => simp only [RegOrMem.interp, AddrExpr.interp_mono hL a hb]
 
 theorem AvxRegOrMem.interp_mono {w} [AddressSize] (o : AvxRegOrMem w)
-    (hb : ∀ l ∈ o.usedLabels, (L₁.label? l).isSome) (s : MachineData) (p : Std.Rco Int64)
+    (hb : ∀ l ∈ o.usedLabels, S l) (s : MachineData) (p : Std.Rco Int64)
     (ret : w.type → MachineData → Effects) (checkAlign : Bool) :
     @AvxRegOrMem.interp w L₁ _ o s p ret checkAlign = @AvxRegOrMem.interp w L₂ _ o s p ret checkAlign := by
   cases o with
@@ -39,7 +43,7 @@ theorem AvxRegOrMem.interp_mono {w} [AddressSize] (o : AvxRegOrMem w)
   | mem a => simp only [AvxRegOrMem.interp, AddrExpr.interp_mono hL a hb]
 
 theorem MachineData.set_mono {w} [AddressSize] (s : MachineData) (d : Dst w)
-    (hb : ∀ l ∈ d.usedLabels, (L₁.label? l).isSome) (v : w.type) (p : Std.Rco Int64)
+    (hb : ∀ l ∈ d.usedLabels, S l) (v : w.type) (p : Std.Rco Int64)
     (ret : MachineData → Effects) :
     @MachineData.set w L₁ _ s d v p ret = @MachineData.set w L₂ _ s d v p ret := by
   cases d with
@@ -47,7 +51,7 @@ theorem MachineData.set_mono {w} [AddressSize] (s : MachineData) (d : Dst w)
   | mem a => simp only [MachineData.set, AddrExpr.interp_mono hL a hb]
 
 theorem MachineData.setAvx_mono {w} [AddressSize] (s : MachineData) (d : AvxDst w)
-    (hb : ∀ l ∈ d.usedLabels, (L₁.label? l).isSome) (v : w.type) (p : Std.Rco Int64)
+    (hb : ∀ l ∈ d.usedLabels, S l) (v : w.type) (p : Std.Rco Int64)
     (ret : MachineData → Effects) (checkAlign : Bool) :
     @MachineData.setAvx w L₁ _ s d v p ret checkAlign = @MachineData.setAvx w L₂ _ s d v p ret checkAlign := by
   cases d with
@@ -55,7 +59,7 @@ theorem MachineData.setAvx_mono {w} [AddressSize] (s : MachineData) (d : AvxDst 
   | mem a => simp only [MachineData.setAvx, AddrExpr.interp_mono hL a hb]
 
 theorem MachineData.setAvxLegacy_mono {w} [AddressSize] (s : MachineData) (d : AvxDst w)
-    (hb : ∀ l ∈ d.usedLabels, (L₁.label? l).isSome) (v : w.type) (p : Std.Rco Int64)
+    (hb : ∀ l ∈ d.usedLabels, S l) (v : w.type) (p : Std.Rco Int64)
     (ret : MachineData → Effects) (checkAlign : Bool) :
     @MachineData.setAvxLegacy w L₁ _ s d v p ret checkAlign =
       @MachineData.setAvxLegacy w L₂ _ s d v p ret checkAlign := by
@@ -65,7 +69,7 @@ theorem MachineData.setAvxLegacy_mono {w} [AddressSize] (s : MachineData) (d : A
 
 theorem MachineData.movScalar_mono [AddressSize] (s : MachineData) (fw : FloatWidth)
     (d : AvxDst .W128) (src : AvxRegOrMem .W128)
-    (hb : ∀ l ∈ d.usedLabels ++ src.usedLabels, (L₁.label? l).isSome)
+    (hb : ∀ l ∈ d.usedLabels ++ src.usedLabels, S l)
     (p : Std.Rco Int64) (next : MachineData → Effects) :
     @MachineData.movScalar L₁ _ s fw d src p next =
       @MachineData.movScalar L₂ _ s fw d src p next := by
@@ -74,7 +78,7 @@ theorem MachineData.movScalar_mono [AddressSize] (s : MachineData) (fw : FloatWi
       only [MachineData.movScalar, RegOrMem.interp_mono hL, MachineData.set_mono hL]
 
 theorem AvxRegOrMem.interpScalar_mono [AddressSize] (src : AvxRegOrMem .W128) (fw : FloatWidth)
-    (hb : ∀ l ∈ src.usedLabels, (L₁.label? l).isSome) (s : MachineData) (p : Std.Rco Int64)
+    (hb : ∀ l ∈ src.usedLabels, S l) (s : MachineData) (p : Std.Rco Int64)
     (ret : fw.type → MachineData → Effects) :
     @AvxRegOrMem.interpScalar L₁ _ src fw s p ret =
       @AvxRegOrMem.interpScalar L₂ _ src fw s p ret := by
@@ -83,14 +87,14 @@ theorem AvxRegOrMem.interpScalar_mono [AddressSize] (src : AvxRegOrMem .W128) (f
   | mem a => exact RegOrMem.interp_mono hL (.mem a) hb s p ret
 
 theorem MachineData.sseScalar_mono [AddressSize] (s : MachineData) (n m : FloatWidth)
-    (d : AvxReg .W128) (src : AvxRegOrMem .W128) (hb : ∀ l ∈ src.usedLabels, (L₁.label? l).isSome)
+    (d : AvxReg .W128) (src : AvxRegOrMem .W128) (hb : ∀ l ∈ src.usedLabels, S l)
     (op : m.type → n.type → m.type) (p : Std.Rco Int64) (next : MachineData → Effects) :
     @MachineData.sseScalar L₁ _ s n m d src op p next =
       @MachineData.sseScalar L₂ _ s n m d src op p next :=
   AvxRegOrMem.interpScalar_mono hL src n hb s p _
 
 theorem Operand.interp_mono {w} [AddressSize] (o : Operand w)
-    (hb : ∀ l ∈ o.usedLabels, (L₁.label? l).isSome) (s : MachineData) (p : Std.Rco Int64)
+    (hb : ∀ l ∈ o.usedLabels, S l) (s : MachineData) (p : Std.Rco Int64)
     (ret : w.type → MachineData → Effects) :
     @Operand.interp w L₁ _ o s p ret = @Operand.interp w L₂ _ o s p ret := by
   cases o with
@@ -98,20 +102,20 @@ theorem Operand.interp_mono {w} [AddressSize] (o : Operand w)
   | imm c => simp only [Operand.interp, ConstExpr.interp!_mono hL c hb]
 
 theorem ShiftCountExpr.interp_mono (c : ShiftCountExpr)
-    (hb : ∀ l ∈ c.usedLabels, (L₁.label? l).isSome) (s : MachineData) (p : Std.Rco Int64) :
+    (hb : ∀ l ∈ c.usedLabels, S l) (s : MachineData) (p : Std.Rco Int64) :
     @ShiftCountExpr.interp L₁ c s p = @ShiftCountExpr.interp L₂ c s p := by
   cases c with
   | cl => rfl
   | imm8 v => simp only [ShiftCountExpr.interp, ConstExpr.interp!_mono hL v hb]
 
 theorem ShiftCountExpr.interpMasked_mono (c : ShiftCountExpr)
-    (hb : ∀ l ∈ c.usedLabels, (L₁.label? l).isSome) (s : MachineData) (p : Std.Rco Int64)
+    (hb : ∀ l ∈ c.usedLabels, S l) (s : MachineData) (p : Std.Rco Int64)
     (w : Width) :
     @ShiftCountExpr.interpMasked L₁ c s p w = @ShiftCountExpr.interpMasked L₂ c s p w := by
   simp only [ShiftCountExpr.interpMasked, ShiftCountExpr.interp_mono hL c hb]
 
 theorem AvxShiftCount.interp_mono [AddressSize] (c : AvxShiftCount)
-    (hb : ∀ l ∈ c.usedLabels, (L₁.label? l).isSome) (s : MachineData) (p : Std.Rco Int64)
+    (hb : ∀ l ∈ c.usedLabels, S l) (s : MachineData) (p : Std.Rco Int64)
     (ret : Nat → MachineData → Effects) (checkAlign : Bool) :
     @AvxShiftCount.interp L₁ _ c s p ret checkAlign = @AvxShiftCount.interp L₂ _ c s p ret checkAlign := by
   cases c with
@@ -119,7 +123,7 @@ theorem AvxShiftCount.interp_mono [AddressSize] (c : AvxShiftCount)
   | imm8 v => simp only [AvxShiftCount.interp, ConstExpr.interp!_mono hL v hb]
 
 theorem RelRegOrMem.interp_mono [AddressSize] (o : RelRegOrMem)
-    (hb : ∀ l ∈ o.usedLabels, (L₁.label? l).isSome) (s : MachineData) (p : Std.Rco Int64)
+    (hb : ∀ l ∈ o.usedLabels, S l) (s : MachineData) (p : Std.Rco Int64)
     (ret : BitVec 64 → MachineData → Effects) :
     @RelRegOrMem.interp L₁ _ o s p ret = @RelRegOrMem.interp L₂ _ o s p ret := by
   cases o with
@@ -128,7 +132,7 @@ theorem RelRegOrMem.interp_mono [AddressSize] (o : RelRegOrMem)
   | mem a => simp only [RelRegOrMem.interp, AddrExpr.interp_mono hL a hb]
 
 theorem Operation.interp_mono [address_size : AddressSize] {w} (i : Operation w)
-    (hb : ∀ l ∈ i.usedLabels, (L₁.label? l).isSome) (p : Std.Rco Int64) (s : MachineData)
+    (hb : ∀ l ∈ i.usedLabels, S l) (p : Std.Rco Int64) (s : MachineData)
     (next : MachineData → Effects) (jmp : Int64 → MachineData → Effects) :
     @Operation.interp L₁ _ w i p s next jmp = @Operation.interp L₂ _ w i p s next jmp := by
   cases i <;> (try cases ‹Option (Dst w)›)
@@ -143,12 +147,12 @@ theorem Operation.interp_mono [address_size : AddressSize] {w} (i : Operation w)
     simp (disch := first
         | exact fun (l : Label) hl => hb l (by simp [Operation.usedLabels, hl])
         | exact hb _ List.mem_cons_self) only
-      [Operation.interp, Labels.label!_mono hL, ConstExpr.interp!_mono hL, RegOrMem.interp_mono hL,
+      [Operation.interp, hL, ConstExpr.interp!_mono hL, RegOrMem.interp_mono hL,
        Operand.interp_mono hL, MachineData.set_mono hL, AddrExpr.interp_mono hL,
        ShiftCountExpr.interpMasked_mono hL, RelRegOrMem.interp_mono hL]
 
 theorem AvxOperation.interp_mono [address_size : AddressSize] {w} (i : AvxOperation w)
-    (hb : ∀ l ∈ i.usedLabels, (L₁.label? l).isSome) (p : Std.Rco Int64) (s : MachineData)
+    (hb : ∀ l ∈ i.usedLabels, S l) (p : Std.Rco Int64) (s : MachineData)
     (next : MachineData → Effects) :
     @AvxOperation.interp L₁ _ w i p s next = @AvxOperation.interp L₂ _ w i p s next := by
   cases i <;>
@@ -159,7 +163,7 @@ theorem AvxOperation.interp_mono [address_size : AddressSize] {w} (i : AvxOperat
        MachineData.setAvx_mono hL, MachineData.setAvxLegacy_mono hL, MachineData.movScalar_mono hL,
        AvxRegOrMem.interpScalar_mono hL, MachineData.sseScalar_mono hL]
 
-theorem Instr.interp_mono (i : Instr) (hb : ∀ l ∈ i.usedLabels, (L₁.label? l).isSome)
+theorem Instr.interp_mono (i : Instr) (hb : ∀ l ∈ i.usedLabels, S l)
     (s : MachineData) (p : Std.Rco Int64) (next : MachineData → Effects)
     (jmp : Int64 → MachineData → Effects) :
     @Instr.interp L₁ i s p next jmp = @Instr.interp L₂ i s p next jmp := by
@@ -169,7 +173,7 @@ theorem Instr.interp_mono (i : Instr) (hb : ∀ l ∈ i.usedLabels, (L₁.label?
   | avx a _ op =>
     simp only [Instr.interp, AvxOperation.interp_mono hL (address_size := ⟨a⟩) op hb]
 
-theorem Directive.interp_mono (d : Directive) (hb : ∀ l ∈ d.usedLabels, (L₁.label? l).isSome)
+theorem Directive.interp_mono (d : Directive) (hb : ∀ l ∈ d.usedLabels, S l)
     (s : MachineData) (p : Std.Rco Int64) (next : MachineData → Effects)
     (jmp : Int64 → MachineData → Effects) :
     @Directive.interp L₁ d s p next jmp = @Directive.interp L₂ d s p next jmp := by
@@ -180,7 +184,7 @@ theorem Directive.interp_mono (d : Directive) (hb : ∀ l ∈ d.usedLabels, (L�
 
 public
 theorem Directives.interp_mono (ds : List (Kraken.Sized Directive))
-    (hb : ∀ c ∈ ds, ∀ l ∈ c.directive.usedLabels, (L₁.label? l).isSome)
+    (hb : ∀ c ∈ ds, ∀ l ∈ c.directive.usedLabels, S l)
     (s : MachineData) (pc : Int64) (ret : Int64 → MachineData → Effects) :
     @Directives.interp L₁ ds s pc ret = @Directives.interp L₂ ds s pc ret := by
   induction ds generalizing s pc with
